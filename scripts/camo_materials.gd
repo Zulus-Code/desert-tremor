@@ -100,6 +100,19 @@ func is_camo_material(mat: Material) -> bool:
 	return mat is ShaderMaterial and (mat as ShaderMaterial).shader == _get_shader()
 
 
+func set_headlights(on: bool) -> void:
+	if _cache.has("Lamp"):
+		var lamp := _cache["Lamp"] as StandardMaterial3D
+		if lamp != null:
+			lamp.emission_energy_multiplier = 3.4 if on else 0.15
+	if _cache.has("Glass"):
+		var glass := _cache["Glass"] as StandardMaterial3D
+		if glass != null:
+			var c := glass.albedo_color
+			c.a = 0.34 if on else 0.52
+			glass.albedo_color = c
+
+
 func _override_key(mesh_name: String, mat_name: String) -> String:
 	if mesh_name.begins_with("mirror_glass") and mat_name == "Glass":
 		return "MirrorGlass"
