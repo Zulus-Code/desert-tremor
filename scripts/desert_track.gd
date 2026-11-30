@@ -10,7 +10,10 @@ const CELL_SIZE := 16.0
 const GRID_DIM := 24  # ceil(380 / 16)
 
 var _pts: PackedVector3Array = PackedVector3Array()
+var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
+var _total_length := 0.0
 var _seg_cells: Dictionary = {}
+var _obstacles: Array[Dictionary] = []
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
 var _dust_vel: PackedVector3Array = PackedVector3Array()
@@ -61,6 +64,112 @@ func sample_normal(x: float, z: float) -> Vector3:
 	var h_d := sample_height(x, z - eps)
 	var h_u := sample_height(x, z + eps)
 	return Vector3(h_l - h_r, 2.0 * eps, h_d - h_u).normalized()
+
+
+func get_track_length() -> float:
+	return _total_length
+
+
+func sample_track_pose(dist_m: float, lateral_offset: float = 0.0) -> Transform3D:
+	if _pts.is_empty() or _total_length <= 0.1:
+		return Transform3D.IDENTITY
+	var d := fposmod(dist_m, _total_length)
+	var lo := 0
+	var hi := _pts.size() - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) >> 1
+		if _cum_lengths[mid] <= d:
+			lo = mid
+		else:
+			hi = mid - 1
+	var seg_start := _cum_lengths[lo]
+	var seg_end := _cum_lengths[lo + 1]
+	var t := 0.0
+	if seg_end > seg_start + 1e-5:
+		t = (d - seg_start) / (seg_end - seg_start)
+
+	var a := _pts[lo]
+	var b := _pts[(lo + 1) % _pts.size()]
+	var dir_xz := Vector3(b.x - a.x, 0.0, b.z - a.z).normalized()
+	var right_xz := Vector3(-dir_xz.z, 0.0, dir_xz.x)
+	var center := a.lerp(b, t) + right_xz * lateral_offset
+
+	var h_center := sample_height(center.x, center.z)
+	var p_fwd := center + dir_xz * 4.2
+	var p_back := center - dir_xz * 4.2
+	var p_right := center + right_xz * 1.6
+	var p_left := center - right_xz * 1.6
+
+	var pitch := atan2(sample_height(p_fwd.x, p_fwd.z) - sample_height(p_back.x, p_back.z), 8.4)
+	var roll := atan2(sample_height(p_right.x, p_right.z) - sample_height(p_left.x, p_left.z), 3.2)
+	var yaw := atan2(-dir_xz.x, -dir_xz.z)
+	var basis := Basis(Vector3.UP, yaw) * Basis.from_euler(Vector3(pitch, 0.0, roll))
+	return Transform3D(basis, Vector3(center.x, h_center, center.z))
+
+
+func has_line_of_sight(
+	from_pos: Vector3,
+	to_pos: Vector3,
+	car_boxes: Array[Dictionary] = [],
+	target_car_idx: int = -1
+) -> bool:
+	# 1. Check dune/terrain ridge occlusion
+	const STEPS := 10
+	for i in range(1, STEPS):
+		var t := float(i) / float(STEPS)
+		var p := from_pos.lerp(to_pos, t)
+		if p.y < sample_height(p.x, p.z) - 0.12:
+			return false
+
+	# 2. Check large rock/gate spherical obstacles
+	for obs in _obstacles:
+		if _segment_hits_sphere(from_pos, to_pos, obs["center"], obs["radius"]):
+			return false
+
+	# 3. Check train wagon hulls (shrink target's own hull slightly so surface nodes stay targetable)
+	for box in car_boxes:
+		var he: Vector3 = box["half_extents"]
+		if int(box["car_index"]) == target_car_idx:
+			he = (he - Vector3(0.45, 0.45, 0.45)).max(Vector3(0.4, 0.4, 0.4))
+		if _segment_hits_obb(from_pos, to_pos, box["inv_xform"], he):
+			return false
+
+	return true
+
+
+func _segment_hits_sphere(a: Vector3, b: Vector3, c: Vector3, r: float) -> bool:
+	var ab := b - a
+	var ab2 := ab.length_squared()
+	if ab2 < 1e-6:
+		return false
+	var t := clampf((c - a).dot(ab) / ab2, 0.0, 1.0)
+	var closest := a + ab * t
+	return closest.distance_squared_to(c) <= r * r
+
+
+func _segment_hits_obb(a: Vector3, b: Vector3, inv_xform: Transform3D, he: Vector3) -> bool:
+	var la := inv_xform * a
+	var lb := inv_xform * b
+	var d := lb - la
+	var t_min := 0.0
+	var t_max := 1.0
+	for axis in 3:
+		if absf(d[axis]) < 1e-6:
+			if la[axis] < -he[axis] or la[axis] > he[axis]:
+				return false
+		else:
+			var inv_d := 1.0 / d[axis]
+			var t1 := (-he[axis] - la[axis]) * inv_d
+			var t2 := (he[axis] - la[axis]) * inv_d
+			if t1 > t2:
+				var tmp := t1
+				t1 = t2
+				t2 = tmp
+			t_min = maxf(t_min, t1)
+			t_max = minf(t_max, t2)
+			if t_min > t_max:
+				return false
+	return true
 
 
 func update_dust(delta: float, rig: BuggyRig, speed: float) -> void:
@@ -136,6 +245,15 @@ func _build_track_curve() -> void:
 	_pts = curve.get_baked_points()
 	if _pts.size() > 1 and _pts[0].distance_to(_pts[_pts.size() - 1]) < 0.1:
 		_pts.resize(_pts.size() - 1)
+
+	_cum_lengths.resize(_pts.size() + 1)
+	_cum_lengths[0] = 0.0
+	for i in _pts.size():
+		var a := _pts[i]
+		var b := _pts[(i + 1) % _pts.size()]
+		var seg_len := Vector2(b.x - a.x, b.z - a.z).length()
+		_cum_lengths[i + 1] = _cum_lengths[i] + seg_len
+	_total_length = _cum_lengths[_pts.size()]
 
 	# Index segments into a coarse 2D spatial grid for O(1) terrain queries.
 	for i in _pts.size():
@@ -349,6 +467,7 @@ func _build_start_gate() -> void:
 		post.material_override = pillar_mat
 		post.position = Vector3(side * (TRACK_HALF_WIDTH + 0.5), base_y + 1.9, gate_z)
 		add_child(post)
+		_obstacles.append({"center": post.position, "radius": 0.45})
 
 	var top := MeshInstance3D.new()
 	var top_box := BoxMesh.new()
@@ -445,7 +564,10 @@ func _scatter_outside_track(count: int, min_track_dist: float, s_min: float, s_m
 		))
 		var sy := s * (_rng.randf_range(0.45, 0.75) if flatten else _rng.randf_range(0.65, 1.0))
 		basis = basis.scaled(Vector3(s * _rng.randf_range(0.9, 1.4), sy, s * _rng.randf_range(0.9, 1.4)))
-		out.append(Transform3D(basis, Vector3(x, y + sy * 0.2, z)))
+		var pos := Vector3(x, y + sy * 0.2, z)
+		out.append(Transform3D(basis, pos))
+		if flatten and s >= 0.85:
+			_obstacles.append({"center": pos, "radius": s * 0.85})
 	return out
 
 
