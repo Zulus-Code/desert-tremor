@@ -1,6 +1,6 @@
 class_name InputController
 extends RefCounted
-## Unified input adapter supporting Keyboard+Mouse and Logitech F710 (XInput) simultaneously.
+## Simplified unified input: 4 core controls on Logitech F710 (LS, RT/LT, A, RB) and Keyboard+Mouse.
 
 const STICK_DEADZONE := 0.14
 const TRIGGER_DEADZONE := 0.06
@@ -8,16 +8,11 @@ const TRIGGER_DEADZONE := 0.06
 var active_device := "kbm"
 var throttle := 0.0
 var steer := 0.0
-var handbrake := false
 var fire_held := false
-var look_back := false
 
 var lock_pressed := false
-var cycle_target_dir := 0
-var camera_cycle_pressed := false
-var headlights_pressed := false
-var theme_pressed := false
-var reset_pressed := false
+var restart_pressed := false
+var confirm_pressed := false
 
 var camera_stick := Vector2.ZERO
 var mouse_orbit_delta := Vector2.ZERO
@@ -25,7 +20,8 @@ var zoom_delta := 0.0
 
 var _prev_buttons: Dictionary = {}
 var _prev_keys: Dictionary = {}
-var _mouse_dragging := false
+var _prev_rmb := false
+var _mmb_dragging := false
 var _pending_mouse_delta := Vector2.ZERO
 var _pending_zoom := 0.0
 var _pad_id := 0
@@ -35,15 +31,15 @@ func handle_event(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		active_device = "kbm"
-		if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
-			_mouse_dragging = mb.pressed
+		if mb.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_dragging = mb.pressed
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_pending_zoom -= 0.65
 		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_pending_zoom += 0.65
 	elif event is InputEventMouseMotion:
 		active_device = "kbm"
-		if _mouse_dragging:
+		if _mmb_dragging:
 			_pending_mouse_delta += (event as InputEventMouseMotion).relative
 	elif event is InputEventKey:
 		if (event as InputEventKey).pressed:
@@ -68,7 +64,6 @@ func poll() -> void:
 	if has_pad and not pads.has(_pad_id):
 		_pad_id = pads[0]
 
-	# Keyboard driving
 	var kb_throttle := 0.0
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		kb_throttle += 1.0
@@ -81,7 +76,6 @@ func poll() -> void:
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		kb_steer -= 1.0
 
-	# Gamepad driving (Logitech F710 XInput)
 	var pad_throttle := 0.0
 	var pad_steer := 0.0
 	var pad_cam := Vector2.ZERO
@@ -99,21 +93,16 @@ func poll() -> void:
 	steer = clampf(kb_steer + pad_steer, -1.0, 1.0)
 	camera_stick = pad_cam
 
-	handbrake = Input.is_key_pressed(KEY_SPACE) or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_LEFT_SHOULDER))
-	fire_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_RIGHT_SHOULDER))
-	look_back = Input.is_key_pressed(KEY_V) or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_B))
+	fire_held = (
+		Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+		or Input.is_key_pressed(KEY_SPACE)
+		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_RIGHT_SHOULDER))
+	)
 
-	lock_pressed = _key_just(KEY_F) or _key_just(KEY_TAB) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_A))
-	camera_cycle_pressed = _key_just(KEY_C) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_Y))
-	headlights_pressed = _key_just(KEY_H) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_X))
-	theme_pressed = _key_just(KEY_T) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_DPAD_UP))
-	reset_pressed = _key_just(KEY_BACKSPACE) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_BACK))
-
-	cycle_target_dir = 0
-	if _key_just(KEY_Q) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_DPAD_LEFT)):
-		cycle_target_dir -= 1
-	if _key_just(KEY_E) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_DPAD_RIGHT)):
-		cycle_target_dir += 1
+	var rmb_just := _rmb_just()
+	lock_pressed = _key_just(KEY_F) or rmb_just or (has_pad and _joy_just(_pad_id, JOY_BUTTON_A))
+	restart_pressed = _key_just(KEY_BACKSPACE) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_BACK))
+	confirm_pressed = lock_pressed or _key_just(KEY_ENTER) or _key_just(KEY_SPACE) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_START))
 
 
 func rumble(weak: float, strong: float, duration: float) -> void:
@@ -154,4 +143,11 @@ func _joy_just(pad: int, btn: JoyButton) -> bool:
 	var down := Input.is_joy_button_pressed(pad, btn)
 	var prev: bool = _prev_buttons.get(btn, false)
 	_prev_buttons[btn] = down
+	return down and not prev
+
+
+func _rmb_just() -> bool:
+	var down := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	var prev := _prev_rmb
+	_prev_rmb = down
 	return down and not prev

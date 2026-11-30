@@ -483,7 +483,7 @@ func _update_bolts(delta: float, player_pos: Vector3) -> void:
 		var vel: Vector3 = b["vel"]
 		var next_pos := pos + vel * delta
 		if _segment_near_point(pos, next_pos, hit_center, 1.45):
-			_player_hit_damage += 8.0
+			_player_hit_damage += 5.5
 			b["active"] = false
 			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0, -100, 0)))
 			continue

@@ -78,7 +78,7 @@ func step(delta: float, rig: BuggyRig, track: DesertTrack, train: LandTrain, inp
 		c["los_clear"] = los
 		by_id[String(c["id"])] = c
 
-	# Handle Lock-On toggle or target cycling
+	# Handle Lock-On toggle
 	if input.lock_pressed:
 		if not locked_id.is_empty():
 			locked_id = ""
@@ -92,10 +92,6 @@ func step(delta: float, rig: BuggyRig, track: DesertTrack, train: LandTrain, inp
 			else:
 				_set_acquire_failure_notice(origin, rig_basis, candidates)
 				input.rumble(0.15, 0.0, 0.08)
-	elif input.cycle_target_dir != 0 and not locked_id.is_empty():
-		var next_id := LockRules.pick_best_target_id(origin, rig_fwd, rig_basis, candidates, locked_id, input.cycle_target_dir)
-		if not next_id.is_empty():
-			locked_id = next_id
 
 	# Validate active lock (distance <= 38m, clear LOS, alive, elevation angles)
 	var locked_info: Dictionary = {}

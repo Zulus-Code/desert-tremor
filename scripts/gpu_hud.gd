@@ -1,10 +1,10 @@
 class_name GpuHud
 extends CanvasLayer
-## Compact HUD: top-right GPU metrics, top-left combat/stealth state, bottom-left telemetry, and 3D lock-on reticle.
+## Minimalist HUD: top-right GPU metrics, top-left train/armor state, bottom-left 4-control hints, and lock reticle.
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — газ/руль · Space — тормоз · F/Tab — захват · Q/E — цель · ЛКМ — огонь · ПКМ — обзор · V — назад · C — камера · H — фары · Backspace — старт"
-const HINTS_PAD := "RT/LT — газ/тормоз · LS — руль · LB — ручник · A — захват · D-Pad L/R — цель · RB — огонь · RS — обзор · B — назад · Y — камера · X — фары · Back — старт"
+const HINTS_KBM := "WASD — езда  ·  F или ПКМ — захват цели  ·  Пробел или ЛКМ — огонь"
+const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  A — захват цели  ·  RB — огонь"
 
 var _label: Label
 var _mission_label: Label
@@ -37,7 +37,6 @@ class _ReticleOverlay extends Control:
 		var corner := maxf(6.0, half * 0.42)
 		var p := marker_pos
 		var w := 2.4
-		# Corner brackets
 		draw_line(p + Vector2(-half, -half), p + Vector2(-half + corner, -half), marker_color, w)
 		draw_line(p + Vector2(-half, -half), p + Vector2(-half, -half + corner), marker_color, w)
 		draw_line(p + Vector2(half, -half), p + Vector2(half - corner, -half), marker_color, w)
@@ -57,11 +56,11 @@ class _ReticleOverlay extends Control:
 		if not marker_text.is_empty():
 			var font := ThemeDB.fallback_font
 			if font != null:
-				var fsize := 14
+				var fsize := 15
 				var tsize := font.get_string_size(marker_text, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize)
 				var tx := p.x - tsize.x * 0.5
-				var ty := p.y + half + 17.0
-				draw_rect(Rect2(tx - 5.0, ty - fsize, tsize.x + 10.0, fsize + 6.0), Color(0.05, 0.06, 0.07, 0.72))
+				var ty := p.y + half + 18.0
+				draw_rect(Rect2(tx - 6.0, ty - fsize, tsize.x + 12.0, fsize + 7.0), Color(0.05, 0.06, 0.07, 0.76))
 				draw_string(font, Vector2(tx, ty), marker_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, marker_color)
 
 
@@ -98,7 +97,6 @@ func _build_ui() -> void:
 	style.content_margin_top = 8
 	style.content_margin_bottom = 8
 
-	# Top-right: GPU metrics
 	var gpu_panel := PanelContainer.new()
 	gpu_panel.name = "GpuPanel"
 	gpu_panel.add_theme_stylebox_override("panel", style)
@@ -114,7 +112,6 @@ func _build_ui() -> void:
 	_label.add_theme_constant_override("line_spacing", 2)
 	gpu_panel.add_child(_label)
 
-	# Top-left: Mission, Armor, Heat, Stealth
 	var mission_box := VBoxContainer.new()
 	mission_box.name = "MissionBox"
 	mission_box.add_theme_constant_override("separation", 6)
@@ -128,19 +125,18 @@ func _build_ui() -> void:
 
 	_mission_label = Label.new()
 	_mission_label.name = "MissionLabel"
-	_mission_label.add_theme_font_size_override("font_size", 16)
+	_mission_label.add_theme_font_size_override("font_size", 17)
 	_mission_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
 	_mission_label.add_theme_constant_override("line_spacing", 3)
 	mission_panel.add_child(_mission_label)
 
 	_notice_label = Label.new()
 	_notice_label.name = "NoticeLabel"
-	_notice_label.add_theme_font_size_override("font_size", 16)
+	_notice_label.add_theme_font_size_override("font_size", 17)
 	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.24))
 	_notice_label.text = ""
 	mission_box.add_child(_notice_label)
 
-	# Bottom-left: Speed & controls
 	var drive_box := VBoxContainer.new()
 	drive_box.name = "DriveBox"
 	drive_box.add_theme_constant_override("separation", 6)
@@ -159,13 +155,13 @@ func _build_ui() -> void:
 	_drive_label.name = "DriveLabel"
 	_drive_label.add_theme_font_size_override("font_size", 18)
 	_drive_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
-	_drive_label.text = "N · 0 км/ч · ТРАССА · Погоня"
+	_drive_label.text = "0 км/ч · ТРАССА"
 	drive_panel.add_child(_drive_label)
 
 	var hint_panel := PanelContainer.new()
 	hint_panel.name = "HintPanel"
 	var hint_style := style.duplicate() as StyleBoxFlat
-	hint_style.bg_color = Color(0.07, 0.08, 0.09, 0.62)
+	hint_style.bg_color = Color(0.07, 0.08, 0.09, 0.65)
 	hint_style.content_margin_top = 5
 	hint_style.content_margin_bottom = 5
 	hint_panel.add_theme_stylebox_override("panel", hint_style)
@@ -173,18 +169,18 @@ func _build_ui() -> void:
 
 	_hint_label = Label.new()
 	_hint_label.name = "HintLabel"
-	_hint_label.add_theme_font_size_override("font_size", 14)
-	_hint_label.add_theme_color_override("font_color", Color(0.84, 0.82, 0.76))
+	_hint_label.add_theme_font_size_override("font_size", 15)
+	_hint_label.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
 	_hint_label.text = HINTS_KBM
 	hint_panel.add_child(_hint_label)
 
 
-func set_drive_status(speed_mps: float, on_track: bool, cam_name: String, device: String = "kbm") -> void:
+func set_drive_status(speed_mps: float, on_track: bool, device: String = "kbm") -> void:
 	if _drive_label != null:
 		var kmh := roundi(absf(speed_mps) * 3.6)
 		var gear := "R" if speed_mps < -0.3 else ("D" if speed_mps > 0.3 else "N")
 		var surface := "ТРАССА" if on_track else "ПЕСОК"
-		_drive_label.text = "%s · %d км/ч · %s · %s" % [gear, kmh, surface, cam_name]
+		_drive_label.text = "%s · %d км/ч · %s" % [gear, kmh, surface]
 	if _hint_label != null:
 		_hint_label.text = HINTS_PAD if device == "gamepad" else HINTS_KBM
 
@@ -194,32 +190,30 @@ func set_combat_status(
 	loco_max: float,
 	attached_cars: int,
 	player_hp: float,
-	heat: float,
 	overheated: bool,
 	vis: float,
-	headlights: bool,
 	notice: String,
 	victory: bool,
-	defeat: bool
+	defeat: bool,
+	device: String = "kbm"
 ) -> void:
 	if _mission_label == null:
 		return
 	var loco_pct := clampi(roundi(loco_hp * 100.0 / maxf(loco_max, 1.0)), 0, 100)
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
-	var heat_pct := clampi(roundi(heat * 100.0), 0, 100)
 	var stealth := "ОБНАРУЖЕН" if vis >= 0.42 else ("В ЛУЧЕ" if vis >= 0.16 else "ТЕНЬ")
-	var lights := "ФАРЫ ВКЛ" if headlights else "ФАРЫ ВЫКЛ"
-	var heat_tag := "ПЕРЕГРЕВ!" if overheated else ("%d%%" % heat_pct)
-	_mission_label.text = "Локомотив: %d%% · Вагонов в сцепке: %d/4\nБроня: %d%% · Ствол: %s\nСкрытность: %s (%s)" % [
-		loco_pct, attached_cars, hp_pct, heat_tag, stealth, lights
+	var overheat_str := " · СТВОЛ ПЕРЕГРЕТ!" if overheated else ""
+	_mission_label.text = "Локомотив: %d%% · Вагоны: %d/4\nБроня: %d%% · %s%s" % [
+		loco_pct, attached_cars, hp_pct, stealth, overheat_str
 	]
 
+	var restart_btn := "[A]" if device == "gamepad" else "[Пробел]"
 	if victory:
 		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		_notice_label.text = "ПОБЕДА! МЕГАПОЕЗД ОСТАНОВЛЕН — [Back] / [Backspace] для нового рейда"
+		_notice_label.text = "ПОБЕДА! МЕГАПОЕЗД ОСТАНОВЛЕН — нажмите %s" % restart_btn
 	elif defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
-		_notice_label.text = "БАГГИ ПОДБИТ — [Back] / [Backspace] для рестарта"
+		_notice_label.text = "БАГГИ ПОДБИТ — нажмите %s для рестарта" % restart_btn
 	else:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.24))
 		_notice_label.text = notice
@@ -231,7 +225,8 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 	var locked: Dictionary = weapon_info.get("locked_target", {})
 	var hover: Dictionary = weapon_info.get("hover_target", {})
 	var nearest: Dictionary = weapon_info.get("nearest_target", {})
-	var lock_key := "[A]" if device == "gamepad" else "[F]"
+	var lock_key := "[A]" if device == "gamepad" else "[F / ПКМ]"
+	var fire_key := "[RB]" if device == "gamepad" else "[ЛКМ / Пробел]"
 
 	var target := {}
 	var mode := ""
@@ -266,9 +261,8 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 		_reticle.marker_color = Color(1.0, 0.34, 0.16)
 		_reticle.marker_size = 26.0
 		_reticle.hp_ratio = float(target["hp"]) / maxf(float(target["max_hp"]), 1.0)
-		_reticle.marker_text = "ЗАХВАТ: %s · %d м" % [target["label"], roundi(d_lock)]
+		_reticle.marker_text = "%s · %d м · Огонь %s" % [target["label"], roundi(d_lock), fire_key]
 	elif mode == "ready":
-		var d_ready := camera.global_position.distance_to(wpos)
 		_reticle.marker_color = Color(1.0, 0.86, 0.26)
 		_reticle.marker_size = 22.0
 		_reticle.hp_ratio = -1.0
@@ -281,7 +275,7 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 		if reason == "blocked":
 			_reticle.marker_text = "ПРЕПЯТСТВИЕ · %s" % target["label"]
 		else:
-			_reticle.marker_text = "ПОДЪЕДЬ (<= %d м) · %s" % [int(LockRules.ACQUIRE_RANGE), target["label"]]
+			_reticle.marker_text = "ПОДЪЕДЬ (<= %d м)" % int(LockRules.ACQUIRE_RANGE)
 
 	_reticle.queue_redraw()
 

@@ -4,7 +4,7 @@ extends RefCounted
 
 const CAR_COUNT := 5
 const CAR_SPACING := 14.5
-const BASE_TRAIN_SPEED := 11.5
+const BASE_TRAIN_SPEED := 10.0
 const DETACHED_DECEL := 4.8
 
 
