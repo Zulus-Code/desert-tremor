@@ -4,7 +4,7 @@ extends CanvasLayer
 
 const UPDATE_INTERVAL := 0.5
 const HINTS_KBM := "WASD — езда  ·  F или ПКМ — захват цели  ·  Пробел или ЛКМ — огонь"
-const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  A — захват цели  ·  RB — огонь"
+const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  A — захват цели  ·  Y — огонь"
 
 var _label: Label
 var _mission_label: Label
@@ -226,7 +226,7 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 	var hover: Dictionary = weapon_info.get("hover_target", {})
 	var nearest: Dictionary = weapon_info.get("nearest_target", {})
 	var lock_key := "[A]" if device == "gamepad" else "[F / ПКМ]"
-	var fire_key := "[RB]" if device == "gamepad" else "[ЛКМ / Пробел]"
+	var fire_key := "[Y]" if device == "gamepad" else "[ЛКМ / Пробел]"
 
 	var target := {}
 	var mode := ""

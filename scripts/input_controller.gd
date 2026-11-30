@@ -96,7 +96,7 @@ func poll() -> void:
 	fire_held = (
 		Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		or Input.is_key_pressed(KEY_SPACE)
-		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_RIGHT_SHOULDER))
+		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_Y))
 	)
 
 	var rmb_just := _rmb_just()
