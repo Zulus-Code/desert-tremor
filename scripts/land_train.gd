@@ -26,7 +26,7 @@ func _init() -> void:
 
 
 func build(track: DesertTrack) -> void:
-	rules.reset(85.0, track.get_track_length())
+	rules.reset(96.0, track.get_track_length())
 	_build_materials()
 	_build_cars()
 	_build_enemy_tracers()
@@ -34,7 +34,7 @@ func build(track: DesertTrack) -> void:
 
 
 func reset_train(track: DesertTrack) -> void:
-	rules.reset(85.0, track.get_track_length())
+	rules.reset(96.0, track.get_track_length())
 	for b in _bolts:
 		b["active"] = false
 	for i in rules.cars.size():

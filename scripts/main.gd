@@ -1,26 +1,30 @@
 extends Node3D
-## Drivable Chaborz buggy on a procedural sandy rally track with chase/gunner/orbit camera.
+## Desert Predator ("Тень в барханах"): drivable Chaborz buggy hunting an armored land-train
+## with tactical lock-on auto-tracking turret, Keyboard+Mouse and Logitech F710 gamepad support.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
 const TRACK_BOUNDARY := 172.0
-const MAX_SPEED_TRACK := 24.0
-const MAX_SPEED_SAND := 15.5
-const MAX_REVERSE := -9.0
+const MAX_SPEED_TRACK := 25.0
+const MAX_SPEED_SAND := 16.5
+const MAX_REVERSE := -9.5
 const MAX_STEER_DEG := 25.0
+const MAX_PLAYER_HP := 100.0
 const CAM_MODE_NAMES: Array[String] = ["Погоня", "Турель", "Свободная"]
 
 var track: DesertTrack
 var rig: BuggyRig
+var train: LandTrain
+var weapons: TurretWeapons
 var camera: Camera3D
 var hud: GpuHud
+var input := InputController.new()
 
 var _pos := Vector3.ZERO
 var _yaw := 0.0
 var _speed := 0.0
 var _steer_deg := 0.0
 var _wheel_spin_angle := 0.0
-var _turret_yaw_deg := 0.0
-var _turret_pitch_deg := 6.0
+var _player_hp := MAX_PLAYER_HP
 
 var _smooth_y := 0.0
 var _smooth_pitch := 0.0
@@ -32,9 +36,8 @@ var _elapsed := 0.0
 var _cam_mode := 0
 var _cam_yaw_offset := 0.0
 var _cam_pitch_deg := 18.0
-var _cam_dist := 7.2
+var _cam_dist := 7.6
 var _cam_world_yaw := 0.0
-var _dragging := false
 var _theme := "desert"
 var _headlights := true
 
@@ -42,9 +45,10 @@ var _headlights := true
 func _ready() -> void:
 	_build_world()
 	_build_buggy()
+	_build_combat()
 	_build_camera()
 	_build_hud()
-	_reset_to_start()
+	_reset_raid()
 
 
 func _build_world() -> void:
@@ -96,6 +100,18 @@ func _build_buggy() -> void:
 	print("BuggyRig ready: ", rig.summary())
 
 
+func _build_combat() -> void:
+	train = LandTrain.new()
+	train.name = "LandTrain"
+	add_child(train)
+	train.build(track)
+
+	weapons = TurretWeapons.new()
+	weapons.name = "TurretWeapons"
+	add_child(weapons)
+	weapons.build()
+
+
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 58.0
@@ -109,54 +125,27 @@ func _build_hud() -> void:
 	add_child(hud)
 
 
-func _reset_to_start() -> void:
+func _reset_raid() -> void:
 	_pos = track.get_start_position()
 	_yaw = 0.0
 	_speed = 0.0
 	_steer_deg = 0.0
+	_player_hp = MAX_PLAYER_HP
 	_smooth_y = _pos.y
 	_smooth_pitch = 0.0
 	_smooth_roll = 0.0
 	_cam_yaw_offset = 0.0
 	_cam_world_yaw = 0.0
+	if train != null:
+		train.reset_train(track)
+	if weapons != null:
+		weapons.reset_state()
 	_sync_rig_transform(1.0)
 	_update_camera(1.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
-			_dragging = mb.pressed
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_cam_dist = maxf(3.8, _cam_dist - 0.65)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_cam_dist = minf(15.0, _cam_dist + 0.65)
-	elif event is InputEventMouseMotion and _dragging:
-		var mm := event as InputEventMouseMotion
-		if _cam_mode == 2:
-			_cam_world_yaw -= mm.relative.x * 0.0055
-		else:
-			_cam_yaw_offset = wrapf(_cam_yaw_offset - mm.relative.x * 0.0055, -PI, PI)
-		_cam_pitch_deg = clampf(_cam_pitch_deg + mm.relative.y * 0.25, 4.0, 58.0)
-	elif event is InputEventKey:
-		var k := event as InputEventKey
-		if k.pressed and not k.echo:
-			match k.keycode:
-				KEY_C:
-					_cam_mode = (_cam_mode + 1) % CAM_MODE_NAMES.size()
-					if _cam_mode == 2:
-						_cam_world_yaw = _yaw + _cam_yaw_offset
-				KEY_H:
-					_headlights = not _headlights
-					if rig != null and rig.materials != null:
-						rig.materials.set_headlights(_headlights)
-				KEY_T:
-					_theme = "forest" if _theme == "desert" else "desert"
-					if rig != null and rig.materials != null:
-						rig.materials.apply_theme(_theme)
-				KEY_BACKSPACE:
-					_reset_to_start()
+	input.handle_event(event)
 
 
 func _process(delta: float) -> void:
@@ -165,34 +154,77 @@ func _process(delta: float) -> void:
 	if rig == null:
 		return
 
+	input.poll()
+	if input.reset_pressed:
+		_reset_raid()
+	if input.camera_cycle_pressed:
+		_cam_mode = (_cam_mode + 1) % CAM_MODE_NAMES.size()
+		if _cam_mode == 2:
+			_cam_world_yaw = _yaw + _cam_yaw_offset
+	if input.headlights_pressed:
+		_headlights = not _headlights
+		if rig.materials != null:
+			rig.materials.set_headlights(_headlights)
+	if input.theme_pressed:
+		_theme = "forest" if _theme == "desert" else "desert"
+		if rig.materials != null:
+			rig.materials.apply_theme(_theme)
+
+	_cam_dist = clampf(_cam_dist + input.zoom_delta, 3.8, 15.0)
+	if _cam_mode == 2:
+		_cam_world_yaw -= input.mouse_orbit_delta.x * 0.0055 + input.camera_stick.x * 2.1 * dt
+	else:
+		_cam_yaw_offset = wrapf(_cam_yaw_offset - input.mouse_orbit_delta.x * 0.0055 - input.camera_stick.x * 2.1 * dt, -PI, PI)
+	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 55.0 * dt, 4.0, 58.0)
+
+	var alive := _player_hp > 0.0
 	var on_track := track.is_on_track(_pos.x, _pos.z)
-	_update_driving(dt, on_track)
-	_update_turret(dt)
+	_update_driving(dt, on_track, alive)
 	_sync_rig_transform(dt)
 	_update_rig_joints(dt)
+
+	train.step(dt, track, _pos, _speed, _headlights)
+	var hit_dmg := train.consume_player_damage()
+	if hit_dmg > 0.0 and alive and not train.rules.is_train_destroyed():
+		_player_hp = maxf(0.0, _player_hp - hit_dmg)
+		input.rumble(0.45, 0.8, 0.18)
+
+	var vis := train.get_player_visibility()
+	if alive and vis < 0.22 and _player_hp < MAX_PLAYER_HP and not train.rules.is_train_destroyed():
+		_player_hp = minf(MAX_PLAYER_HP, _player_hp + 2.5 * dt)
+
+	var weapon_info := {}
+	if alive:
+		weapon_info = weapons.step(dt, rig, track, train, input)
+	else:
+		weapons.step(dt, rig, track, train, InputController.new())
+
 	_update_camera(dt)
 	track.update_dust(dt, rig, _speed)
 
 	if hud != null:
-		hud.set_drive_status(_speed, on_track, CAM_MODE_NAMES[_cam_mode])
+		hud.set_drive_status(_speed, on_track, CAM_MODE_NAMES[_cam_mode], input.active_device)
+		hud.set_combat_status(
+			train.rules.cars[0].core_hp,
+			260.0,
+			train.rules.get_attached_car_count(),
+			_player_hp,
+			weapons.heat,
+			weapons.overheated,
+			vis,
+			_headlights,
+			String(weapon_info.get("break_notice", "")),
+			train.rules.is_train_destroyed(),
+			_player_hp <= 0.0
+		)
+		hud.update_reticle(camera, weapon_info, input.active_device)
 
 
-func _update_driving(dt: float, on_track: bool) -> void:
-	var throttle := 0.0
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		throttle += 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		throttle -= 1.0
+func _update_driving(dt: float, on_track: bool, alive: bool) -> void:
+	var throttle := input.throttle if alive else 0.0
+	var steer_input := input.steer if alive else 0.0
+	var handbrake := input.handbrake or not alive
 
-	var steer_input := 0.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		steer_input += 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		steer_input -= 1.0
-
-	var handbrake := Input.is_key_pressed(KEY_SPACE)
-
-	# Reduce max steering slightly at high speed for stable handling.
 	var speed_ratio := clampf(absf(_speed) / MAX_SPEED_TRACK, 0.0, 1.0)
 	var max_steer := lerpf(MAX_STEER_DEG, 14.0, speed_ratio * 0.8)
 	var target_steer := steer_input * max_steer
@@ -203,17 +235,18 @@ func _update_driving(dt: float, on_track: bool) -> void:
 	var prev_speed := _speed
 	if handbrake:
 		_speed = move_toward(_speed, 0.0, 26.0 * dt)
-	elif throttle > 0.0:
+	elif throttle > 0.02:
 		if _speed < 0.0:
 			_speed = move_toward(_speed, 0.0, 22.0 * dt)
 		else:
-			var accel := 12.5 if on_track else 8.8
-			_speed = minf(_speed + accel * dt, max_fwd)
-	elif throttle < 0.0:
+			var accel := (12.5 if on_track else 8.8) * throttle
+			_speed = minf(_speed + accel * dt, max_fwd * throttle + 3.0 * (1.0 - throttle))
+	elif throttle < -0.02:
+		var rev := -throttle
 		if _speed > 0.4:
-			_speed = move_toward(_speed, 0.0, 22.0 * dt)
+			_speed = move_toward(_speed, 0.0, 24.0 * rev * dt)
 		else:
-			_speed = maxf(_speed - 8.0 * dt, MAX_REVERSE)
+			_speed = maxf(_speed - 8.5 * rev * dt, MAX_REVERSE * rev)
 	else:
 		var drag := 3.6 if on_track else 7.2
 		_speed = move_toward(_speed, 0.0, drag * dt)
@@ -235,23 +268,19 @@ func _update_driving(dt: float, on_track: bool) -> void:
 		_pos.z = clampf(_pos.z, -TRACK_BOUNDARY, TRACK_BOUNDARY)
 		_speed *= 0.4
 
+	if train != null:
+		var col := train.resolve_player_collision(_pos, 1.5)
+		if col["collided"]:
+			_pos = col["pos"]
+			_speed *= 0.45
+			input.rumble(0.6, 0.7, 0.14)
+
 	var accel_lon := (_speed - prev_speed) / maxf(dt, 0.001)
 	var target_susp_pitch := clampf(-accel_lon * 0.0032, -0.045, 0.045)
 	var target_susp_roll := clampf(-steer_rad * clampf(_speed / 12.0, -1.0, 1.0) * 0.14, -0.07, 0.07)
 	var susp_k := 1.0 - exp(-10.0 * dt)
 	_susp_pitch = lerpf(_susp_pitch, target_susp_pitch, susp_k)
 	_susp_roll = lerpf(_susp_roll, target_susp_roll, susp_k)
-
-
-func _update_turret(dt: float) -> void:
-	if Input.is_key_pressed(KEY_Q):
-		_turret_yaw_deg = wrapf(_turret_yaw_deg + 80.0 * dt, -180.0, 180.0)
-	if Input.is_key_pressed(KEY_E):
-		_turret_yaw_deg = wrapf(_turret_yaw_deg - 80.0 * dt, -180.0, 180.0)
-	if Input.is_key_pressed(KEY_R):
-		_turret_pitch_deg = clampf(_turret_pitch_deg + 32.0 * dt, -12.0, 26.0)
-	if Input.is_key_pressed(KEY_F):
-		_turret_pitch_deg = clampf(_turret_pitch_deg - 32.0 * dt, -12.0, 26.0)
 
 
 func _sync_rig_transform(dt: float) -> void:
@@ -280,10 +309,8 @@ func _sync_rig_transform(dt: float) -> void:
 	_smooth_roll = lerpf(_smooth_roll, target_roll, k)
 
 	var heave := clampf(absf(_speed) / 10.0, 0.0, 1.0) * sin(_elapsed * 9.5) * 0.012
-	rig.global_position = Vector3(_pos.x, _smooth_y + heave, _pos.z)
-	rig.global_transform.basis = Basis(Vector3.UP, _yaw) * Basis.from_euler(
-		Vector3(_smooth_pitch, 0.0, _smooth_roll)
-	)
+	var basis := Basis(Vector3.UP, _yaw) * Basis.from_euler(Vector3(_smooth_pitch, 0.0, _smooth_roll))
+	rig.global_transform = Transform3D(basis, Vector3(_pos.x, _smooth_y + heave, _pos.z))
 	if rig.chassis_body != null:
 		rig.chassis_body.rotation.x = _susp_pitch
 		rig.chassis_body.rotation.z = _susp_roll
@@ -302,10 +329,6 @@ func _update_rig_joints(dt: float) -> void:
 	if rig.wheel_steer.has("fr"):
 		(rig.wheel_steer["fr"] as Node3D).rotation.y = ack.y
 
-	if rig.turret_yaw != null:
-		rig.turret_yaw.rotation.y = deg_to_rad(_turret_yaw_deg)
-	if rig.turret_pitch != null:
-		rig.turret_pitch.rotation.x = -deg_to_rad(_turret_pitch_deg)
 	if rig.steering_wheel != null:
 		rig.steering_wheel.rotation.z = -deg_to_rad(_steer_deg) * 2.4
 
@@ -327,28 +350,27 @@ func _ackermann_angles(center_rad: float) -> Vector2:
 func _update_camera(dt: float) -> void:
 	var k := 1.0 if dt >= 0.99 else (1.0 - exp(-8.5 * dt))
 	if _cam_mode == 1:
-		# Gunner view over turret
-		var tyaw := _yaw + deg_to_rad(_turret_yaw_deg)
+		var tyaw := _yaw + (rig.turret_yaw.rotation.y if rig.turret_yaw != null else 0.0)
 		var back := Vector3(sin(tyaw), 0.0, cos(tyaw))
-		var anchor := rig.global_position + Vector3(0.0, 1.75, 0.0)
-		var goal := anchor + back * 2.6 + Vector3(0.0, 0.65, 0.0)
+		var anchor := rig.global_position + Vector3(0.0, 1.85, 0.0)
+		var goal := anchor + back * 2.7 + Vector3(0.0, 0.72, 0.0)
 		goal.y = maxf(goal.y, track.sample_height(goal.x, goal.z) + 0.7)
 		camera.global_position = camera.global_position.lerp(goal, k) if dt < 0.99 else goal
-		camera.look_at(anchor - back * 6.0)
+		camera.look_at(anchor - back * 8.0)
 		return
 
-	var look_back := Input.is_key_pressed(KEY_V)
-	if _cam_mode == 0 and not _dragging and not look_back and absf(_speed) > 0.8:
-		_cam_yaw_offset = lerpf(_cam_yaw_offset, 0.0, 1.0 - exp(-2.4 * dt))
+	var looking_manually := input.camera_stick.length() > 0.05 or input.mouse_orbit_delta.length_squared() > 0.1
+	if _cam_mode == 0 and not looking_manually and not input.look_back and absf(_speed) > 0.8:
+		_cam_yaw_offset = lerpf(_cam_yaw_offset, 0.0, 1.0 - exp(-2.0 * dt))
 
-	var orbit_yaw := _cam_world_yaw if _cam_mode == 2 else (_yaw + _cam_yaw_offset + (PI if look_back else 0.0))
+	var orbit_yaw := _cam_world_yaw if _cam_mode == 2 else (_yaw + _cam_yaw_offset + (PI if input.look_back else 0.0))
 	var pitch_rad := deg_to_rad(_cam_pitch_deg)
 	var horiz := cos(pitch_rad) * _cam_dist
 	var vert := sin(pitch_rad) * _cam_dist
 	var offset := Vector3(sin(orbit_yaw) * horiz, vert, cos(orbit_yaw) * horiz)
 
-	var target := rig.global_position + Vector3(0.0, 1.25, 0.0)
-	if _cam_mode == 0 and not look_back:
+	var target := rig.global_position + Vector3(0.0, 1.35, 0.0)
+	if _cam_mode == 0 and not input.look_back:
 		target += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * clampf(_speed * 0.12, -1.0, 2.2)
 
 	var desired_pos := target + offset
