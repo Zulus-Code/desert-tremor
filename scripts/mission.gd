@@ -1,6 +1,6 @@
 class_name Mission
 extends Node
-## Story missions 1 ("Пропавший скот") and 2 ("Кладка в пещере"): shared worm/radio/radar loop and per-mission setups.
+## Story missions 1 ("Пропавший скот"), 2 ("Кладка в пещере"), and 3 ("Сейсмостанция под угрозой"): shared worm/radio/radar loop and per-mission setups.
 
 const PLAYER_MAX_HP := 100.0
 const RADAR_MAX_RANGE := 60.0
@@ -26,11 +26,22 @@ const WORM_SPAWNS_M2_XZ: Array[Vector2] = [
 const SLAB_REST_LOCAL := Vector3(0.0, 5.9, -1.0)
 const SLAB_DROP_LOCAL := Vector3(0.0, 0.35, -0.4)
 
+const STATION_POS_XZ := Vector2(0.0, -108.0)
+const STATION_DOOR_OFFSET_Z := 4.55
+const STATION_BLOCK_SIZE := Vector3(12.0, 5.0, 9.0)
+const STATION_DOOR_SIZE := Vector3(2.4, 3.2, 0.16)
+const STATION_MAST_HEIGHT := 9.0
+const WAVE_SPAWN_MIN_R := 80.0
+const WAVE_SPAWN_MAX_R := 110.0
+
 const RADIO_INTRO_VAL := "Вэл: «Ребята из PSS, у ворот ранчо огромная воронка — за ночь пропал весь скот!»"
 const RADIO_INTRO_RHONDA := "Ронда: «Вижу три отметки на сейсморадаре. Это грабоиды — бей турелью в окно после выныривания!»"
 const RADIO_COMPLETE_RHONDA := "Ронда: «Чистая работа, Барсук. Сейсмика утихла — выезд закрыт, кредиты начислены.»"
 const RADIO_M2_START_RHONDA := "Ронда: «Кладка подтверждена. Ставь заряд и уходи.»"
 const RADIO_M2_BLAST_RHONDA := "Ронда: «Слишком организованно для животных...»"
+const RADIO_M3_START_TECH := "Техник: «Не дай им добраться до двери!»"
+const RADIO_M3_WAVE2_RHONDA := "Ронда: «Они действуют стаей.»"
+const RADIO_M3_VICTORY_RHONDA := "Ронда: «Станция держится...»"
 
 var worms: Array[Dictionary] = []
 var player_hp := PLAYER_MAX_HP
@@ -63,6 +74,20 @@ var _bomb: Dictionary = BombRules.make_bomb()
 var _bomb_progress := 0.0
 var _bomb_fuse_remaining := 0.0
 
+var _station_root: Node3D
+var _station_pos := Vector3.ZERO
+var _station_door_pos := Vector3.ZERO
+var _station_beacon_mat: StandardMaterial3D
+var _door_ring: MeshInstance3D
+var _door_ring_mat: StandardMaterial3D
+var _station: Dictionary = StationRules.make_station()
+var _wave_state: Dictionary = {"wave": 0, "timer": 0.0, "active": false}
+var _current_wave_index := 0
+var _wave_rng := RandomNumberGenerator.new()
+
+var _prev_worm_positions: Dictionary = {}
+var _worm_headings: Dictionary = {}
+
 
 func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> void:
 	_track = track
@@ -71,7 +96,9 @@ func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> voi
 	_props_root.name = "MissionProps"
 	world_parent.add_child(_props_root)
 
-	if _mission_no == 2:
+	if _mission_no == 3:
+		_build_mission3()
+	elif _mission_no == 2:
 		_build_mission2()
 	else:
 		_build_mission1()
@@ -87,6 +114,12 @@ func reset() -> void:
 	_radio_queue.clear()
 	_radio_text = ""
 	_radio_timer = 0.0
+	_prev_worm_positions.clear()
+	_worm_headings.clear()
+
+	if _mission_no == 3:
+		_reset_mission3()
+		return
 
 	worms.clear()
 	var spawns := _worm_spawns()
@@ -104,6 +137,7 @@ func reset() -> void:
 		}
 		worms.append(w)
 		if i < _visuals.size():
+			_visuals[i].visible = true
 			_visuals[i].reset()
 			_visuals[i].update(w, 0.0)
 
@@ -130,8 +164,11 @@ func update(
 	var noise := WormRules.noise_radius(speed, boosting)
 	var bump_positions: Dictionary = {}
 	var just_hit := false
+	_snapshot_worm_positions()
 
-	if active and not failed:
+	if _mission_no == 3:
+		just_hit = _step_mission3(delta, buggy_pos, input)
+	elif active and not failed:
 		var player_state := {
 			"pos": buggy_pos,
 			"speed": speed,
@@ -152,10 +189,15 @@ func update(
 						failed = true
 			worms[i] = next_w
 
-	for i in worms.size():
-		if i < _visuals.size():
+	_update_worm_headings()
+
+	for i in _visuals.size():
+		if i < worms.size():
+			_visuals[i].visible = true
 			_visuals[i].update(worms[i], delta)
 			bump_positions[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
+		else:
+			_visuals[i].visible = false
 
 	var alive_count := _count_alive_worms()
 	var just_exploded := false
@@ -164,10 +206,11 @@ func update(
 		just_exploded = bool(m2_res["exploded"])
 		if bool(m2_res["blast_hit"]):
 			just_hit = true
-	else:
+	elif _mission_no == 1:
 		_step_mission1(alive_count, buggy_pos, input)
 
 	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
+	_attach_ping_headings(pings, buggy_fwd)
 	return {
 		"mission_no": _mission_no,
 		"mission_title": _mission_title(),
@@ -179,7 +222,7 @@ func update(
 		"player_hp": player_hp,
 		"worms_alive": alive_count,
 		"worms_total": worms.size(),
-		"objective": _current_objective(alive_count),
+		"objective": _current_objective(alive_count, buggy_pos),
 		"notice": _radio_text,
 		"completed": completed,
 		"failed": failed,
@@ -189,6 +232,11 @@ func update(
 		"bomb_progress": _bomb_progress,
 		"bomb_fuse_remaining": _bomb_fuse_remaining,
 		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if (_mission_no == 2 and completed) else 1.0,
+		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
+		"station_max_hp": float(_station.get("max_hp", StationRules.STATION_HP)),
+		"wave_num": _current_wave_index + 1,
+		"wave_total": StationRules.WAVE_SIZES.size(),
+		"radar_upgrade": _mission_no == 3 and completed,
 	}
 
 
@@ -218,6 +266,38 @@ func _build_mission2() -> void:
 	_build_bomb_zone_ring()
 	_build_bomb_mesh()
 	_build_blast_fx()
+
+
+func _build_mission3() -> void:
+	var sx := STATION_POS_XZ.x
+	var sz := STATION_POS_XZ.y
+	_station_pos = Vector3(sx, _sample_y(sx, sz), sz)
+	var dz := sz + STATION_DOOR_OFFSET_Z
+	_station_door_pos = Vector3(sx, _sample_y(sx, dz), dz)
+	_build_station_prop()
+	_build_door_ring()
+
+
+func _reset_mission3() -> void:
+	_station = StationRules.make_station()
+	_wave_state = {"wave": 0, "timer": 0.0, "active": false}
+	_current_wave_index = 0
+	_wave_rng.seed = 3030
+	if _door_ring != null:
+		_door_ring.visible = true
+	if _door_ring_mat != null:
+		_door_ring_mat.albedo_color = Color(0.28, 0.82, 1.0, 0.72)
+		_door_ring_mat.emission = Color(0.28, 0.82, 1.0)
+	if _station_beacon_mat != null:
+		_station_beacon_mat.emission_energy_multiplier = 3.0
+
+	worms.clear()
+	var first_wave := StationRules.step_waves(_wave_state, 0, 0.0)
+	_current_wave_index = int(first_wave.get("wave_index", 0))
+	var count := int(first_wave.get("spawn", 0))
+	if count > 0:
+		_spawn_station_wave(_current_wave_index, count)
+	_queue_radio(RADIO_M3_START_TECH, RADIO_LINE_DURATION)
 
 
 func _reset_mission2() -> void:
@@ -364,11 +444,151 @@ func _trigger_m2_explosion() -> void:
 		_slab_tween.tween_property(_cave_slab, "rotation", Vector3(0.16, 0.08, -0.14), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 
+func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) -> bool:
+	var destroyed := float(_station.get("hp", 0.0)) <= 0.0
+	if _station_beacon_mat != null:
+		var pulse := 0.5 + 0.5 * sin(_elapsed * 5.2)
+		_station_beacon_mat.emission_energy_multiplier = 0.15 if destroyed else lerpf(0.9, 5.2, pulse)
+
+	if not active or failed or completed:
+		return false
+
+	var player_hit := false
+	var alive_positions: Array[Vector3] = []
+	for i in worms.size():
+		var w := worms[i]
+		if bool(w.get("dead", false)) or float(w.get("hp", WormRules.WORM_HP)) <= 0.0:
+			continue
+
+		var w_pos := w.get("pos", Vector3.ZERO) as Vector3
+		var target_kind := StationRules.pick_target(w_pos, buggy_pos, _station_door_pos)
+		if String(w.get("phase", "")) == WormRules.PHASE_DORMANT:
+			w["phase"] = WormRules.PHASE_APPROACH
+		if target_kind == StationRules.TARGET_STATION and String(w.get("phase", "")) == WormRules.PHASE_APPROACH:
+			w["target_pos"] = _station_door_pos
+
+		var target_pos := _station_door_pos if target_kind == StationRules.TARGET_STATION else buggy_pos
+		var target_state := {
+			"pos": target_pos,
+			"speed": 0.0,
+			"noise_radius": 30.0,
+		}
+		var next_w := WormRules.step_worm(w, target_state, delta)
+		if target_kind == StationRules.TARGET_PLAYER and bool(next_w.get("just_attacked", false)):
+			var atk: Dictionary = next_w.get("last_attack", {})
+			if bool(atk.get("hit", false)):
+				var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
+				player_hp = maxf(0.0, player_hp - dmg)
+				player_hit = true
+				if input != null:
+					input.rumble(0.65, 0.90, 0.28)
+				if player_hp <= 0.0:
+					failed = true
+		worms[i] = next_w
+		if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
+			alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)
+
+	var st_res := StationRules.step_station(_station, alive_positions, _station_door_pos, buggy_pos, delta)
+	if _door_ring != null:
+		var ring_pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
+		_door_ring.scale = Vector3(ring_pulse, 0.25, ring_pulse)
+		if _door_ring_mat != null:
+			var chewing := int(st_res.get("chewing", 0)) > 0
+			var ring_col := Color(1.0, 0.30, 0.16, 0.86) if chewing else Color(0.28, 0.82, 1.0, 0.72)
+			_door_ring_mat.albedo_color = ring_col
+			_door_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
+
+	if bool(st_res.get("destroyed", false)):
+		failed = true
+		if input != null:
+			input.rumble(0.85, 1.0, 0.45)
+		return player_hit
+
+	if failed:
+		return player_hit
+
+	var wave_res := StationRules.step_waves(_wave_state, alive_positions.size(), delta)
+	_current_wave_index = int(wave_res.get("wave_index", _current_wave_index))
+	var spawn_count := int(wave_res.get("spawn", 0))
+	if spawn_count > 0:
+		_spawn_station_wave(_current_wave_index, spawn_count)
+		if _current_wave_index == 1:
+			_queue_radio(RADIO_M3_WAVE2_RHONDA, RADIO_LINE_DURATION)
+	elif bool(wave_res.get("done", false)) and not completed:
+		completed = true
+		_radio_queue.clear()
+		_play_radio_now(RADIO_M3_VICTORY_RHONDA, RADIO_COMPLETE_DURATION)
+		if input != null:
+			input.rumble(0.25, 0.45, 0.22)
+
+	return player_hit
+
+
+func _spawn_station_wave(wave_idx: int, count: int) -> void:
+	worms.clear()
+	_prev_worm_positions.clear()
+	_worm_headings.clear()
+	var arc_min := -0.14 * PI
+	var arc_max := 1.14 * PI
+	var span := arc_max - arc_min
+	var avoid_origin := Vector2.ZERO if wave_idx == 0 else Vector2(_station_door_pos.x, _station_door_pos.z)
+
+	for i in count:
+		var t0 := float(i) / float(maxi(count, 1))
+		var t1 := float(i + 1) / float(maxi(count, 1))
+		var sp_xz := Vector2.ZERO
+		for _attempt in 8:
+			var ang := _wave_rng.randf_range(arc_min + span * t0, arc_min + span * t1)
+			var dist := _wave_rng.randf_range(WAVE_SPAWN_MIN_R, WAVE_SPAWN_MAX_R)
+			var cx := _station_pos.x + cos(ang) * dist
+			var cz := _station_pos.z + sin(ang) * dist
+			if absf(cx) > 165.0 or absf(cz) > 165.0:
+				continue
+			if wave_idx == 0 and Vector2(cx, cz).distance_to(avoid_origin) < 30.0:
+				continue
+			sp_xz = Vector2(cx, cz)
+			break
+		if sp_xz == Vector2.ZERO:
+			var fallback_ang := arc_min + span * ((t0 + t1) * 0.5)
+			var fallback_r := (WAVE_SPAWN_MIN_R + WAVE_SPAWN_MAX_R) * 0.5
+			sp_xz = Vector2(
+				clampf(_station_pos.x + cos(fallback_ang) * fallback_r, -165.0, 165.0),
+				clampf(_station_pos.z + sin(fallback_ang) * fallback_r, -165.0, 165.0)
+			)
+
+		var sy := _sample_y(sp_xz.x, sp_xz.y)
+		var wpos := Vector3(sp_xz.x, sy, sp_xz.y)
+		var wid := "w%d_%d" % [wave_idx, i]
+		var w := {
+			"id": wid,
+			"label": "Грабоид %d" % (i + 1),
+			"pos": wpos,
+			"phase": WormRules.PHASE_APPROACH,
+			"target_pos": _station_door_pos,
+			"hp": WormRules.WORM_HP,
+			"dead": false,
+			"just_attacked": false,
+		}
+		worms.append(w)
+		var to_door := Vector3(_station_door_pos.x - wpos.x, 0.0, _station_door_pos.z - wpos.z)
+		if to_door.length_squared() > 0.0001:
+			_worm_headings[wid] = to_door.normalized()
+		if i < _visuals.size():
+			_visuals[i].visible = true
+			_visuals[i].reset()
+			_visuals[i].update(w, 0.0)
+
+	for j in range(worms.size(), _visuals.size()):
+		_visuals[j].visible = false
+
+
 func _worm_spawns() -> Array[Vector2]:
 	return WORM_SPAWNS_M2_XZ if _mission_no == 2 else WORM_SPAWNS_M1_XZ
 
 
 func _mission_title() -> String:
+	if _mission_no == 3:
+		return "Миссия 3: Сейсмостанция под угрозой"
 	if _mission_no == 2:
 		return "Миссия 2: Кладка в пещере"
 	return "Миссия 1: Пропавший скот"
@@ -388,18 +608,65 @@ func _is_in_report_zone(buggy_pos: Vector3) -> bool:
 	return sqrt(dx * dx + dz * dz) <= REPORT_RADIUS
 
 
-func _current_objective(alive_count: int) -> String:
+func _current_objective(alive_count: int, buggy_pos: Vector3) -> String:
 	if failed:
-		return "Багги уничтожен"
+		var station_lost := _mission_no == 3 and float(_station.get("hp", 0.0)) <= 0.0
+		return "Станция разрушена" if station_lost else "Багги уничтожен"
 	if completed:
 		return "Миссия выполнена"
+	if _mission_no == 3:
+		var outside_leash := active and _xz_distance(buggy_pos, _station_door_pos) > StationRules.LEASH_RADIUS
+		return "Вернись к станции!" if outside_leash else "Защити станцию от волн грабоидов"
 	if _mission_no == 2:
-		if String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
-			return "Уезжай! Бомба 10 с"
-		return "Поставь бомбу у кладки"
-	if alive_count == 0:
-		return "Вернись к воротам"
-	return "Уничтожь грабоидов у воронки"
+		var armed := String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
+		return "Уезжай! Бомба 10 с" if armed else "Поставь бомбу у кладки"
+	return "Вернись к воротам" if alive_count == 0 else "Уничтожь грабоидов у воронки"
+
+
+func _snapshot_worm_positions() -> void:
+	_prev_worm_positions.clear()
+	for w in worms:
+		var wid := String(w.get("id", ""))
+		if wid.is_empty():
+			continue
+		_prev_worm_positions[wid] = w.get("pos", Vector3.ZERO) as Vector3
+
+
+func _update_worm_headings() -> void:
+	for w in worms:
+		var wid := String(w.get("id", ""))
+		if wid.is_empty() or not _prev_worm_positions.has(wid):
+			continue
+		var prev_pos := _prev_worm_positions[wid] as Vector3
+		var cur_pos := w.get("pos", Vector3.ZERO) as Vector3
+		var move := Vector3(cur_pos.x - prev_pos.x, 0.0, cur_pos.z - prev_pos.z)
+		if move.length_squared() > 0.0001:
+			_worm_headings[wid] = move.normalized()
+
+
+func _attach_ping_headings(pings: Array, buggy_fwd: Vector3) -> void:
+	var fwd := Vector3(buggy_fwd.x, 0.0, buggy_fwd.z)
+	if fwd.length_squared() <= 0.000001:
+		fwd = Vector3.FORWARD
+	else:
+		fwd = fwd.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+
+	for item in pings:
+		if not (item is Dictionary):
+			continue
+		var ping := item as Dictionary
+		var wid := String(ping.get("id", ""))
+		if not _worm_headings.has(wid):
+			continue
+		var h_world := _worm_headings[wid] as Vector3
+		ping["heading"] = rad_to_deg(atan2(h_world.dot(right), h_world.dot(fwd)))
+
+
+func _xz_distance(a: Vector3, b: Vector3) -> float:
+	var dx := b.x - a.x
+	var dz := b.z - a.z
+	return sqrt(dx * dx + dz * dz)
 
 
 func _queue_radio(text: String, duration: float) -> void:
@@ -428,12 +695,104 @@ func _step_radio(delta: float) -> void:
 
 
 func _build_worm_visuals() -> void:
-	for i in _worm_spawns().size():
+	var vis_count := _max_worm_visuals()
+	for i in vis_count:
 		var vis := WormVisual.new()
 		vis.name = "WormVisual_%d" % i
 		vis.set_terrain(_track)
 		_props_root.add_child(vis)
 		_visuals.append(vis)
+
+
+func _max_worm_visuals() -> int:
+	if _mission_no == 3:
+		var max_sz := 0
+		for sz in StationRules.WAVE_SIZES:
+			max_sz = maxi(max_sz, sz)
+		return max_sz
+	return _worm_spawns().size()
+
+
+func _build_station_prop() -> void:
+	_station_root = Node3D.new()
+	_station_root.name = "SeismicStation"
+	_station_root.position = _station_pos
+	_props_root.add_child(_station_root)
+
+	var concrete_mat := StandardMaterial3D.new()
+	concrete_mat.albedo_color = Color(0.62, 0.60, 0.56)
+	concrete_mat.roughness = 0.92
+
+	var block_mesh := BoxMesh.new()
+	block_mesh.size = STATION_BLOCK_SIZE
+	var block := MeshInstance3D.new()
+	block.name = "StationBlock"
+	block.mesh = block_mesh
+	block.material_override = concrete_mat
+	block.position = Vector3(0.0, 2.1, 0.0)
+	_station_root.add_child(block)
+
+	var door_mat := StandardMaterial3D.new()
+	door_mat.albedo_color = Color(0.05, 0.05, 0.06)
+	door_mat.roughness = 0.85
+
+	var door_mesh := BoxMesh.new()
+	door_mesh.size = STATION_DOOR_SIZE
+	var door := MeshInstance3D.new()
+	door.name = "StationDoor"
+	door.mesh = door_mesh
+	door.material_override = door_mat
+	door.position = Vector3(0.0, 1.5, STATION_DOOR_OFFSET_Z)
+	_station_root.add_child(door)
+
+	var mast_mat := StandardMaterial3D.new()
+	mast_mat.albedo_color = Color(0.34, 0.36, 0.38)
+	mast_mat.metallic = 0.55
+	mast_mat.roughness = 0.45
+
+	var mast_mesh := CylinderMesh.new()
+	mast_mesh.top_radius = 0.08
+	mast_mesh.bottom_radius = 0.15
+	mast_mesh.height = STATION_MAST_HEIGHT
+	mast_mesh.radial_segments = 8
+	var mast := MeshInstance3D.new()
+	mast.name = "AntennaMast"
+	mast.mesh = mast_mesh
+	mast.material_override = mast_mat
+	mast.position = Vector3(3.4, 4.6 + STATION_MAST_HEIGHT * 0.5, -1.5)
+	_station_root.add_child(mast)
+
+	var beacon_mesh := SphereMesh.new()
+	beacon_mesh.radius = 0.38
+	beacon_mesh.height = 0.76
+	beacon_mesh.radial_segments = 10
+	beacon_mesh.rings = 6
+
+	_station_beacon_mat = StandardMaterial3D.new()
+	_station_beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
+	_station_beacon_mat.emission_enabled = true
+	_station_beacon_mat.emission = Color(1.0, 0.12, 0.08)
+	_station_beacon_mat.emission_energy_multiplier = 3.0
+	_station_beacon_mat.roughness = 0.35
+
+	var beacon := MeshInstance3D.new()
+	beacon.name = "AntennaBeacon"
+	beacon.mesh = beacon_mesh
+	beacon.material_override = _station_beacon_mat
+	beacon.position = Vector3(3.4, 4.6 + STATION_MAST_HEIGHT + 0.15, -1.5)
+	_station_root.add_child(beacon)
+
+
+func _build_door_ring() -> void:
+	_door_ring = _make_ground_ring(
+		"StationDoorRing",
+		StationRules.DOOR_RADIUS - 0.35,
+		StationRules.DOOR_RADIUS,
+		Color(0.28, 0.82, 1.0, 0.72),
+		_station_door_pos + Vector3(0.0, 0.10, 0.0),
+		true
+	)
+	_door_ring_mat = _door_ring.material_override as StandardMaterial3D
 
 
 func _build_cave_prop() -> void:

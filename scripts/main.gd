@@ -2,7 +2,7 @@ extends Node3D
 ## Chaborz M-3 driving sandbox on a procedural desert rally track.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
-const MISSION_NO := 2
+const MISSION_NO := 3
 const TRACK_BOUNDARY := 172.0
 const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
@@ -205,6 +205,8 @@ func _process(delta: float) -> void:
 	if hud != null:
 		hud.set_drive_status(_speed, on_track, input.active_device, _boost_cd, boosting)
 		if not mission_info.is_empty():
+			if bool(mission_info.get("radar_upgrade", false)):
+				hud.set_radar_upgrade(true)
 			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]))
 			hud.set_combat_status(
 				int(mission_info["worms_alive"]),

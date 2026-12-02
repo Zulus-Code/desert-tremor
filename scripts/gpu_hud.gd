@@ -71,6 +71,7 @@ class _RadarWidget extends Control:
 	var pings: Array = []
 	var max_range := 60.0
 	var pulse_time := 0.0
+	var upgrade_enabled := false
 
 	func _draw() -> void:
 		var radius := minf(size.x, size.y) * 0.5 - 6.0
@@ -111,6 +112,10 @@ class _RadarWidget extends Control:
 				dot_r *= pulse
 				if phase == WormRules.PHASE_ATTACK:
 					draw_arc(dot_pos, dot_r + 3.5, 0.0, TAU, 20, Color(1.0, 0.25, 0.12, 0.75), 1.5)
+			if upgrade_enabled and ping.has("heading"):
+				var h_rad := deg_to_rad(float(ping["heading"]))
+				var h_dir := Vector2(sin(h_rad), -cos(h_rad))
+				draw_line(dot_pos - h_dir * dot_r, dot_pos - h_dir * (dot_r + 6.0), col, 2.0)
 			draw_circle(dot_pos, dot_r, col)
 
 
@@ -287,6 +292,12 @@ func set_radar_visible(show_radar: bool) -> void:
 		_radar.visible = show_radar
 
 
+func set_radar_upgrade(enabled: bool) -> void:
+	if _radar != null and _radar.upgrade_enabled != enabled:
+		_radar.upgrade_enabled = enabled
+		_radar.queue_redraw()
+
+
 func set_drive_status(
 	speed_mps: float,
 	on_track: bool,
@@ -327,12 +338,21 @@ func set_combat_status(
 		_mission_panel.visible = true
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
 	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
+	var mission_no := int(extra.get("mission_no", 1))
 	var bomb_state := String(extra.get("bomb_state", ""))
 	var bomb_line := ""
 	if bomb_state == BombRules.STATE_ARMED:
 		bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
-	_mission_label.text = "%s\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м%s" % [
-		title, objective, worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line
+	var station_line := ""
+	if mission_no == 3:
+		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
+		var st_max := maxf(float(extra.get("station_max_hp", StationRules.STATION_HP)), 1.0)
+		var st_pct := clampi(roundi((st_hp / st_max) * 100.0), 0, 100)
+		var wave_num := int(extra.get("wave_num", 1))
+		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
+		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
+	_mission_label.text = "%s\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м%s%s" % [
+		title, objective, worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line, station_line
 	]
 	if _bomb_bar != null:
 		var placing := bomb_state == BombRules.STATE_PLACING
@@ -348,7 +368,9 @@ func set_combat_status(
 			_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! · %s — повтор\n%s" % [restart_btn, notice]
 	elif defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
-		_notice_label.text = "БАГГИ УНИЧТОЖЕН — нажмите %s для рестарта" % restart_btn
+		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
+		var defeat_title := "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
+		_notice_label.text = "%s — нажмите %s для рестарта" % [defeat_title, restart_btn]
 	else:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
 		_notice_label.text = notice
