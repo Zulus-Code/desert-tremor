@@ -1,7 +1,7 @@
 class_name BuggyRig
 extends Node3D
 ## Runtime rig for the Chaborz glb: wheel spin/steer pivots and a two-axis turret.
-## Mesh names are the contract (docs/PLAN.md §8). Pivots are placed from mesh bounds,
+## Mesh names are the contract (AGENTS.md, Hard Contracts). Pivots are placed from mesh bounds,
 ## so nothing here depends on transforms authored in Blender.
 
 const SUFFIXES: Array[String] = ["fl", "fr", "rl", "rr"]
