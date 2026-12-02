@@ -25,17 +25,14 @@ godot --headless --path . --quit-after 120                      # сцена п�
 
 - `project.godot` — конфиг проекта
 - `scenes/main.tscn` — главная сцена
-- `scripts/main.gd` — цикл рейда, вождение, камера и столкновения
+- `scripts/main.gd` — песочница вождения, камера и синхронизация рига
 - `scripts/buggy_rig.gd` — рантайм-риг, склейка мешей (541 → 46) и запекание `CUSTOM0` для камуфляжа
 - `scripts/camo_materials.gd` + `shaders/camo.gdshader` — 3D-камуфляж (`desert`/`forest`) и PBR-материалы
 - `scripts/desert_track.gd` — процедурная песчаная трасса, дюны, пропы (`MultiMesh`), пыль и проверка LOS
-- `scripts/land_train.gd` — **мёртвый код** от снесённого плана про поезд, под удаление
-- `scripts/turret_weapons.gd` — Lock-On автосопровождение турели и стрельба трассерами
 - `scripts/input_controller.gd` — единый ввод Клавиатура+Мышь и Logitech F710 (XInput)
-- `scripts/gpu_hud.gd` — GPU-метрики, прицел захвата цели, телеметрия и подсказки
-- `scripts/rules/` — чистые правила (`lock_rules.gd`, `train_rules.gd`, `test_combat_rules.gd`)
+- `scripts/gpu_hud.gd` — GPU-метрики, телеметрия и подсказки
+- `scripts/rules/` — чистые правила (`lock_rules.gd`, `test_combat_rules.gd`)
 - `assets/models/chaborz.glb` — модель багги
-- `legacy/threejs/` — предыдущее веб-демо (справка)
 
 ## Важно
 

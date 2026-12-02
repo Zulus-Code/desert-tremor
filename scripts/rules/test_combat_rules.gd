@@ -1,5 +1,5 @@
 extends SceneTree
-## Headless unit tests for LockRules and TrainRules.
+## Headless unit tests for LockRules.
 
 var _failures := 0
 
@@ -14,7 +14,6 @@ func _initialize() -> void:
 	_test_lock_range_and_hysteresis()
 	_test_lock_los_and_angles()
 	_test_target_cycling()
-	_test_train_detachment_and_visibility()
 
 	if _failures == 0:
 		print("ALL COMBAT RULE TESTS PASSED")
@@ -77,36 +76,3 @@ func _test_target_cycling() -> void:
 	_check(first == "c2" or first == "c1", "must ignore out-of-range c3 and pick valid target")
 	var cycled := LockRules.pick_best_target_id(origin, Vector3.FORWARD, basis, cands, first, 1)
 	_check(cycled != "" and cycled != first and cycled != "c3", "cycling must switch between in-range targets")
-
-
-func _test_train_detachment_and_visibility() -> void:
-	var tr := TrainRules.new()
-	tr.reset(100.0, 500.0)
-	_check(tr.get_attached_car_count() == 4, "all 4 wagons start attached")
-	_check(not tr.is_train_destroyed(), "loco starts alive")
-
-	tr.step(1.0, 500.0)
-	_check(tr.cars[0].dist > 100.0, "train moves forward")
-
-	# Destroy coupling of car 2 -> cars 2, 3, 4 detach and decelerate; car 1 stays attached.
-	var broke := tr.damage_node(2, "coupling", 100.0)
-	_check(broke, "car 2 coupling breaks")
-	tr.step(0.5, 500.0)
-	_check(tr.get_attached_car_count() == 1, "only car 1 remains attached")
-	_check(tr.cars[2].detached and tr.cars[3].detached and tr.cars[4].detached, "cars 2..4 detached")
-	_check(not tr.cars[1].detached, "car 1 stays attached")
-	_check(tr.cars[2].speed < tr.cars[0].speed, "detached wagon decelerates")
-
-	# Stealth visibility: dune occlusion = 0; lights off & slow < lights on & fast.
-	var occluded := TrainRules.compute_visibility(Vector3(20, 0, 0), 15.0, true, false, Vector3.ZERO, Vector3.FORWARD, true)
-	_check(is_zero_approx(occluded), "occluded player has 0 visibility")
-
-	var dark_slow := TrainRules.compute_visibility(Vector3(35, 0, 0), 2.0, false, true, Vector3.ZERO, Vector3.FORWARD, true)
-	var bright_fast := TrainRules.compute_visibility(Vector3(35, 0, 0), 20.0, true, true, Vector3.ZERO, Vector3.FORWARD, true)
-	_check(bright_fast > dark_slow, "headlights and speed increase visibility")
-
-	var blinded := TrainRules.compute_visibility(Vector3(35, 0, 0), 2.0, false, true, Vector3.ZERO, Vector3.FORWARD, false)
-	_check(is_zero_approx(blinded), "destroyed searchlight reduces detection range to 26m")
-
-	tr.damage_node(0, "engine_core", 300.0)
-	_check(tr.is_train_destroyed(), "destroying loco core ends train")

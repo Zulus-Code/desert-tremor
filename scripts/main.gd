@@ -1,5 +1,5 @@
 extends Node3D
-## Desert Predator ("Тень в барханах"): simple 4-control driving + lock-on turret combat against the land-train.
+## Chaborz M-3 driving sandbox on a procedural desert rally track.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
 const TRACK_BOUNDARY := 172.0
@@ -7,12 +7,9 @@ const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
 const MAX_REVERSE := -10.0
 const MAX_STEER_DEG := 25.0
-const MAX_PLAYER_HP := 100.0
 
 var track: DesertTrack
 var rig: BuggyRig
-var train: LandTrain
-var weapons: TurretWeapons
 var camera: Camera3D
 var hud: GpuHud
 var input := InputController.new()
@@ -22,7 +19,6 @@ var _yaw := 0.0
 var _speed := 0.0
 var _steer_deg := 0.0
 var _wheel_spin_angle := 0.0
-var _player_hp := MAX_PLAYER_HP
 
 var _smooth_y := 0.0
 var _smooth_pitch := 0.0
@@ -34,17 +30,14 @@ var _elapsed := 0.0
 var _cam_yaw_offset := 0.0
 var _cam_pitch_deg := 20.0
 var _cam_dist := 8.2
-var _locked_pos := Vector3.ZERO
-var _has_lock_view := false
 
 
 func _ready() -> void:
 	_build_world()
 	_build_buggy()
-	_build_combat()
 	_build_camera()
 	_build_hud()
-	_reset_raid()
+	_reset_buggy()
 
 
 func _build_world() -> void:
@@ -96,18 +89,6 @@ func _build_buggy() -> void:
 	print("BuggyRig ready: ", rig.summary())
 
 
-func _build_combat() -> void:
-	train = LandTrain.new()
-	train.name = "LandTrain"
-	add_child(train)
-	train.build(track)
-
-	weapons = TurretWeapons.new()
-	weapons.name = "TurretWeapons"
-	add_child(weapons)
-	weapons.build()
-
-
 func _build_camera() -> void:
 	camera = Camera3D.new()
 	camera.fov = 60.0
@@ -121,21 +102,15 @@ func _build_hud() -> void:
 	add_child(hud)
 
 
-func _reset_raid() -> void:
+func _reset_buggy() -> void:
 	_pos = track.get_start_position()
 	_yaw = 0.0
 	_speed = 0.0
 	_steer_deg = 0.0
-	_player_hp = MAX_PLAYER_HP
 	_smooth_y = _pos.y
 	_smooth_pitch = 0.0
 	_smooth_roll = 0.0
 	_cam_yaw_offset = 0.0
-	_has_lock_view = false
-	if train != null:
-		train.reset_train(track)
-	if weapons != null:
-		weapons.reset_state()
 	_sync_rig_transform(1.0)
 	_update_camera(1.0)
 
@@ -151,65 +126,28 @@ func _process(delta: float) -> void:
 		return
 
 	input.poll()
-	var raid_over := (_player_hp <= 0.0) or train.rules.is_train_destroyed()
-	if input.restart_pressed or (raid_over and input.confirm_pressed):
-		_reset_raid()
+	if input.restart_pressed:
+		_reset_buggy()
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
 	_cam_yaw_offset = wrapf(_cam_yaw_offset - input.mouse_orbit_delta.x * 0.0055 - input.camera_stick.x * 2.0 * dt, -PI, PI)
 	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 50.0 * dt, 6.0, 52.0)
 
-	var alive := _player_hp > 0.0
 	var on_track := track.is_on_track(_pos.x, _pos.z)
-	_update_driving(dt, on_track, alive)
+	_update_driving(dt, on_track)
 	_sync_rig_transform(dt)
 	_update_rig_joints(dt)
-
-	train.step(dt, track, _pos, _speed, true)
-	var hit_dmg := train.consume_player_damage()
-	if hit_dmg > 0.0 and alive and not train.rules.is_train_destroyed():
-		_player_hp = maxf(0.0, _player_hp - hit_dmg)
-		input.rumble(0.45, 0.8, 0.18)
-
-	var vis := train.get_player_visibility()
-	if alive and vis < 0.22 and _player_hp < MAX_PLAYER_HP and not train.rules.is_train_destroyed():
-		_player_hp = minf(MAX_PLAYER_HP, _player_hp + 3.0 * dt)
-
-	var weapon_info := {}
-	if alive:
-		weapon_info = weapons.step(dt, rig, track, train, input)
-	else:
-		weapons.step(dt, rig, track, train, InputController.new())
-
-	var locked_tgt: Dictionary = weapon_info.get("locked_target", {})
-	_has_lock_view = not locked_tgt.is_empty()
-	if _has_lock_view:
-		_locked_pos = locked_tgt["pos"]
-
 	_update_camera(dt)
 	track.update_dust(dt, rig, _speed)
 
 	if hud != null:
 		hud.set_drive_status(_speed, on_track, input.active_device)
-		hud.set_combat_status(
-			train.rules.cars[0].core_hp,
-			260.0,
-			train.rules.get_attached_car_count(),
-			_player_hp,
-			weapons.overheated,
-			vis,
-			String(weapon_info.get("break_notice", "")),
-			train.rules.is_train_destroyed(),
-			_player_hp <= 0.0,
-			input.active_device
-		)
-		hud.update_reticle(camera, weapon_info, input.active_device)
 
 
-func _update_driving(dt: float, on_track: bool, alive: bool) -> void:
-	var throttle := input.throttle if alive else 0.0
-	var steer_input := input.steer if alive else 0.0
+func _update_driving(dt: float, on_track: bool) -> void:
+	var throttle := input.throttle
+	var steer_input := input.steer
 
 	var speed_ratio := clampf(absf(_speed) / MAX_SPEED_TRACK, 0.0, 1.0)
 	var max_steer := lerpf(MAX_STEER_DEG, 15.0, speed_ratio * 0.72)
@@ -219,9 +157,7 @@ func _update_driving(dt: float, on_track: bool, alive: bool) -> void:
 
 	var max_fwd := MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND
 	var prev_speed := _speed
-	if not alive:
-		_speed = move_toward(_speed, 0.0, 22.0 * dt)
-	elif throttle > 0.02:
+	if throttle > 0.02:
 		if _speed < 0.0:
 			_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		else:
@@ -251,13 +187,6 @@ func _update_driving(dt: float, on_track: bool, alive: bool) -> void:
 		_pos.x = clampf(_pos.x, -TRACK_BOUNDARY, TRACK_BOUNDARY)
 		_pos.z = clampf(_pos.z, -TRACK_BOUNDARY, TRACK_BOUNDARY)
 		_speed *= 0.4
-
-	if train != null:
-		var col := train.resolve_player_collision(_pos, 1.5)
-		if col["collided"]:
-			_pos = col["pos"]
-			_speed *= 0.45
-			input.rumble(0.6, 0.7, 0.14)
 
 	var accel_lon := (_speed - prev_speed) / maxf(dt, 0.001)
 	var target_susp_pitch := clampf(-accel_lon * 0.0032, -0.045, 0.045)
@@ -345,8 +274,6 @@ func _update_camera(dt: float) -> void:
 
 	var target := rig.global_position + Vector3(0.0, 1.4, 0.0)
 	target += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * clampf(_speed * 0.1, -0.8, 2.0)
-	if _has_lock_view and not looking_manually:
-		target = target.lerp(_locked_pos, 0.28)
 
 	var desired_pos := target + offset
 	desired_pos.y = maxf(desired_pos.y, track.sample_height(desired_pos.x, desired_pos.z) + 0.85)

@@ -1,10 +1,10 @@
 class_name GpuHud
 extends CanvasLayer
-## Minimalist HUD: top-right GPU metrics, top-left train/armor state, bottom-left 4-control hints, and lock reticle.
+## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  F или ПКМ — захват цели  ·  Пробел или ЛКМ — огонь"
-const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  A — захват цели  ·  Y — огонь"
+const HINTS_KBM := "WASD — езда  ·  СКМ — камера  ·  Колесо — зум  ·  Backspace — рестарт"
+const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  RS — камера  ·  Back — рестарт"
 
 var _label: Label
 var _mission_label: Label
@@ -120,6 +120,7 @@ func _build_ui() -> void:
 
 	var mission_panel := PanelContainer.new()
 	mission_panel.name = "MissionPanel"
+	mission_panel.visible = false
 	mission_panel.add_theme_stylebox_override("panel", style.duplicate())
 	mission_box.add_child(mission_panel)
 
@@ -199,6 +200,9 @@ func set_combat_status(
 ) -> void:
 	if _mission_label == null:
 		return
+	var mission_panel := _mission_label.get_parent() as Control
+	if mission_panel != null:
+		mission_panel.visible = true
 	var loco_pct := clampi(roundi(loco_hp * 100.0 / maxf(loco_max, 1.0)), 0, 100)
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
 	var stealth := "ОБНАРУЖЕН" if vis >= 0.42 else ("В ЛУЧЕ" if vis >= 0.16 else "ТЕНЬ")
