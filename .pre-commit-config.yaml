@@ -1,19 +1,23 @@
 # Local pre-commit and pre-push gates for Godot 4.7.2 (no CI by design).
-# Note: gdtoolkit/gdlint 4.5.0 is intentionally not used because its default rules flood
-# 8 of 9 clean GDScript files in this repo with 19 max-line-length (100) errors and do
-# not type-check Godot APIs or class_name symbols. `godot --check-only` runs native checks.
+# Godot hooks treat SCRIPT ERROR: / ERROR: in stderr as failure even when Godot exits 0.
+# gdlint runs with .gdlintrc alongside native Godot --check-only (warnings-as-errors in project.godot).
 
 repos:
   - repo: local
     hooks:
       - id: gdscript-check
-        name: GDScript lint/check (godot --check-only)
+        name: GDScript compile & strict warnings (Godot)
         language: system
         stages: [pre-commit]
         files: \.gd$
         require_serial: true
         entry: >-
-          bash -c 'rc=0; for f in "$@"; do godot --headless --path . --check-only --script "res://$f" || rc=1; done; exit "$rc"' --
+          bash -c 'rc=0; for f in "$@"; do
+          err=$(godot --headless --path . --check-only --script "res://$f" 2>&1 >/dev/null);
+          status=$?;
+          if [ $status -ne 0 ] || printf "%s\n" "$err" | grep -qE "SCRIPT ERROR:|ERROR:"; then
+            printf "%s\n" "$err" >&2; rc=1;
+          fi; done; exit "$rc"' --
 
       - id: combat-rule-tests
         name: Headless combat rule tests
@@ -21,21 +25,38 @@ repos:
         stages: [pre-commit]
         files: \.gd$
         pass_filenames: false
-        entry: godot --headless --path . --script res://scripts/rules/test_combat_rules.gd
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_combat_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: gdlint
+        name: GDScript lint (gdtoolkit)
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        require_serial: true
+        entry: gdlint
 
       - id: godot-import
         name: Godot headless import
         language: system
         stages: [pre-push]
         pass_filenames: false
-        entry: godot --headless --path . --import
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --import 2>&1); status=$?;
+          printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
       - id: godot-scene-smoke
         name: Godot headless scene smoke test
         language: system
         stages: [pre-push]
         pass_filenames: false
-        entry: godot --headless --path . --quit-after 120
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --quit-after 120 2>&1); status=$?;
+          printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
       - id: combat-rule-tests-push
         name: Headless combat rule tests (pre-push)
@@ -43,4 +64,7 @@ repos:
         stages: [pre-push]
         files: \.gd$
         pass_filenames: false
-        entry: godot --headless --path . --script res://scripts/rules/test_combat_rules.gd
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_combat_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'

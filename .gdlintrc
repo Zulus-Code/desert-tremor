@@ -1,0 +1,7 @@
+disable:
+  - max-line-length
+  - max-file-lines
+  - class-definitions-order
+max-public-methods: 25
+max-returns: 8
+function-arguments-number: 10

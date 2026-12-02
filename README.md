@@ -17,10 +17,11 @@ godot --editor --path .      # открыть в редакторе
 
 В проекте настроены **локальные Git-хуки** ([.pre-commit-config.yaml](.pre-commit-config.yaml)), а **CI намеренно отсутствует**:
 
-- **`pre-commit`** (срабатывает только при изменении `*.gd`, < 10 с):
-  - `godot --headless --path . --check-only --script res://<file>` по изменённым `*.gd` (используется вместо `gdlint` из `gdtoolkit 4.5.0`: `gdlint` на чистой кодовой базе выдаёт 19 ошибок `max-line-length=100` в 8 из 9 файлов и не резолвит типы/API Godot, тогда как `--check-only` проверяет реальный парсер и типизацию Godot 4.7.2);
-  - `godot --headless --path . --script res://scripts/rules/test_combat_rules.gd` (unit-тесты правил).
-- **`pre-push`**:
+- **`pre-commit`** (блокирующий, срабатывает при изменении `*.gd`, < 10 с):
+  - `godot --headless --path . --check-only --script res://<file>` по изменённым `*.gd` (парсер, типизация Godot 4.7.2 и 32 правила `gdscript/warnings/*=2` из `project.godot`, с контролем `SCRIPT ERROR:` / `ERROR:` в `stderr`);
+  - `godot --headless --path . --script res://scripts/rules/test_combat_rules.gd` (unit-тесты правил, также с проверкой `stderr`);
+  - `gdlint` из `gdtoolkit 4.5.0` с конфигом [.gdlintrc](.gdlintrc) (нейминг, гигиена кода и пороги сложности без шума по длине строк).
+- **`pre-push`** (блокирующий, все Godot-хуки проверяют `stderr` на `SCRIPT ERROR:` / `ERROR:`):
   - `godot --headless --path . --import` (импорт ассетов и реестра классов);
   - `godot --headless --path . --quit-after 120` (проверка запуска главной сцены);
   - `godot --headless --path . --script res://scripts/rules/test_combat_rules.gd` (при изменении `*.gd`).
