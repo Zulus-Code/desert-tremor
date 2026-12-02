@@ -1,24 +1,36 @@
 class_name Mission
 extends Node
-## Mission 1 ("Пропавший скот"): ranch gate, field funnel, 3 worms, player HP, radio lines, and 8m report zone.
+## Story missions 1 ("Пропавший скот") and 2 ("Кладка в пещере"): shared worm/radio/radar loop and per-mission setups.
 
 const PLAYER_MAX_HP := 100.0
 const RADAR_MAX_RANGE := 60.0
 const REPORT_RADIUS := 8.0
 const RADIO_LINE_DURATION := 4.5
 const RADIO_COMPLETE_DURATION := 5.0
+const M2_TURRET_DAMAGE_MULT := 1.5
 
 const GATE_POS_XZ := Vector2(0.0, -26.0)
 const FUNNEL_POS_XZ := Vector2(16.0, -86.0)
-const WORM_SPAWNS_XZ: Array[Vector2] = [
+const WORM_SPAWNS_M1_XZ: Array[Vector2] = [
 	Vector2(10.0, -72.0),
 	Vector2(24.0, -84.0),
 	Vector2(14.0, -98.0),
 ]
 
+const CAVE_ZONE_XZ := Vector2(20.0, -98.0)
+const WORM_SPAWNS_M2_XZ: Array[Vector2] = [
+	Vector2(-4.0, -84.0),
+	Vector2(46.0, -80.0),
+	Vector2(28.0, -132.0),
+]
+const SLAB_REST_LOCAL := Vector3(0.0, 5.9, -1.0)
+const SLAB_DROP_LOCAL := Vector3(0.0, 0.35, -0.4)
+
 const RADIO_INTRO_VAL := "Вэл: «Ребята из PSS, у ворот ранчо огромная воронка — за ночь пропал весь скот!»"
 const RADIO_INTRO_RHONDA := "Ронда: «Вижу три отметки на сейсморадаре. Это грабоиды — бей турелью в окно после выныривания!»"
 const RADIO_COMPLETE_RHONDA := "Ронда: «Чистая работа, Барсук. Сейсмика утихла — выезд закрыт, кредиты начислены.»"
+const RADIO_M2_START_RHONDA := "Ронда: «Кладка подтверждена. Ставь заряд и уходи.»"
+const RADIO_M2_BLAST_RHONDA := "Ронда: «Слишком организованно для животных...»"
 
 var worms: Array[Dictionary] = []
 var player_hp := PLAYER_MAX_HP
@@ -26,6 +38,7 @@ var failed := false
 var completed := false
 var active := true
 
+var _mission_no := 1
 var _track: DesertTrack
 var _props_root: Node3D
 var _visuals: Array[WormVisual] = []
@@ -35,16 +48,33 @@ var _radio_text := ""
 var _radio_timer := 0.0
 var _elapsed := 0.0
 
+var _cave_root: Node3D
+var _cave_slab: MeshInstance3D
+var _cave_zone_pos := Vector3.ZERO
+var _bomb_zone_ring: MeshInstance3D
+var _bomb_mesh: MeshInstance3D
+var _bomb_mat: StandardMaterial3D
+var _crater_ring: MeshInstance3D
+var _blast_light: OmniLight3D
+var _blast_dust: GPUParticles3D
+var _slab_tween: Tween
+var _flash_tween: Tween
+var _bomb: Dictionary = BombRules.make_bomb()
+var _bomb_progress := 0.0
+var _bomb_fuse_remaining := 0.0
 
-func setup(track: DesertTrack, world_parent: Node3D) -> void:
+
+func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> void:
 	_track = track
+	_mission_no = mission_no
 	_props_root = Node3D.new()
 	_props_root.name = "MissionProps"
 	world_parent.add_child(_props_root)
 
-	_build_ranch_gate()
-	_build_field_funnel()
-	_build_report_ring()
+	if _mission_no == 2:
+		_build_mission2()
+	else:
+		_build_mission1()
 	_build_worm_visuals()
 	reset()
 
@@ -59,9 +89,10 @@ func reset() -> void:
 	_radio_timer = 0.0
 
 	worms.clear()
-	for i in WORM_SPAWNS_XZ.size():
-		var sp := WORM_SPAWNS_XZ[i]
-		var y := _track.sample_height(sp.x, sp.y) if _track != null else 0.0
+	var spawns := _worm_spawns()
+	for i in spawns.size():
+		var sp := spawns[i]
+		var y := _sample_y(sp.x, sp.y)
 		var w := {
 			"id": "worm_%d" % i,
 			"label": "Грабоид %d" % (i + 1),
@@ -76,11 +107,13 @@ func reset() -> void:
 			_visuals[i].reset()
 			_visuals[i].update(w, 0.0)
 
-	if _report_ring != null:
-		_report_ring.visible = false
-
-	_queue_radio(RADIO_INTRO_VAL, RADIO_LINE_DURATION)
-	_queue_radio(RADIO_INTRO_RHONDA, RADIO_LINE_DURATION)
+	if _mission_no == 2:
+		_reset_mission2()
+	else:
+		if _report_ring != null:
+			_report_ring.visible = false
+		_queue_radio(RADIO_INTRO_VAL, RADIO_LINE_DURATION)
+		_queue_radio(RADIO_INTRO_RHONDA, RADIO_LINE_DURATION)
 
 
 func update(
@@ -107,7 +140,7 @@ func update(
 		}
 		for i in worms.size():
 			var next_w := WormRules.step_worm(worms[i], player_state, delta)
-			if bool(next_w.get("just_attacked", false)):
+			if not completed and bool(next_w.get("just_attacked", false)):
 				var atk: Dictionary = next_w.get("last_attack", {})
 				if bool(atk.get("hit", false)):
 					var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
@@ -125,6 +158,98 @@ func update(
 			bump_positions[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
 
 	var alive_count := _count_alive_worms()
+	var just_exploded := false
+	if _mission_no == 2:
+		var m2_res := _step_mission2(delta, buggy_pos, speed, input)
+		just_exploded = bool(m2_res["exploded"])
+		if bool(m2_res["blast_hit"]):
+			just_hit = true
+	else:
+		_step_mission1(alive_count, buggy_pos, input)
+
+	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
+	return {
+		"mission_no": _mission_no,
+		"mission_title": _mission_title(),
+		"worms": worms,
+		"bump_positions": bump_positions,
+		"pings": pings,
+		"max_range": RADAR_MAX_RANGE,
+		"noise_radius": noise,
+		"player_hp": player_hp,
+		"worms_alive": alive_count,
+		"worms_total": worms.size(),
+		"objective": _current_objective(alive_count),
+		"notice": _radio_text,
+		"completed": completed,
+		"failed": failed,
+		"just_hit": just_hit,
+		"just_exploded": just_exploded,
+		"bomb_state": String(_bomb.get("state", BombRules.STATE_IDLE)),
+		"bomb_progress": _bomb_progress,
+		"bomb_fuse_remaining": _bomb_fuse_remaining,
+		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if (_mission_no == 2 and completed) else 1.0,
+	}
+
+
+func get_bump_positions() -> Dictionary:
+	var out: Dictionary = {}
+	for i in worms.size():
+		if i < _visuals.size():
+			out[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
+	return out
+
+
+func is_failed() -> bool:
+	return failed
+
+
+func _build_mission1() -> void:
+	_build_ranch_gate()
+	_build_field_funnel()
+	_build_report_ring()
+
+
+func _build_mission2() -> void:
+	var zx := CAVE_ZONE_XZ.x
+	var zz := CAVE_ZONE_XZ.y
+	_cave_zone_pos = Vector3(zx, _sample_y(zx, zz), zz)
+	_build_cave_prop()
+	_build_bomb_zone_ring()
+	_build_bomb_mesh()
+	_build_blast_fx()
+
+
+func _reset_mission2() -> void:
+	if _slab_tween != null and _slab_tween.is_valid():
+		_slab_tween.kill()
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+
+	_bomb = BombRules.make_bomb()
+	_bomb_progress = 0.0
+	_bomb_fuse_remaining = 0.0
+
+	if _cave_slab != null:
+		_cave_slab.position = SLAB_REST_LOCAL
+		_cave_slab.rotation = Vector3.ZERO
+	if _bomb_zone_ring != null:
+		_bomb_zone_ring.visible = true
+	if _bomb_mesh != null:
+		_bomb_mesh.visible = false
+	if _crater_ring != null:
+		_crater_ring.visible = false
+	if _blast_light != null:
+		_blast_light.visible = false
+		_blast_light.light_energy = 0.0
+	if _blast_dust != null:
+		_blast_dust.emitting = false
+		_blast_dust.restart()
+
+	_queue_radio(RADIO_M2_START_RHONDA, RADIO_LINE_DURATION)
+
+
+func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController) -> void:
 	var returning := active and alive_count == 0 and not failed and not completed
 	if _report_ring != null:
 		_report_ring.visible = returning
@@ -141,34 +266,112 @@ func update(
 		if input != null:
 			input.rumble(0.25, 0.45, 0.22)
 
-	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
-	return {
-		"worms": worms,
-		"bump_positions": bump_positions,
-		"pings": pings,
-		"max_range": RADAR_MAX_RANGE,
-		"noise_radius": noise,
-		"player_hp": player_hp,
-		"worms_alive": alive_count,
-		"worms_total": worms.size(),
-		"objective": _current_objective(alive_count),
-		"notice": _radio_text,
-		"completed": completed,
-		"failed": failed,
-		"just_hit": just_hit,
-	}
+
+func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: InputController) -> Dictionary:
+	if _bomb_zone_ring != null and _bomb_zone_ring.visible:
+		var pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
+		_bomb_zone_ring.scale = Vector3(pulse, 0.25, pulse)
+
+	if not active or failed or completed:
+		return {"exploded": false, "blast_hit": false}
+
+	var state := String(_bomb.get("state", BombRules.STATE_IDLE))
+	if state == BombRules.STATE_IDLE:
+		_bomb_progress = 0.0
+		_bomb_fuse_remaining = 0.0
+		if input != null and input.use_held:
+			if BombRules.start_place(_bomb, buggy_pos, _cave_zone_pos, absf(speed)):
+				input.rumble(0.15, 0.22, 0.08)
+		return {"exploded": false, "blast_hit": false}
+
+	if state == BombRules.STATE_PLACING:
+		if input == null or not input.use_held:
+			BombRules.cancel_place(_bomb)
+			_bomb_progress = 0.0
+			return {"exploded": false, "blast_hit": false}
+
+		var place_res := BombRules.step_place(_bomb, buggy_pos, _cave_zone_pos, delta, absf(speed))
+		var status := String(place_res.get("status", BombRules.STATUS_CANCELLED))
+		if status == BombRules.STATUS_ARMED:
+			_bomb_progress = 1.0
+			_bomb_fuse_remaining = BombRules.FUSE_SEC
+			if _bomb_zone_ring != null:
+				_bomb_zone_ring.visible = false
+			if _bomb_mesh != null:
+				_bomb_mesh.visible = true
+			if input != null:
+				input.rumble(0.32, 0.55, 0.18)
+		elif status == BombRules.STATUS_CANCELLED:
+			_bomb_progress = 0.0
+		else:
+			_bomb_progress = float(place_res.get("progress", 0.0))
+		return {"exploded": false, "blast_hit": false}
+
+	if state == BombRules.STATE_ARMED:
+		var fuse_res := BombRules.step_fuse(_bomb, delta)
+		_bomb_fuse_remaining = float(fuse_res.get("remaining", 0.0))
+		if _bomb_mat != null:
+			var blink := 0.5 + 0.5 * sin(_elapsed * 14.0)
+			_bomb_mat.emission_energy_multiplier = lerpf(1.2, 4.2, blink)
+		if bool(fuse_res.get("exploded", false)):
+			_trigger_m2_explosion()
+			var blast_dmg := BombRules.blast_damage(buggy_pos, _cave_zone_pos)
+			var blast_hit := blast_dmg > 0.0
+			if blast_hit:
+				player_hp = maxf(0.0, player_hp - blast_dmg)
+				if input != null:
+					input.rumble(0.85, 1.0, 0.45)
+				if player_hp <= 0.0:
+					failed = true
+			if not failed:
+				completed = true
+				_radio_queue.clear()
+				_play_radio_now(RADIO_M2_BLAST_RHONDA, RADIO_COMPLETE_DURATION)
+				if input != null and not blast_hit:
+					input.rumble(0.35, 0.65, 0.30)
+			return {"exploded": true, "blast_hit": blast_hit}
+
+	return {"exploded": false, "blast_hit": false}
 
 
-func get_bump_positions() -> Dictionary:
-	var out: Dictionary = {}
-	for i in worms.size():
-		if i < _visuals.size():
-			out[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
-	return out
+func _trigger_m2_explosion() -> void:
+	if _bomb_mesh != null:
+		_bomb_mesh.visible = false
+	if _crater_ring != null:
+		_crater_ring.visible = true
+
+	if _blast_light != null:
+		_blast_light.visible = true
+		_blast_light.light_energy = 16.0
+		if _flash_tween != null and _flash_tween.is_valid():
+			_flash_tween.kill()
+		_flash_tween = create_tween()
+		_flash_tween.tween_property(_blast_light, "light_energy", 0.0, 0.25)
+		_flash_tween.tween_callback(func() -> void:
+			if _blast_light != null:
+				_blast_light.visible = false
+		)
+
+	if _blast_dust != null:
+		_blast_dust.restart()
+		_blast_dust.emitting = true
+
+	if _cave_slab != null:
+		if _slab_tween != null and _slab_tween.is_valid():
+			_slab_tween.kill()
+		_slab_tween = create_tween().set_parallel(true)
+		_slab_tween.tween_property(_cave_slab, "position", SLAB_DROP_LOCAL, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_slab_tween.tween_property(_cave_slab, "rotation", Vector3(0.16, 0.08, -0.14), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 
-func is_failed() -> bool:
-	return failed
+func _worm_spawns() -> Array[Vector2]:
+	return WORM_SPAWNS_M2_XZ if _mission_no == 2 else WORM_SPAWNS_M1_XZ
+
+
+func _mission_title() -> String:
+	if _mission_no == 2:
+		return "Миссия 2: Кладка в пещере"
+	return "Миссия 1: Пропавший скот"
 
 
 func _count_alive_worms() -> int:
@@ -190,6 +393,10 @@ func _current_objective(alive_count: int) -> String:
 		return "Багги уничтожен"
 	if completed:
 		return "Миссия выполнена"
+	if _mission_no == 2:
+		if String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+			return "Уезжай! Бомба 10 с"
+		return "Поставь бомбу у кладки"
 	if alive_count == 0:
 		return "Вернись к воротам"
 	return "Уничтожь грабоидов у воронки"
@@ -221,12 +428,157 @@ func _step_radio(delta: float) -> void:
 
 
 func _build_worm_visuals() -> void:
-	for i in WORM_SPAWNS_XZ.size():
+	for i in _worm_spawns().size():
 		var vis := WormVisual.new()
 		vis.name = "WormVisual_%d" % i
 		vis.set_terrain(_track)
 		_props_root.add_child(vis)
 		_visuals.append(vis)
+
+
+func _build_cave_prop() -> void:
+	var into_cave := Vector3(CAVE_ZONE_XZ.x, 0.0, CAVE_ZONE_XZ.y).normalized()
+	var yaw := atan2(-into_cave.x, -into_cave.z)
+
+	_cave_root = Node3D.new()
+	_cave_root.name = "CaveProp"
+	_cave_root.position = _cave_zone_pos
+	_cave_root.rotation.y = yaw
+	_props_root.add_child(_cave_root)
+
+	var mouth_mat := StandardMaterial3D.new()
+	mouth_mat.albedo_color = Color(0.04, 0.035, 0.035)
+	mouth_mat.roughness = 1.0
+
+	var mouth_mesh := BoxMesh.new()
+	mouth_mesh.size = Vector3(12.0, 5.8, 7.0)
+	var mouth := MeshInstance3D.new()
+	mouth.name = "CaveMouth"
+	mouth.mesh = mouth_mesh
+	mouth.material_override = mouth_mat
+	mouth.position = Vector3(0.0, 2.3, -8.5)
+	_cave_root.add_child(mouth)
+
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.50, 0.39, 0.27)
+	rock_mat.roughness = 0.94
+
+	var pillar_mesh := BoxMesh.new()
+	pillar_mesh.size = Vector3(2.6, 7.0, 3.2)
+	var cave_basis := Basis(Vector3.UP, yaw)
+	for side: float in [-1.0, 1.0]:
+		var local_xz := Vector3(side * 7.0, 0.0, -2.2)
+		var world_xz := _cave_zone_pos + cave_basis * local_xz
+		var gy := _sample_y(world_xz.x, world_xz.z)
+		var pillar := MeshInstance3D.new()
+		pillar.name = "CavePillar_%s" % ("L" if side < 0.0 else "R")
+		pillar.mesh = pillar_mesh
+		pillar.material_override = rock_mat
+		pillar.position = Vector3(local_xz.x, (gy - _cave_zone_pos.y) + 2.9, local_xz.z)
+		_cave_root.add_child(pillar)
+
+	var slab_mesh := BoxMesh.new()
+	slab_mesh.size = Vector3(16.2, 1.3, 9.2)
+	_cave_slab = MeshInstance3D.new()
+	_cave_slab.name = "CaveSlabRoof"
+	_cave_slab.mesh = slab_mesh
+	_cave_slab.material_override = rock_mat
+	_cave_slab.position = SLAB_REST_LOCAL
+	_cave_root.add_child(_cave_slab)
+
+
+func _build_bomb_zone_ring() -> void:
+	_bomb_zone_ring = _make_ground_ring(
+		"BombZoneRing",
+		BombRules.ZONE_RADIUS - 0.35,
+		BombRules.ZONE_RADIUS,
+		Color(1.0, 0.72, 0.20, 0.76),
+		_cave_zone_pos + Vector3(0.0, 0.10, 0.0),
+		true
+	)
+
+
+func _build_bomb_mesh() -> void:
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.42
+	cyl.bottom_radius = 0.48
+	cyl.height = 0.85
+	cyl.radial_segments = 10
+
+	_bomb_mat = StandardMaterial3D.new()
+	_bomb_mat.albedo_color = Color(0.92, 0.28, 0.14)
+	_bomb_mat.emission_enabled = true
+	_bomb_mat.emission = Color(1.0, 0.24, 0.10)
+	_bomb_mat.emission_energy_multiplier = 2.2
+	_bomb_mat.roughness = 0.55
+
+	_bomb_mesh = MeshInstance3D.new()
+	_bomb_mesh.name = "ArmedBomb"
+	_bomb_mesh.mesh = cyl
+	_bomb_mesh.material_override = _bomb_mat
+	_bomb_mesh.position = _cave_zone_pos + Vector3(0.0, 0.45, 0.0)
+	_bomb_mesh.visible = false
+	_props_root.add_child(_bomb_mesh)
+
+
+func _build_blast_fx() -> void:
+	_blast_light = OmniLight3D.new()
+	_blast_light.name = "BlastFlash"
+	_blast_light.light_color = Color.WHITE
+	_blast_light.omni_range = 65.0
+	_blast_light.omni_attenuation = 1.2
+	_blast_light.light_energy = 0.0
+	_blast_light.shadow_enabled = false
+	_blast_light.visible = false
+	_blast_light.position = _cave_zone_pos + Vector3(0.0, 2.5, 0.0)
+	_props_root.add_child(_blast_light)
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pmat.emission_sphere_radius = 4.5
+	pmat.direction = Vector3(0.0, 1.0, 0.0)
+	pmat.spread = 72.0
+	pmat.initial_velocity_min = 6.0
+	pmat.initial_velocity_max = 15.0
+	pmat.gravity = Vector3(0.0, -6.5, 0.0)
+	pmat.scale_min = 1.4
+	pmat.scale_max = 3.2
+
+	var puff_mesh := SphereMesh.new()
+	puff_mesh.radius = 0.45
+	puff_mesh.height = 0.90
+	puff_mesh.radial_segments = 6
+	puff_mesh.rings = 3
+
+	var puff_mat := StandardMaterial3D.new()
+	puff_mat.albedo_color = Color(0.84, 0.72, 0.52, 0.55)
+	puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	puff_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	puff_mat.roughness = 1.0
+	puff_mesh.material = puff_mat
+
+	_blast_dust = GPUParticles3D.new()
+	_blast_dust.name = "BlastDust"
+	_blast_dust.amount = 48
+	_blast_dust.lifetime = 1.6
+	_blast_dust.one_shot = true
+	_blast_dust.explosiveness = 0.92
+	_blast_dust.emitting = false
+	_blast_dust.process_material = pmat
+	_blast_dust.draw_pass_1 = puff_mesh
+	_blast_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_blast_dust.position = _cave_zone_pos + Vector3(0.0, 0.5, 0.0)
+	_props_root.add_child(_blast_dust)
+
+	_crater_ring = _make_ground_ring(
+		"BlastCraterRing",
+		4.2,
+		7.4,
+		Color(0.32, 0.24, 0.16, 1.0),
+		_cave_zone_pos + Vector3(0.0, 0.06, 0.0),
+		false
+	)
+	_crater_ring.scale = Vector3(1.0, 0.28, 1.0)
 
 
 func _build_ranch_gate() -> void:
@@ -272,7 +624,6 @@ func _build_ranch_gate() -> void:
 	crossbar.position = Vector3(gx, top_y, gz)
 	_props_root.add_child(crossbar)
 
-	# 6 fence sections: 3 extending left, 3 extending right.
 	var fence_post_mesh := CylinderMesh.new()
 	fence_post_mesh.top_radius = 0.12
 	fence_post_mesh.bottom_radius = 0.14
@@ -321,24 +672,16 @@ func _build_field_funnel() -> void:
 	var fz := FUNNEL_POS_XZ.y
 	var fy := _sample_y(fx, fz)
 
-	var rim := TorusMesh.new()
-	rim.inner_radius = 2.1
-	rim.outer_radius = 4.6
-	rim.rings = 18
-	rim.ring_segments = 6
-
-	var rim_mat := StandardMaterial3D.new()
-	rim_mat.albedo_color = Color(0.54, 0.41, 0.26)
-	rim_mat.roughness = 0.98
-
-	var funnel := MeshInstance3D.new()
-	funnel.name = "FieldFunnelRim"
-	funnel.mesh = rim
-	funnel.material_override = rim_mat
-	funnel.position = Vector3(fx, fy + 0.05, fz)
+	var funnel := _make_ground_ring(
+		"FieldFunnelRim",
+		2.1,
+		4.6,
+		Color(0.54, 0.41, 0.26),
+		Vector3(fx, fy + 0.05, fz),
+		false
+	)
 	funnel.scale = Vector3(1.0, 0.25, 1.0)
-	funnel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_props_root.add_child(funnel)
+	funnel.visible = true
 
 	var pit_mesh := CylinderMesh.new()
 	pit_mesh.top_radius = 2.3
@@ -360,31 +703,53 @@ func _build_field_funnel() -> void:
 
 
 func _build_report_ring() -> void:
+	var gy := _sample_y(GATE_POS_XZ.x, GATE_POS_XZ.y)
+	_report_ring = _make_ground_ring(
+		"ReportZoneRing",
+		REPORT_RADIUS - 0.35,
+		REPORT_RADIUS,
+		Color(0.32, 0.95, 0.45, 0.72),
+		Vector3(GATE_POS_XZ.x, gy + 0.10, GATE_POS_XZ.y),
+		true
+	)
+
+
+func _make_ground_ring(
+	node_name: String,
+	inner_r: float,
+	outer_r: float,
+	color: Color,
+	pos: Vector3,
+	unshaded_emissive: bool
+) -> MeshInstance3D:
 	var ring := TorusMesh.new()
-	ring.inner_radius = REPORT_RADIUS - 0.35
-	ring.outer_radius = REPORT_RADIUS
+	ring.inner_radius = inner_r
+	ring.outer_radius = outer_r
 	ring.rings = 28
 	ring.ring_segments = 6
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.32, 0.95, 0.45, 0.72)
-	mat.emission_enabled = true
-	mat.emission = Color(0.25, 0.90, 0.40)
-	mat.emission_energy_multiplier = 1.6
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	if unshaded_emissive:
+		mat.emission_enabled = true
+		mat.emission = Color(color.r, color.g, color.b)
+		mat.emission_energy_multiplier = 1.6
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	else:
+		mat.roughness = 0.98
 
-	var gy := _sample_y(GATE_POS_XZ.x, GATE_POS_XZ.y)
-	_report_ring = MeshInstance3D.new()
-	_report_ring.name = "ReportZoneRing"
-	_report_ring.mesh = ring
-	_report_ring.material_override = mat
-	_report_ring.position = Vector3(GATE_POS_XZ.x, gy + 0.10, GATE_POS_XZ.y)
-	_report_ring.scale = Vector3(1.0, 0.25, 1.0)
-	_report_ring.visible = false
-	_report_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_props_root.add_child(_report_ring)
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = ring
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = Vector3(1.0, 0.25, 1.0)
+	mi.visible = false
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_props_root.add_child(mi)
+	return mi
 
 
 func _sample_y(x: float, z: float) -> float:

@@ -13,12 +13,16 @@ const IDLE_RETURN_FACTOR := 0.45
 const MUZZLE_LOCAL := Vector3(0.0, 0.20, -1.06)
 const TRACER_POOL_SIZE := 8
 const FLASH_POOL_SIZE := 4
+const LOS_CACHE_INTERVAL := 1.0 / 8.0
 
 var locked_id := ""
+var damage_mult := 1.0
 
 var _yaw_deg := 0.0
 var _pitch_deg := IDLE_PITCH_DEG
 var _fire_cd := 0.0
+var _elapsed := 0.0
+var _los_cache: Dictionary = {}
 var _tracers: Array[Dictionary] = []
 var _flashes: Array[Dictionary] = []
 
@@ -33,6 +37,8 @@ func reset() -> void:
 	_yaw_deg = 0.0
 	_pitch_deg = IDLE_PITCH_DEG
 	_fire_cd = 0.0
+	_elapsed = 0.0
+	_los_cache.clear()
 	for t in _tracers:
 		t["life"] = 0.0
 		(t["node"] as MeshInstance3D).visible = false
@@ -49,6 +55,7 @@ func step(
 	worms: Array[Dictionary],
 	bump_positions: Dictionary = {}
 ) -> Dictionary:
+	_elapsed += maxf(delta, 0.0)
 	_update_effects(delta)
 	if rig == null or rig.turret_yaw == null or rig.turret_pitch == null:
 		return {}
@@ -63,16 +70,19 @@ func step(
 		var wid := String(w.get("id", ""))
 		var alive := not bool(w.get("dead", false)) and float(w.get("hp", WormRules.WORM_HP)) > 0.0
 		if not alive or wid.is_empty():
+			if not wid.is_empty():
+				_los_cache.erase(wid)
 			continue
 
 		var pos := _resolve_bump_pos(w, wid, track, bump_positions)
-		var los_clear := track.has_line_of_sight(origin, pos) if track != null else true
+		var los_entry := _cached_los(wid, origin, pos, track)
 		var phase := String(w.get("phase", WormRules.PHASE_DORMANT))
 		var prio := 1.0 if phase == WormRules.PHASE_VULNERABLE else (0.5 if phase == WormRules.PHASE_ATTACK else 0.1)
 		var cand := {
 			"id": wid,
 			"pos": pos,
-			"los_clear": los_clear,
+			"los_clear": bool(los_entry["los_clear"]),
+			"los_time": float(los_entry["los_time"]),
 			"alive": true,
 			"priority": prio,
 			"hp": float(w.get("hp", WormRules.WORM_HP)),
@@ -121,6 +131,21 @@ func step(
 		"nearest_target": nearest.get("target", {}),
 		"nearest_reason": String(nearest.get("reason", "")),
 	}
+
+
+func _cached_los(wid: String, origin: Vector3, pos: Vector3, track: DesertTrack) -> Dictionary:
+	if _los_cache.has(wid):
+		var cached: Dictionary = _los_cache[wid]
+		if _elapsed - float(cached.get("los_time", -1.0)) < LOS_CACHE_INTERVAL:
+			return cached
+
+	var los_clear := track.has_line_of_sight(origin, pos) if track != null else true
+	var entry := {
+		"los_clear": los_clear,
+		"los_time": _elapsed,
+	}
+	_los_cache[wid] = entry
+	return entry
 
 
 func _resolve_bump_pos(
@@ -247,7 +272,8 @@ func _apply_shot_damage(
 		if String(worms[i].get("id", "")) != hit_id:
 			continue
 		var in_window := String(worms[i].get("phase", "")) == WormRules.PHASE_VULNERABLE
-		var updated := WormRules.damage_worm(worms[i], WormRules.DAMAGE_PER_HIT, in_window)
+		var dmg := WormRules.DAMAGE_PER_HIT * maxf(damage_mult, 0.0)
+		var updated := WormRules.damage_worm(worms[i], dmg, in_window)
 		worms[i] = updated
 		if bool(updated.get("damaged", false)):
 			_spawn_flash(hit_pos)

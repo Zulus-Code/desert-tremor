@@ -2,6 +2,7 @@ extends Node3D
 ## Chaborz M-3 driving sandbox on a procedural desert rally track.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
+const MISSION_NO := 2
 const TRACK_BOUNDARY := 172.0
 const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
@@ -121,7 +122,7 @@ func _build_combat_and_mission() -> void:
 	mission = Mission.new()
 	mission.name = "Mission"
 	add_child(mission)
-	mission.setup(track, self)
+	mission.setup(track, self, MISSION_NO)
 
 
 func _reset_buggy() -> void:
@@ -188,12 +189,18 @@ func _process(delta: float) -> void:
 		mission_info = mission.update(dt, rig.global_position, buggy_fwd, _speed, boosting, input)
 		worms = mission_info["worms"]
 		bump_positions = mission_info["bump_positions"]
-		if bool(mission_info.get("just_hit", false)):
+		if bool(mission_info.get("just_exploded", false)):
+			_cam_shake = 0.55
+		elif bool(mission_info.get("just_hit", false)):
 			_cam_shake = 0.35
 
 	var weapon_info: Dictionary = {}
-	if turret != null and not mission_failed:
-		weapon_info = turret.step(dt, rig, track, input, worms, bump_positions)
+	if turret != null:
+		var reward_mult := float(mission_info.get("damage_mult_reward", 1.0))
+		if reward_mult > turret.damage_mult:
+			turret.damage_mult = reward_mult
+		if not mission_failed:
+			weapon_info = turret.step(dt, rig, track, input, worms, bump_positions)
 
 	if hud != null:
 		hud.set_drive_status(_speed, on_track, input.active_device, _boost_cd, boosting)
@@ -208,7 +215,8 @@ func _process(delta: float) -> void:
 				String(mission_info["notice"]),
 				bool(mission_info["completed"]),
 				bool(mission_info["failed"]),
-				input.active_device
+				input.active_device,
+				mission_info
 			)
 		else:
 			hud.set_radar_visible(false)

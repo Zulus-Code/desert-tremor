@@ -10,10 +10,12 @@ var throttle := 0.0
 var steer := 0.0
 var fire_held := false
 var boost_held := false
+var use_held := false
 
 var lock_pressed := false
 var restart_pressed := false
 var confirm_pressed := false
+var use_pressed := false
 
 var camera_stick := Vector2.ZERO
 var mouse_orbit_delta := Vector2.ZERO
@@ -103,11 +105,16 @@ func poll() -> void:
 		Input.is_key_pressed(KEY_SHIFT)
 		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_RIGHT_SHOULDER))
 	)
+	use_held = (
+		Input.is_key_pressed(KEY_E)
+		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_X))
+	)
 
 	var rmb_just := _rmb_just()
 	lock_pressed = _key_just(KEY_F) or rmb_just or (has_pad and _joy_just(_pad_id, JOY_BUTTON_A))
 	restart_pressed = _key_just(KEY_BACKSPACE) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_BACK))
 	confirm_pressed = lock_pressed or _key_just(KEY_ENTER) or _key_just(KEY_SPACE) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_START))
+	use_pressed = _key_just(KEY_E) or (has_pad and _joy_just(_pad_id, JOY_BUTTON_X))
 
 
 func rumble(weak: float, strong: float, duration: float) -> void:

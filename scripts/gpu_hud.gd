@@ -3,11 +3,13 @@ extends CanvasLayer
 ## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  СКМ/Колесо — камера  ·  Backspace — рестарт"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  RS — камера  ·  Back — рестарт"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  E — заряд  ·  СКМ/Колесо — камера  ·  Backspace — рестарт"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  RS — камера  ·  Back — рестарт"
 
 var _label: Label
+var _mission_panel: PanelContainer
 var _mission_label: Label
+var _bomb_bar: ProgressBar
 var _notice_label: Label
 var _drive_label: Label
 var _hint_label: Label
@@ -170,18 +172,41 @@ func _build_ui() -> void:
 	mission_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	add_child(mission_box)
 
-	var mission_panel := PanelContainer.new()
-	mission_panel.name = "MissionPanel"
-	mission_panel.visible = false
-	mission_panel.add_theme_stylebox_override("panel", style.duplicate())
-	mission_box.add_child(mission_panel)
+	_mission_panel = PanelContainer.new()
+	_mission_panel.name = "MissionPanel"
+	_mission_panel.visible = false
+	_mission_panel.add_theme_stylebox_override("panel", style.duplicate())
+	mission_box.add_child(_mission_panel)
+
+	var mission_content := VBoxContainer.new()
+	mission_content.name = "MissionContent"
+	mission_content.add_theme_constant_override("separation", 5)
+	_mission_panel.add_child(mission_content)
 
 	_mission_label = Label.new()
 	_mission_label.name = "MissionLabel"
 	_mission_label.add_theme_font_size_override("font_size", 17)
 	_mission_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
 	_mission_label.add_theme_constant_override("line_spacing", 3)
-	mission_panel.add_child(_mission_label)
+	mission_content.add_child(_mission_label)
+
+	_bomb_bar = ProgressBar.new()
+	_bomb_bar.name = "BombPlaceBar"
+	_bomb_bar.min_value = 0.0
+	_bomb_bar.max_value = 1.0
+	_bomb_bar.value = 0.0
+	_bomb_bar.show_percentage = false
+	_bomb_bar.custom_minimum_size = Vector2(0.0, 6.0)
+	_bomb_bar.visible = false
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.16, 0.17, 0.19, 0.90)
+	bar_bg.set_corner_radius_all(3)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = Color(1.0, 0.72, 0.20, 0.95)
+	bar_fill.set_corner_radius_all(3)
+	_bomb_bar.add_theme_stylebox_override("background", bar_bg)
+	_bomb_bar.add_theme_stylebox_override("fill", bar_fill)
+	mission_content.add_child(_bomb_bar)
 
 	_notice_label = Label.new()
 	_notice_label.name = "NoticeLabel"
@@ -293,17 +318,26 @@ func set_combat_status(
 	notice: String,
 	victory: bool,
 	defeat: bool,
-	device: String = "kbm"
+	device: String = "kbm",
+	extra: Dictionary = {}
 ) -> void:
 	if _mission_label == null:
 		return
-	var mission_panel := _mission_label.get_parent() as Control
-	if mission_panel != null:
-		mission_panel.visible = true
+	if _mission_panel != null:
+		_mission_panel.visible = true
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
-	_mission_label.text = "Миссия 1: Пропавший скот\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м" % [
-		objective, worms_alive, worms_total, hp_pct, roundi(noise_m)
+	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
+	var bomb_state := String(extra.get("bomb_state", ""))
+	var bomb_line := ""
+	if bomb_state == BombRules.STATE_ARMED:
+		bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
+	_mission_label.text = "%s\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м%s" % [
+		title, objective, worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line
 	]
+	if _bomb_bar != null:
+		var placing := bomb_state == BombRules.STATE_PLACING
+		_bomb_bar.visible = placing
+		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
 
 	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
 	if victory:
