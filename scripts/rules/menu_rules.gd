@@ -1,0 +1,159 @@
+class_name MenuRules
+extends RefCounted
+## Pure state machine for the start/mission-select menu and campaign flow.
+
+const MISSION_COUNT := 3
+
+var is_open := true
+var has_active_mission := false
+var active_mission_no := 1
+var selected_index := 0
+
+
+static func get_missions() -> Array[Dictionary]:
+	return [
+		{
+			"no": 1,
+			"title": "Пропавший скот",
+			"subtitle": "Тихо отследите нору червя в песках и уничтожьте её",
+		},
+		{
+			"no": 2,
+			"title": "Кладка в пещере",
+			"subtitle": "Зачистка гнезда в каньоне и бой в тесных скалах (+50% урон турели)",
+		},
+		{
+			"no": 3,
+			"title": "Сейсмостанция под угрозой",
+			"subtitle": "Оборона базы от волн молодых червей (апгрейд радара)",
+		},
+	]
+
+
+static func clamp_mission_no(mission_no: int) -> int:
+	return clampi(mission_no, 1, MISSION_COUNT)
+
+
+static func has_next_mission(mission_no: int) -> bool:
+	return mission_no >= 1 and mission_no < MISSION_COUNT
+
+
+static func next_mission_no(mission_no: int) -> int:
+	if has_next_mission(mission_no):
+		return mission_no + 1
+	return 0
+
+
+static func get_mission_info(mission_no: int) -> Dictionary:
+	var target := clamp_mission_no(mission_no)
+	for entry in get_missions():
+		if int(entry["no"]) == target:
+			return entry
+	return {}
+
+
+func build_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	if has_active_mission:
+		entries.append({
+			"id": "resume",
+			"kind": "resume",
+			"mission_no": active_mission_no,
+			"label": "Продолжить (Миссия %d)" % active_mission_no,
+			"subtitle": "Вернуться в текущую миссию без сброса прогресса",
+		})
+	entries.append({
+		"id": "start_new",
+		"kind": "start_new",
+		"mission_no": 1,
+		"label": "Играть сначала (Миссия 1)",
+		"subtitle": "Начать кампанию с первой миссии со стартовым снаряжением",
+	})
+	for mission_info in get_missions():
+		var m_no := int(mission_info["no"])
+		entries.append({
+			"id": "test_%d" % m_no,
+			"kind": "test",
+			"mission_no": m_no,
+			"label": "Миссия %d: %s" % [m_no, String(mission_info["title"])],
+			"subtitle": String(mission_info["subtitle"]),
+		})
+	return entries
+
+
+func move_selection(delta: int) -> int:
+	var entries := build_entries()
+	var count := entries.size()
+	if count <= 0:
+		selected_index = 0
+		return 0
+	selected_index = posmod(selected_index + delta, count)
+	return selected_index
+
+
+func set_selected_index(index: int) -> int:
+	var entries := build_entries()
+	if entries.is_empty():
+		selected_index = 0
+		return 0
+	selected_index = clampi(index, 0, entries.size() - 1)
+	return selected_index
+
+
+func open_menu() -> void:
+	is_open = true
+	selected_index = 0
+
+
+func toggle_menu() -> bool:
+	if not is_open:
+		open_menu()
+		return is_open
+	# Stay in the menu when no mission has started yet so Esc cannot drop into empty desert.
+	if has_active_mission:
+		is_open = false
+	return is_open
+
+
+func start_mission_direct(mission_no: int, reset_upgrades: bool = true) -> Dictionary:
+	var target := clamp_mission_no(mission_no)
+	is_open = false
+	has_active_mission = true
+	active_mission_no = target
+	selected_index = 0
+	return {
+		"action": "start_mission",
+		"mission_no": target,
+		"reset_upgrades": reset_upgrades,
+	}
+
+
+func advance_mission() -> Dictionary:
+	if has_active_mission and has_next_mission(active_mission_no):
+		return start_mission_direct(active_mission_no + 1, false)
+	return {
+		"action": "none",
+		"mission_no": active_mission_no,
+		"reset_upgrades": false,
+	}
+
+
+func activate_selected() -> Dictionary:
+	return activate_entry(selected_index)
+
+
+func activate_entry(index: int) -> Dictionary:
+	var entries := build_entries()
+	if entries.is_empty():
+		return {"action": "none", "mission_no": active_mission_no, "reset_upgrades": false}
+	var clamped := clampi(index, 0, entries.size() - 1)
+	var chosen := entries[clamped]
+	var kind := String(chosen["kind"])
+	if kind == "resume":
+		is_open = false
+		return {
+			"action": "resume",
+			"mission_no": active_mission_no,
+			"reset_upgrades": false,
+		}
+	return start_mission_direct(int(chosen["mission_no"]), true)

@@ -2,7 +2,6 @@ extends Node3D
 ## Chaborz M-3 driving sandbox on a procedural desert rally track.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
-const MISSION_NO := 3
 const TRACK_BOUNDARY := 172.0
 const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
@@ -18,9 +17,15 @@ var track: DesertTrack
 var rig: BuggyRig
 var camera: Camera3D
 var hud: GpuHud
+var game_menu: GameMenu
 var mission: Mission
 var turret: Turret
 var input := InputController.new()
+var _active_mission_no := 1
+
+var _sky_material: ProceduralSkyMaterial
+var _env: Environment
+var _sun: DirectionalLight3D
 
 var _pos := Vector3.ZERO
 var _yaw := 0.0
@@ -49,43 +54,58 @@ func _ready() -> void:
 	_build_camera()
 	_build_hud()
 	_build_combat_and_mission()
+	_build_menu()
+	_apply_scene_atmosphere(1, true)
 	_reset_buggy()
+	if hud != null:
+		hud.set_menu_mode(true)
 
 
 func _build_world() -> void:
-	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.31, 0.51, 0.72)
-	sky_material.sky_horizon_color = Color(0.82, 0.76, 0.64)
-	sky_material.ground_bottom_color = Color(0.62, 0.53, 0.38)
+	_sky_material = ProceduralSkyMaterial.new()
 	var sky := Sky.new()
-	sky.sky_material = sky_material
+	sky.sky_material = _sky_material
 
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.85, 0.77, 0.62)
-	env.fog_density = 0.0042
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = sky
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_env.ambient_light_energy = 0.55
+	_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	_env.fog_enabled = true
 	var world_env := WorldEnvironment.new()
-	world_env.environment = env
+	world_env.environment = _env
 	add_child(world_env)
 
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48.0, -32.0, 0.0)
-	sun.light_energy = 1.5
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_split_1 = 0.4
-	sun.directional_shadow_max_distance = 35.0
-	add_child(sun)
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-44.0, -32.0, 0.0)
+	_sun.light_energy = 1.5
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	_sun.directional_shadow_split_1 = 0.4
+	_sun.directional_shadow_max_distance = 75.0
+	add_child(_sun)
 
 	track = DesertTrack.new()
 	track.name = "DesertTrack"
 	add_child(track)
 	track.build()
+
+
+func _apply_scene_atmosphere(mission_no: int, in_menu: bool) -> void:
+	var profile := WorldRules.get_scene_profile(mission_no, in_menu)
+	if _sky_material != null:
+		_sky_material.sky_top_color = profile["sky_top"] as Color
+		_sky_material.sky_horizon_color = profile["sky_horizon"] as Color
+		_sky_material.ground_bottom_color = profile["ground_bottom"] as Color
+	if _env != null:
+		_env.fog_light_color = profile["fog_color"] as Color
+		_env.fog_density = float(profile["fog_density"])
+		_env.ambient_light_energy = float(profile["ambient_energy"])
+	if _sun != null:
+		_sun.rotation_degrees = Vector3(float(profile["sun_pitch_deg"]), float(profile["sun_yaw_deg"]), 0.0)
+		_sun.light_color = profile["sun_color"] as Color
+		_sun.light_energy = float(profile["sun_energy"])
 
 
 func _build_buggy() -> void:
@@ -121,13 +141,67 @@ func _build_combat_and_mission() -> void:
 
 	mission = Mission.new()
 	mission.name = "Mission"
+	mission.active = false
 	add_child(mission)
-	mission.setup(track, self, MISSION_NO)
+
+
+func _build_menu() -> void:
+	game_menu = GameMenu.new()
+	game_menu.name = "GameMenu"
+	game_menu.action_triggered.connect(_on_menu_action)
+	add_child(game_menu)
+
+
+func _on_menu_action(action: Dictionary) -> void:
+	var kind := String(action.get("action", "none"))
+	if kind == "resume":
+		if hud != null:
+			hud.set_menu_mode(false)
+		input.suppress_combat_until_release()
+		return
+	if kind == "start_mission":
+		_start_mission(int(action.get("mission_no", 1)), bool(action.get("reset_upgrades", true)))
+
+
+func _start_mission(mission_no: int, reset_upgrades: bool) -> void:
+	var target_no := MenuRules.clamp_mission_no(mission_no)
+	_active_mission_no = target_no
+	_apply_scene_atmosphere(target_no, false)
+	if turret != null:
+		if reset_upgrades:
+			turret.damage_mult = 1.0
+		turret.reset()
+	if hud != null:
+		if reset_upgrades:
+			hud.set_radar_upgrade(false)
+		hud.set_menu_mode(false)
+	if game_menu != null:
+		game_menu.mark_mission_started(target_no)
+	_reset_buggy()
+	if mission != null:
+		mission.setup(track, self, target_no)
+		mission.active = true
+	input.suppress_combat_until_release()
+
+
+func _menu_status_text() -> String:
+	if mission == null or game_menu == null or not game_menu.rules.has_active_mission:
+		return ""
+	var info := MenuRules.get_mission_info(_active_mission_no)
+	var title := String(info.get("title", ""))
+	if mission.completed:
+		return "Пройдена Миссия %d: %s" % [_active_mission_no, title]
+	if mission.failed:
+		return "Провалена Миссия %d: %s" % [_active_mission_no, title]
+	return "Пауза — Миссия %d: %s" % [_active_mission_no, title]
 
 
 func _reset_buggy() -> void:
-	_pos = track.get_start_position()
-	_yaw = 0.0
+	var idle_menu := game_menu == null or not game_menu.rules.has_active_mission
+	var profile := WorldRules.get_scene_profile(_active_mission_no, idle_menu)
+	var sp: Vector2 = profile["spawn_pos"] as Vector2
+	_pos = Vector3(sp.x, track.sample_height(sp.x, sp.y), sp.y)
+	_yaw = float(profile["spawn_yaw"])
 	_speed = 0.0
 	_steer_deg = 0.0
 	_boost_cd = 0.0
@@ -141,7 +215,7 @@ func _reset_buggy() -> void:
 	_update_camera(1.0)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	input.handle_event(event)
 
 
@@ -151,7 +225,34 @@ func _process(delta: float) -> void:
 	if rig == null:
 		return
 
-	input.poll()
+	input.poll(dt)
+	if game_menu != null and input.menu_pressed:
+		var now_open := game_menu.toggle_menu(_menu_status_text())
+		if hud != null:
+			hud.set_menu_mode(now_open)
+		if not now_open:
+			input.suppress_combat_until_release()
+		return
+
+	if game_menu != null and game_menu.is_open():
+		game_menu.set_device_hint(input.active_device)
+		if input.menu_back_pressed and game_menu.rules.has_active_mission:
+			game_menu.close_menu()
+			if hud != null:
+				hud.set_menu_mode(false)
+			input.suppress_combat_until_release()
+			return
+		if input.menu_move_y != 0:
+			game_menu.move_selection(input.menu_move_y)
+		if input.menu_confirm_pressed:
+			game_menu.activate_selected()
+		_update_menu_backdrop(dt)
+		return
+
+	if mission != null and mission.completed and input.next_mission_pressed and MenuRules.has_next_mission(_active_mission_no):
+		_start_mission(MenuRules.next_mission_no(_active_mission_no), false)
+		return
+
 	if input.restart_pressed:
 		_reset_buggy()
 		if turret != null:
@@ -173,6 +274,16 @@ func _process(delta: float) -> void:
 		_pos += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * (_speed * dt)
 	else:
 		_update_driving(dt, on_track)
+
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var col_res := CollisionRules.resolve_buggy_collisions(_pos, _speed, fwd_xz, track.get_driving_colliders())
+	_pos = col_res["pos"] as Vector3
+	_speed = float(col_res["speed"])
+	if bool(col_res["hit"]):
+		var imp := float(col_res["impact"])
+		if imp > 2.4:
+			_cam_shake = maxf(_cam_shake, clampf(imp * 0.025, 0.08, 0.28))
+			input.rumble(clampf(imp * 0.04, 0.14, 0.45), clampf(imp * 0.06, 0.20, 0.65), 0.14)
 
 	_sync_rig_transform(dt)
 	_update_rig_joints(dt)
@@ -353,6 +464,19 @@ func _ackermann_angles(center_rad: float) -> Vector2:
 	if center_rad > 0.0:
 		return Vector2(minf(inner, max_rad), minf(outer, max_rad))
 	return Vector2(-minf(outer, max_rad), -minf(inner, max_rad))
+
+
+func _update_menu_backdrop(dt: float) -> void:
+	_cam_shake = 0.0
+	if game_menu != null and not game_menu.rules.has_active_mission:
+		_speed = 0.0
+		_cam_dist = 8.2
+		_cam_pitch_deg = 20.0
+		_cam_yaw_offset = wrapf(_cam_yaw_offset + dt * 0.14, -PI, PI)
+	_sync_rig_transform(dt)
+	_update_camera(dt)
+	if track != null:
+		track.update_dust(dt, rig, 0.0)
 
 
 func _update_camera(dt: float) -> void:

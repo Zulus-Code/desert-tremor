@@ -4,8 +4,11 @@ extends RefCounted
 
 const ACQUIRE_RANGE := 32.0
 const BREAK_RANGE := 38.0
-const MIN_PITCH_DEG := -12.0
+const MIN_PITCH_DEG := -30.0
 const MAX_PITCH_DEG := 26.0
+const MIN_KEEP_PITCH_DEG := -55.0
+const MAX_KEEP_PITCH_DEG := 38.0
+const LOS_BREAK_GRACE_SEC := 0.85
 
 
 static func compute_turret_angles_deg(origin: Vector3, rig_basis: Basis, target_pos: Vector3) -> Vector2:
@@ -22,7 +25,9 @@ static func check_candidate(
 	target_pos: Vector3,
 	los_clear: bool,
 	alive: bool,
-	max_range: float
+	max_range: float,
+	min_pitch_deg: float = MIN_PITCH_DEG,
+	max_pitch_deg: float = MAX_PITCH_DEG
 ) -> Dictionary:
 	if not alive:
 		return {"ok": false, "reason": "dead", "distance": 0.0, "pitch_deg": 0.0}
@@ -36,7 +41,7 @@ static func check_candidate(
 
 	var angles := compute_turret_angles_deg(origin, rig_basis, target_pos)
 	var pitch_deg := angles.y
-	if pitch_deg < MIN_PITCH_DEG or pitch_deg > MAX_PITCH_DEG:
+	if pitch_deg < min_pitch_deg or pitch_deg > max_pitch_deg:
 		return {"ok": false, "reason": "out_of_angle", "distance": dist, "pitch_deg": pitch_deg}
 
 	return {"ok": true, "reason": "ok", "distance": dist, "pitch_deg": pitch_deg, "yaw_deg": angles.x}
@@ -49,7 +54,7 @@ static func can_acquire(
 	los_clear: bool,
 	alive: bool
 ) -> Dictionary:
-	return check_candidate(origin, rig_basis, target_pos, los_clear, alive, ACQUIRE_RANGE)
+	return check_candidate(origin, rig_basis, target_pos, los_clear, alive, ACQUIRE_RANGE, MIN_PITCH_DEG, MAX_PITCH_DEG)
 
 
 static func should_keep_lock(
@@ -57,9 +62,44 @@ static func should_keep_lock(
 	rig_basis: Basis,
 	target_pos: Vector3,
 	los_clear: bool,
-	alive: bool
+	alive: bool,
+	los_blocked_sec: float = 0.0,
+	los_grace_sec: float = 0.0
 ) -> Dictionary:
-	return check_candidate(origin, rig_basis, target_pos, los_clear, alive, BREAK_RANGE)
+	var effective_los := los_clear or los_blocked_sec < los_grace_sec
+	return check_candidate(
+		origin,
+		rig_basis,
+		target_pos,
+		effective_los,
+		alive,
+		BREAK_RANGE,
+		MIN_KEEP_PITCH_DEG,
+		MAX_KEEP_PITCH_DEG
+	)
+
+
+static func step_hold(
+	origin: Vector3,
+	rig_basis: Basis,
+	target_pos: Vector3,
+	los_clear: bool,
+	alive: bool,
+	prev_blocked_sec: float,
+	dt: float
+) -> Dictionary:
+	var blocked_sec := 0.0 if los_clear else prev_blocked_sec + maxf(dt, 0.0)
+	var res := should_keep_lock(
+		origin,
+		rig_basis,
+		target_pos,
+		los_clear,
+		alive,
+		blocked_sec,
+		LOS_BREAK_GRACE_SEC
+	)
+	res["blocked_sec"] = blocked_sec
+	return res
 
 
 static func pick_best_target_id(

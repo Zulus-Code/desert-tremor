@@ -1,11 +1,14 @@
 class_name WormVisual
 extends Node3D
-## Visual representation of one underground worm: sand bump, dust particles, attack telegraph ring, and persistent crater.
+## Visual representation of one sandworm: underground sand bump, telegraph ring, crater, and emerging 4-jaw Shai-Hulud rig.
+
+const WORM_MODEL_PATH := "res://assets/models/worm.glb"
+const MODEL_SCALE := 0.85
+const BURROW_DEPTH := -3.45
+const EMERGED_Y_OFFSET := -0.18
 
 const BUMP_BASE_SCALE := Vector3(1.7, 0.6, 1.7)
 const BUMP_HEIGHT_OFFSET := 0.05
-const VULNERABLE_LIFT := 0.35
-const VULNERABLE_SCALE := Vector3(1.85, 1.35, 1.85)
 const WOBBLE_AMPLITUDE := 0.08
 const WOBBLE_SPEED := 12.0
 
@@ -13,13 +16,36 @@ const COLOR_SAND := Color(0.76, 0.63, 0.42)
 const COLOR_TELEGRAPH := Color(0.86, 0.46, 0.24)
 const COLOR_VULNERABLE := Color(0.80, 0.30, 0.22)
 
+const JAW_CLOSE_DEG := {
+	"jaw_top": -50.0,
+	"jaw_bottom": -48.0,
+	"jaw_left": -38.0,
+	"jaw_right": -38.0,
+}
+const JAW_ROAR_EXTRA_DEG := {
+	"jaw_top": 6.0,
+	"jaw_bottom": 5.0,
+	"jaw_left": 5.0,
+	"jaw_right": 5.0,
+}
+
 var _track: DesertTrack
 var _bump: MeshInstance3D
 var _bump_mat: StandardMaterial3D
 var _particles: GPUParticles3D
 var _telegraph_ring: MeshInstance3D
 var _crater: MeshInstance3D
+
+var _model_pivot: Node3D
+var _model_scene: Node3D
+var _sand_collar: Node3D
+var _jaws: Dictionary = {}
+
 var _wobble_t := 0.0
+var _roar_t := 0.0
+var _emerge := 0.0
+var _jaw_open := 0.0
+var _facing_yaw := 0.0
 var _bump_world_pos := Vector3.ZERO
 
 
@@ -28,6 +54,7 @@ func _init() -> void:
 	_build_particles()
 	_build_telegraph_ring()
 	_build_crater()
+	_build_worm_model()
 
 
 func set_terrain(track: DesertTrack) -> void:
@@ -36,6 +63,10 @@ func set_terrain(track: DesertTrack) -> void:
 
 func reset() -> void:
 	_wobble_t = 0.0
+	_roar_t = 0.0
+	_emerge = 0.0
+	_jaw_open = 0.0
+	_facing_yaw = 0.0
 	_bump.visible = true
 	_bump.scale = BUMP_BASE_SCALE
 	_bump_mat.albedo_color = COLOR_SAND
@@ -43,16 +74,22 @@ func reset() -> void:
 	_particles.restart()
 	_telegraph_ring.visible = false
 	_crater.visible = false
+	if _model_pivot != null:
+		_model_pivot.visible = false
+	if _sand_collar != null:
+		_sand_collar.visible = false
+	_apply_jaw_pose()
 
 
 func get_bump_world_position() -> Vector3:
 	return _bump_world_pos
 
 
-func update(worm: Dictionary, delta: float) -> void:
+func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) -> void:
 	var raw_pos: Vector3 = worm.get("pos", Vector3.ZERO)
 	var ground_y := _sample_y(raw_pos.x, raw_pos.z)
 	var phase := String(worm.get("phase", WormRules.PHASE_DORMANT))
+	var timer := float(worm.get("phase_timer", WormRules.TELEGRAPH_SEC))
 	var is_dead := bool(worm.get("dead", false)) or float(worm.get("hp", WormRules.WORM_HP)) <= 0.0
 
 	if bool(worm.get("just_attacked", false)):
@@ -62,10 +99,15 @@ func update(worm: Dictionary, delta: float) -> void:
 		_bump.visible = false
 		_particles.emitting = false
 		_telegraph_ring.visible = false
+		_emerge = 0.0
+		_jaw_open = 0.0
+		if _model_pivot != null:
+			_model_pivot.visible = false
+		if _sand_collar != null:
+			_sand_collar.visible = false
 		_bump_world_pos = Vector3(raw_pos.x, ground_y + 0.3, raw_pos.z)
 		return
 
-	_bump.visible = true
 	var moving := phase == WormRules.PHASE_APPROACH or phase == WormRules.PHASE_RETREAT
 	var telegraphing := phase == WormRules.PHASE_ATTACK
 	var vulnerable := phase == WormRules.PHASE_VULNERABLE
@@ -87,26 +129,104 @@ func update(worm: Dictionary, delta: float) -> void:
 		target_scale = Vector3(1.9, 0.85, 1.9)
 		target_color = COLOR_TELEGRAPH
 	elif vulnerable:
-		extra_y = VULNERABLE_LIFT
-		target_scale = VULNERABLE_SCALE
 		target_color = COLOR_VULNERABLE
 
+	_update_worm_rig(raw_pos, ground_y, phase, timer, delta, face_dir)
+
+	_bump.visible = _emerge < 0.65
 	var bump_y := ground_y + BUMP_HEIGHT_OFFSET + extra_y
 	_bump.global_position = Vector3(raw_pos.x + wobble_x, bump_y, raw_pos.z + wobble_z)
 	_bump.scale = _bump.scale.lerp(target_scale, clampf(delta * 10.0, 0.0, 1.0))
 	_bump_mat.albedo_color = _bump_mat.albedo_color.lerp(target_color, clampf(delta * 12.0, 0.0, 1.0))
 
-	var target_lift := 0.40 if vulnerable else 0.30
-	_bump_world_pos = _bump.global_position + Vector3(0.0, target_lift, 0.0)
+	var fwd_xz := Vector3(-sin(_facing_yaw), 0.0, -cos(_facing_yaw))
+	var aim_h := lerpf(0.35, 1.65, _emerge)
+	_bump_world_pos = Vector3(raw_pos.x, ground_y + aim_h, raw_pos.z) + fwd_xz * (0.45 * _emerge)
 
-	_particles.emitting = moving
+	_particles.emitting = moving or (telegraphing and _emerge > 0.05)
 
 	_telegraph_ring.visible = telegraphing
 	if telegraphing:
 		_telegraph_ring.global_position = Vector3(raw_pos.x, ground_y + 0.08, raw_pos.z)
-		var timer := float(worm.get("phase_timer", WormRules.TELEGRAPH_SEC))
 		var pulse := 0.88 + 0.12 * sin(timer * 18.0)
 		_telegraph_ring.scale = Vector3(pulse, 1.0, pulse)
+
+
+func _update_worm_rig(
+	raw_pos: Vector3,
+	ground_y: float,
+	phase: String,
+	timer: float,
+	delta: float,
+	face_dir: Vector3
+) -> void:
+	if _model_pivot == null:
+		return
+
+	var horiz_dir := Vector3(face_dir.x, 0.0, face_dir.z)
+	if horiz_dir.length_squared() > 0.0004:
+		var target_yaw := atan2(-horiz_dir.x, -horiz_dir.z)
+		if _emerge <= 0.05:
+			_facing_yaw = target_yaw
+		else:
+			var dy := wrapf(target_yaw - _facing_yaw, -PI, PI)
+			_facing_yaw = wrapf(_facing_yaw + clampf(dy, -1.6 * delta, 1.6 * delta), -PI, PI)
+
+	var target_emerge := 0.0
+	var target_jaw := 0.0
+	if phase == WormRules.PHASE_ATTACK:
+		var p := clampf((0.90 - timer) / 0.90, 0.0, 1.0)
+		target_emerge = smoothstep(0.0, 1.0, p)
+		var jaw_p := clampf((p - 0.45) / 0.55, 0.0, 1.0)
+		target_jaw = smoothstep(0.0, 1.0, jaw_p)
+	elif phase == WormRules.PHASE_VULNERABLE:
+		target_emerge = 1.0
+		if timer > WormRules.VULNERABLE_SEC - 0.30:
+			var bite_t := (WormRules.VULNERABLE_SEC - timer) / 0.30
+			# Snap tightly shut at bite peak (t ~ 0.45), then flare open into roar
+			target_jaw = absf(bite_t * 2.0 - 1.0)
+		elif timer < 0.50:
+			target_jaw = smoothstep(0.0, 1.0, clampf(timer / 0.50, 0.0, 1.0))
+		else:
+			target_jaw = 1.0
+	elif phase == WormRules.PHASE_RETREAT:
+		target_jaw = 0.0
+		var dive_t := clampf((timer - (WormRules.RETREAT_SEC - 0.70)) / 0.70, 0.0, 1.0)
+		target_emerge = smoothstep(0.0, 1.0, dive_t)
+
+	_emerge = move_toward(_emerge, target_emerge, delta * 10.0)
+	_jaw_open = move_toward(_jaw_open, target_jaw, delta * 14.0)
+
+	_roar_t += delta
+	var sway := sin(_roar_t * 3.8) * 0.045 * _emerge
+
+	_model_pivot.visible = _emerge > 0.01
+	var y_pos := ground_y + lerpf(BURROW_DEPTH, EMERGED_Y_OFFSET, _emerge)
+	_model_pivot.global_position = Vector3(raw_pos.x, y_pos, raw_pos.z)
+	_model_pivot.rotation = Vector3(sway * 0.6, _facing_yaw + sway, 0.0)
+
+	if _sand_collar != null:
+		_sand_collar.visible = _emerge > 0.08
+		var back_xz := Vector3(sin(_facing_yaw), 0.0, cos(_facing_yaw))
+		_sand_collar.global_position = Vector3(raw_pos.x, ground_y - 0.24, raw_pos.z) + back_xz * 0.45
+		_sand_collar.rotation.y = _facing_yaw + PI
+		var mound_xz := MODEL_SCALE * 0.64
+		var mound_h := clampf(_emerge * 1.25, 0.25, 0.90) * MODEL_SCALE
+		_sand_collar.scale = Vector3(mound_xz, mound_h, mound_xz)
+
+	_apply_jaw_pose()
+
+
+func _apply_jaw_pose() -> void:
+	var breath := sin(_roar_t * 6.0) * _jaw_open
+	for jname: String in _jaws.keys():
+		var entry: Dictionary = _jaws[jname]
+		var jnode := entry["node"] as Node3D
+		var open_basis := entry["open_basis"] as Basis
+		var close_deg := float(JAW_CLOSE_DEG[jname])
+		var extra_deg := float(JAW_ROAR_EXTRA_DEG[jname])
+		var angle_deg := lerpf(close_deg, extra_deg * breath, _jaw_open)
+		jnode.transform.basis = open_basis * Basis(Vector3.RIGHT, deg_to_rad(angle_deg))
 
 
 func _sample_y(x: float, z: float) -> float:
@@ -126,6 +246,55 @@ func _place_crater(x: float, z: float, ground_y: float) -> void:
 		var x_axis := n.cross(fwd).normalized()
 		var z_axis := x_axis.cross(n).normalized()
 		_crater.global_transform = Transform3D(Basis(x_axis, n, z_axis), Vector3(x, ground_y + 0.04, z))
+
+
+func _build_worm_model() -> void:
+	var packed := load(WORM_MODEL_PATH) as PackedScene
+	if packed == null:
+		push_error("WormVisual: cannot load %s" % WORM_MODEL_PATH)
+		return
+
+	_model_pivot = Node3D.new()
+	_model_pivot.name = "WormModelPivot"
+	_model_pivot.visible = false
+	add_child(_model_pivot)
+
+	_model_scene = packed.instantiate() as Node3D
+	_model_scene.name = "ShaiHulud"
+	_model_scene.rotation.y = PI
+	_model_scene.scale = Vector3.ONE * MODEL_SCALE
+	_model_pivot.add_child(_model_scene)
+
+	for node in _model_scene.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		var is_mound := String(mi.name) == "sand_mound"
+		mi.cast_shadow = (
+			GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if is_mound
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		)
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(s)
+				if mat is BaseMaterial3D:
+					(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
+
+	var mound := _model_scene.find_child("sand_mound", true, false) as Node3D
+	if mound != null:
+		mound.get_parent().remove_child(mound)
+		mound.owner = null
+		add_child(mound)
+		_sand_collar = mound
+		_sand_collar.visible = false
+
+	for jname: String in JAW_CLOSE_DEG.keys():
+		var jnode := _model_scene.find_child(jname, true, false) as Node3D
+		if jnode != null:
+			_jaws[jname] = {
+				"node": jnode,
+				"open_basis": jnode.transform.basis,
+			}
+	_apply_jaw_pose()
 
 
 func _build_bump() -> void:

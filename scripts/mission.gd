@@ -17,22 +17,24 @@ const WORM_SPAWNS_M1_XZ: Array[Vector2] = [
 	Vector2(14.0, -98.0),
 ]
 
-const CAVE_ZONE_XZ := Vector2(20.0, -98.0)
+const CAVE_ZONE_XZ := Vector2(98.0, -52.0)
+const M2_APPROACH_XZ := Vector2(58.0, -12.0)
 const WORM_SPAWNS_M2_XZ: Array[Vector2] = [
-	Vector2(-4.0, -84.0),
-	Vector2(46.0, -80.0),
-	Vector2(28.0, -132.0),
+	Vector2(72.0, -28.0),
+	Vector2(108.0, -30.0),
+	Vector2(76.0, -68.0),
 ]
-const SLAB_REST_LOCAL := Vector3(0.0, 5.9, -1.0)
-const SLAB_DROP_LOCAL := Vector3(0.0, 0.35, -0.4)
+const SLAB_REST_LOCAL := Vector3(0.0, 6.2, -2.8)
+const SLAB_DROP_LOCAL := Vector3(0.0, -0.35, -3.2)
 
-const STATION_POS_XZ := Vector2(0.0, -108.0)
+const STATION_POS_XZ := Vector2(18.0, 92.0)
+const M3_SPAWN_XZ := Vector2(18.0, 28.0)
 const STATION_DOOR_OFFSET_Z := 4.55
 const STATION_BLOCK_SIZE := Vector3(12.0, 5.0, 9.0)
 const STATION_DOOR_SIZE := Vector3(2.4, 3.2, 0.16)
 const STATION_MAST_HEIGHT := 9.0
-const WAVE_SPAWN_MIN_R := 80.0
-const WAVE_SPAWN_MAX_R := 110.0
+const WAVE_SPAWN_MIN_R := 66.0
+const WAVE_SPAWN_MAX_R := 92.0
 
 const RADIO_INTRO_VAL := "Вэл: «Ребята из PSS, у ворот ранчо огромная воронка — за ночь пропал весь скот!»"
 const RADIO_INTRO_RHONDA := "Ронда: «Вижу три отметки на сейсморадаре. Это грабоиды — бей турелью в окно после выныривания!»"
@@ -90,6 +92,7 @@ var _worm_headings: Dictionary = {}
 
 
 func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> void:
+	cleanup()
 	_track = track
 	_mission_no = mission_no
 	_props_root = Node3D.new()
@@ -104,6 +107,48 @@ func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> voi
 		_build_mission1()
 	_build_worm_visuals()
 	reset()
+
+
+func cleanup() -> void:
+	if _slab_tween != null and _slab_tween.is_valid():
+		_slab_tween.kill()
+	_slab_tween = null
+	if _flash_tween != null and _flash_tween.is_valid():
+		_flash_tween.kill()
+	_flash_tween = null
+
+	worms.clear()
+	_visuals.clear()
+	_prev_worm_positions.clear()
+	_worm_headings.clear()
+	_radio_queue.clear()
+	_radio_text = ""
+	_radio_timer = 0.0
+	completed = false
+	failed = false
+
+	_report_ring = null
+	_cave_root = null
+	_cave_slab = null
+	_bomb_zone_ring = null
+	_bomb_mesh = null
+	_bomb_mat = null
+	_crater_ring = null
+	_blast_light = null
+	_blast_dust = null
+	_station_root = null
+	_station_beacon_mat = null
+	_door_ring = null
+	_door_ring_mat = null
+
+	if _props_root != null and is_instance_valid(_props_root):
+		var parent := _props_root.get_parent()
+		if parent != null:
+			parent.remove_child(_props_root)
+		_props_root.queue_free()
+	_props_root = null
+	if _track != null:
+		_track.clear_mission_obstacles()
 
 
 func reset() -> void:
@@ -194,8 +239,12 @@ func update(
 	for i in _visuals.size():
 		if i < worms.size():
 			_visuals[i].visible = true
-			_visuals[i].update(worms[i], delta)
-			bump_positions[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
+			var w_cur: Dictionary = worms[i]
+			var wid := String(w_cur.get("id", ""))
+			var w_pos := w_cur.get("pos", Vector3.ZERO) as Vector3
+			var face_dir := _worm_face_dir(wid, w_pos, buggy_pos)
+			_visuals[i].update(w_cur, delta, face_dir)
+			bump_positions[wid] = _visuals[i].get_bump_world_position()
 		else:
 			_visuals[i].visible = false
 
@@ -272,8 +321,9 @@ func _build_mission3() -> void:
 	var sx := STATION_POS_XZ.x
 	var sz := STATION_POS_XZ.y
 	_station_pos = Vector3(sx, _sample_y(sx, sz), sz)
-	var dz := sz + STATION_DOOR_OFFSET_Z
-	_station_door_pos = Vector3(sx, _sample_y(sx, dz), dz)
+	# Orient the station so its front door (+Z local -> rotated by PI = -Z world) faces North toward the approach road.
+	var door_z := sz - STATION_DOOR_OFFSET_Z
+	_station_door_pos = Vector3(sx, _sample_y(sx, door_z), door_z)
 	_build_station_prop()
 	_build_door_ring()
 
@@ -323,8 +373,8 @@ func _reset_mission2() -> void:
 		_blast_light.visible = false
 		_blast_light.light_energy = 0.0
 	if _blast_dust != null:
-		_blast_dust.emitting = false
 		_blast_dust.restart()
+		_blast_dust.emitting = false
 
 	_queue_radio(RADIO_M2_START_RHONDA, RADIO_LINE_DURATION)
 
@@ -335,7 +385,7 @@ func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController
 		_report_ring.visible = returning
 		if returning:
 			var pulse := 0.96 + 0.04 * sin(_elapsed * 4.5)
-			_report_ring.scale = Vector3(pulse, 0.25, pulse)
+			_report_ring.scale = Vector3(pulse, 1.0, pulse)
 
 	if returning and _is_in_report_zone(buggy_pos):
 		completed = true
@@ -350,7 +400,7 @@ func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController
 func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: InputController) -> Dictionary:
 	if _bomb_zone_ring != null and _bomb_zone_ring.visible:
 		var pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
-		_bomb_zone_ring.scale = Vector3(pulse, 0.25, pulse)
+		_bomb_zone_ring.scale = Vector3(pulse, 1.0, pulse)
 
 	if not active or failed or completed:
 		return {"exploded": false, "blast_hit": false}
@@ -488,10 +538,10 @@ func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) ->
 		if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
 			alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)
 
-	var st_res := StationRules.step_station(_station, alive_positions, _station_door_pos, buggy_pos, delta)
+	var st_res := StationRules.step_station(_station, worms, _station_door_pos, buggy_pos, delta)
 	if _door_ring != null:
 		var ring_pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
-		_door_ring.scale = Vector3(ring_pulse, 0.25, ring_pulse)
+		_door_ring.scale = Vector3(ring_pulse, 1.0, ring_pulse)
 		if _door_ring_mat != null:
 			var chewing := int(st_res.get("chewing", 0)) > 0
 			var ring_col := Color(1.0, 0.30, 0.16, 0.86) if chewing else Color(0.28, 0.82, 1.0, 0.72)
@@ -528,10 +578,11 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 	worms.clear()
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
-	var arc_min := -0.14 * PI
-	var arc_max := 1.14 * PI
+	var arc := WorldRules.compute_front_arc(Vector2(0.0, -1.0))
+	var arc_min := arc.x
+	var arc_max := arc.y
 	var span := arc_max - arc_min
-	var avoid_origin := Vector2.ZERO if wave_idx == 0 else Vector2(_station_door_pos.x, _station_door_pos.z)
+	var avoid_origin := M3_SPAWN_XZ if wave_idx == 0 else Vector2(_station_door_pos.x, _station_door_pos.z)
 
 	for i in count:
 		var t0 := float(i) / float(maxi(count, 1))
@@ -621,6 +672,19 @@ func _current_objective(alive_count: int, buggy_pos: Vector3) -> String:
 		var armed := String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
 		return "Уезжай! Бомба 10 с" if armed else "Поставь бомбу у кладки"
 	return "Вернись к воротам" if alive_count == 0 else "Уничтожь грабоидов у воронки"
+
+
+func _worm_face_dir(wid: String, w_pos: Vector3, buggy_pos: Vector3) -> Vector3:
+	if _mission_no == 3 and StationRules.pick_target(w_pos, buggy_pos, _station_door_pos) == StationRules.TARGET_STATION:
+		var to_door := _station_door_pos - w_pos
+		if to_door.length_squared() > 0.001:
+			return to_door
+	var to_buggy := buggy_pos - w_pos
+	if to_buggy.length_squared() > 0.001:
+		return to_buggy
+	if _worm_headings.has(wid):
+		return _worm_headings[wid] as Vector3
+	return Vector3.FORWARD
 
 
 func _snapshot_worm_positions() -> void:
@@ -717,20 +781,11 @@ func _build_station_prop() -> void:
 	_station_root = Node3D.new()
 	_station_root.name = "SeismicStation"
 	_station_root.position = _station_pos
+	_station_root.rotation.y = PI
 	_props_root.add_child(_station_root)
 
-	var concrete_mat := StandardMaterial3D.new()
-	concrete_mat.albedo_color = Color(0.62, 0.60, 0.56)
-	concrete_mat.roughness = 0.92
-
-	var block_mesh := BoxMesh.new()
-	block_mesh.size = STATION_BLOCK_SIZE
-	var block := MeshInstance3D.new()
-	block.name = "StationBlock"
-	block.mesh = block_mesh
-	block.material_override = concrete_mat
-	block.position = Vector3(0.0, 2.1, 0.0)
-	_station_root.add_child(block)
+	var bunker := _make_prop_node("StationBunker", true, Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, _station_root, true)
+	bunker.name = "StationBlock"
 
 	var door_mat := StandardMaterial3D.new()
 	door_mat.albedo_color = Color(0.05, 0.05, 0.06)
@@ -742,45 +797,99 @@ func _build_station_prop() -> void:
 	door.name = "StationDoor"
 	door.mesh = door_mesh
 	door.material_override = door_mat
-	door.position = Vector3(0.0, 1.5, STATION_DOOR_OFFSET_Z)
+	door.position = Vector3(0.0, 1.65, STATION_DOOR_OFFSET_Z - 0.12)
 	_station_root.add_child(door)
 
-	var mast_mat := StandardMaterial3D.new()
-	mast_mat.albedo_color = Color(0.34, 0.36, 0.38)
-	mast_mat.metallic = 0.55
-	mast_mat.roughness = 0.45
+	var pedestal_mesh := BoxMesh.new()
+	pedestal_mesh.size = Vector3(2.2, 0.85, 2.2)
+	var pedestal_mat := StandardMaterial3D.new()
+	pedestal_mat.albedo_color = Color(0.28, 0.30, 0.32)
+	pedestal_mat.roughness = 0.85
+	var pedestal := MeshInstance3D.new()
+	pedestal.name = "DishPedestal"
+	pedestal.mesh = pedestal_mesh
+	pedestal.material_override = pedestal_mat
+	pedestal.position = Vector3(3.2, 4.95, -1.4)
+	_station_root.add_child(pedestal)
 
-	var mast_mesh := CylinderMesh.new()
-	mast_mesh.top_radius = 0.08
-	mast_mesh.bottom_radius = 0.15
-	mast_mesh.height = STATION_MAST_HEIGHT
-	mast_mesh.radial_segments = 8
-	var mast := MeshInstance3D.new()
-	mast.name = "AntennaMast"
-	mast.mesh = mast_mesh
-	mast.material_override = mast_mat
-	mast.position = Vector3(3.4, 4.6 + STATION_MAST_HEIGHT * 0.5, -1.5)
-	_station_root.add_child(mast)
+	var dish := _make_prop_node("StationDishTower", true, Vector3(3.2, 5.15, -1.4), 0.3, Vector3(1.12, 1.0, 1.12), _station_root, true)
+	dish.name = "AntennaMast"
 
 	var beacon_mesh := SphereMesh.new()
-	beacon_mesh.radius = 0.38
-	beacon_mesh.height = 0.76
+	beacon_mesh.radius = 0.40
+	beacon_mesh.height = 0.80
 	beacon_mesh.radial_segments = 10
 	beacon_mesh.rings = 6
 
 	_station_beacon_mat = StandardMaterial3D.new()
 	_station_beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
 	_station_beacon_mat.emission_enabled = true
-	_station_beacon_mat.emission = Color(1.0, 0.12, 0.08)
-	_station_beacon_mat.emission_energy_multiplier = 3.0
-	_station_beacon_mat.roughness = 0.35
+	_station_beacon_mat.emission = Color(1.0, 0.14, 0.08)
+	_station_beacon_mat.emission_energy_multiplier = 3.5
+	_station_beacon_mat.roughness = 0.30
 
 	var beacon := MeshInstance3D.new()
 	beacon.name = "AntennaBeacon"
 	beacon.mesh = beacon_mesh
 	beacon.material_override = _station_beacon_mat
-	beacon.position = Vector3(3.4, 4.6 + STATION_MAST_HEIGHT + 0.15, -1.5)
+	beacon.position = Vector3(3.2, 13.95, -1.4)
 	_station_root.add_child(beacon)
+
+	var pad_light := OmniLight3D.new()
+	pad_light.name = "PadFloodLight"
+	pad_light.light_color = Color(1.0, 0.83, 0.56)
+	pad_light.omni_range = 28.0
+	pad_light.light_energy = 2.6
+	pad_light.shadow_enabled = false
+	pad_light.position = Vector3(0.0, 4.4, 6.2)
+	_station_root.add_child(pad_light)
+
+	var side_light := OmniLight3D.new()
+	side_light.name = "CompoundCoolLight"
+	side_light.light_color = Color(0.55, 0.78, 1.0)
+	side_light.omni_range = 20.0
+	side_light.light_energy = 1.5
+	side_light.shadow_enabled = false
+	side_light.position = Vector3(-5.2, 3.8, -1.8)
+	_station_root.add_child(side_light)
+
+	var st_basis := Basis(Vector3.UP, PI)
+	if _track != null:
+		_track.register_mission_obb(_station_pos.x, _station_pos.z, 6.3, 4.9, PI)
+		_track.register_mission_obstacle(_station_pos + Vector3(0.0, 2.5, 0.0), 5.6)
+
+	for entry: Array in [
+		[Vector3(-9.5, 0.0, 7.6), -0.45],
+		[Vector3(-6.2, 0.0, 9.2), -0.18],
+		[Vector3(6.2, 0.0, 9.2), 0.18],
+		[Vector3(9.5, 0.0, 7.6), 0.45],
+	]:
+		var bp: Vector3 = entry[0]
+		var b_yaw := float(entry[1])
+		var world_b := _station_pos + st_basis * bp
+		var ground_y := _sample_footprint_min(world_b.x, world_b.z, 1.4, 0.6)
+		var by := ground_y - _station_pos.y - 0.06
+		_make_prop_node("ConcreteBarrier", true, Vector3(bp.x, by, bp.z), b_yaw, Vector3.ONE, _station_root, true)
+		if _track != null:
+			_track.register_mission_obb(world_b.x, world_b.z, 1.45, 0.48, PI + b_yaw)
+
+	for entry: Array in [
+		[Vector3(-7.4, 0.0, 1.6), 0.5],
+		[Vector3(7.4, 0.0, -2.2), -0.7],
+	]:
+		var dp: Vector3 = entry[0]
+		var world_d := _station_pos + st_basis * dp
+		var dy := _sample_footprint_min(world_d.x, world_d.z, 0.9) - _station_pos.y - 0.06
+		_make_prop_node("BarrelCrate", false, Vector3(dp.x, dy, dp.z), float(entry[1]), Vector3.ONE * 1.1, _station_root, true)
+		if _track != null:
+			_track.register_mission_circle(world_d.x, world_d.z, 1.0)
+
+	for sx: float in [-11.5, 11.5]:
+		var world_p := _station_pos + st_basis * Vector3(sx, 0.0, 10.8)
+		var py := _sample_footprint_min(world_p.x, world_p.z, 0.4) - _station_pos.y - 0.08
+		_make_prop_node("PowerPole", false, Vector3(sx, py, 10.8), 0.0, Vector3.ONE, _station_root, true)
+		if _track != null:
+			_track.register_mission_circle(world_p.x, world_p.z, 0.40)
 
 
 func _build_door_ring() -> void:
@@ -796,8 +905,9 @@ func _build_door_ring() -> void:
 
 
 func _build_cave_prop() -> void:
-	var into_cave := Vector3(CAVE_ZONE_XZ.x, 0.0, CAVE_ZONE_XZ.y).normalized()
+	var into_cave := Vector3(CAVE_ZONE_XZ.x - M2_APPROACH_XZ.x, 0.0, CAVE_ZONE_XZ.y - M2_APPROACH_XZ.y).normalized()
 	var yaw := atan2(-into_cave.x, -into_cave.z)
+	var cave_basis := Basis(Vector3.UP, yaw)
 
 	_cave_root = Node3D.new()
 	_cave_root.name = "CaveProp"
@@ -805,45 +915,77 @@ func _build_cave_prop() -> void:
 	_cave_root.rotation.y = yaw
 	_props_root.add_child(_cave_root)
 
-	var mouth_mat := StandardMaterial3D.new()
-	mouth_mat.albedo_color = Color(0.04, 0.035, 0.035)
-	mouth_mat.roughness = 1.0
+	_make_prop_node("CaveCliffArch", true, Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), _cave_root, true)
+	if _track != null:
+		# Solid canyon cliff buttresses + back cave wall (center mouth pad remains drivable)
+		var l_wall := _cave_zone_pos + cave_basis * Vector3(-10.0, 0.0, -4.0)
+		var r_wall := _cave_zone_pos + cave_basis * Vector3(10.0, 0.0, -4.0)
+		var back_wall := _cave_zone_pos + cave_basis * Vector3(0.0, 0.0, -10.8)
+		_track.register_mission_obb(l_wall.x, l_wall.z, 4.6, 5.8, yaw)
+		_track.register_mission_obb(r_wall.x, r_wall.z, 4.6, 5.8, yaw)
+		_track.register_mission_obb(back_wall.x, back_wall.z, 9.6, 3.4, yaw)
 
-	var mouth_mesh := BoxMesh.new()
-	mouth_mesh.size = Vector3(12.0, 5.8, 7.0)
-	var mouth := MeshInstance3D.new()
-	mouth.name = "CaveMouth"
-	mouth.mesh = mouth_mesh
-	mouth.material_override = mouth_mat
-	mouth.position = Vector3(0.0, 2.3, -8.5)
-	_cave_root.add_child(mouth)
-
-	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.50, 0.39, 0.27)
-	rock_mat.roughness = 0.94
-
-	var pillar_mesh := BoxMesh.new()
-	pillar_mesh.size = Vector3(2.6, 7.0, 3.2)
-	var cave_basis := Basis(Vector3.UP, yaw)
-	for side: float in [-1.0, 1.0]:
-		var local_xz := Vector3(side * 7.0, 0.0, -2.2)
-		var world_xz := _cave_zone_pos + cave_basis * local_xz
-		var gy := _sample_y(world_xz.x, world_xz.z)
-		var pillar := MeshInstance3D.new()
-		pillar.name = "CavePillar_%s" % ("L" if side < 0.0 else "R")
-		pillar.mesh = pillar_mesh
-		pillar.material_override = rock_mat
-		pillar.position = Vector3(local_xz.x, (gy - _cave_zone_pos.y) + 2.9, local_xz.z)
-		_cave_root.add_child(pillar)
-
-	var slab_mesh := BoxMesh.new()
-	slab_mesh.size = Vector3(16.2, 1.3, 9.2)
-	_cave_slab = MeshInstance3D.new()
+	_cave_slab = _make_prop_node("CaveCollapseRock", true, SLAB_REST_LOCAL, 0.0, Vector3.ONE, _cave_root, true)
 	_cave_slab.name = "CaveSlabRoof"
-	_cave_slab.mesh = slab_mesh
-	_cave_slab.material_override = rock_mat
-	_cave_slab.position = SLAB_REST_LOCAL
-	_cave_root.add_child(_cave_slab)
+
+	for egg_cfg: Array in [[Vector3(0.0, -0.05, -4.4), 0.25, 1.15], [Vector3(3.1, -0.05, -5.8), 1.9, 0.85]]:
+		var ep: Vector3 = egg_cfg[0]
+		var ew := _cave_zone_pos + cave_basis * ep
+		var ey := _sample_footprint_min(ew.x, ew.z, 1.4) - _cave_zone_pos.y - 0.05
+		var esc := float(egg_cfg[2])
+		_make_prop_node("EggClutch", true, Vector3(ep.x, ey, ep.z), float(egg_cfg[1]), Vector3.ONE * esc, _cave_root, true)
+		if _track != null:
+			_track.register_mission_circle(ew.x, ew.z, 1.5 * esc)
+
+	var egg_light := OmniLight3D.new()
+	egg_light.name = "ClutchGlowLight"
+	egg_light.light_color = Color(1.0, 0.56, 0.18)
+	egg_light.omni_range = 10.0
+	egg_light.light_energy = 1.25
+	egg_light.shadow_enabled = false
+	egg_light.position = Vector3(0.0, 1.0, -5.2)
+	_cave_root.add_child(egg_light)
+
+	# GeoTec abandoned survey cache outside left canyon flank
+	var cache_w := _cave_zone_pos + cave_basis * Vector3(-7.6, 0.0, 4.8)
+	_make_prop_node("BarrelCrate", false, Vector3(-7.6, _sample_footprint_min(cache_w.x, cache_w.z, 0.9) - _cave_zone_pos.y - 0.06, 4.8), 0.65, Vector3.ONE * 1.15, _cave_root, true)
+	if _track != null:
+		_track.register_mission_circle(cache_w.x, cache_w.z, 1.05)
+
+	# Framing canyon sandstone spires along both sides of the corridor (wide enough to preserve LOS!)
+	for spire: Array in [
+		[Vector3(-24.0, 0.0, 14.0), Vector3(1.9, 2.2, 1.7), 0.4],
+		[Vector3(24.0, 0.0, 16.0), Vector3(2.0, 2.3, 1.8), -0.6],
+		[Vector3(-25.0, 0.0, 34.0), Vector3(1.8, 1.9, 1.7), 1.5],
+		[Vector3(26.0, 0.0, 36.0), Vector3(1.9, 2.0, 1.6), 2.3],
+		[Vector3(-12.0, 0.0, -19.0), Vector3(2.2, 2.6, 2.0), 0.8],
+		[Vector3(14.0, 0.0, -18.0), Vector3(2.4, 2.8, 2.1), -1.1],
+	]:
+		var lp: Vector3 = spire[0]
+		var sc: Vector3 = spire[1]
+		var w := _cave_zone_pos + cave_basis * lp
+		var ly := _sample_footprint_min(w.x, w.z, sc.x * 3.8, sc.z * 3.0) - _cave_zone_pos.y - 0.15
+		_make_prop_node("MesaButte", false, Vector3(lp.x, ly, lp.z), float(spire[2]), sc, _cave_root, false)
+		if _track != null:
+			var spire_r := maxf(sc.x, sc.z) * 4.3
+			_track.register_mission_circle(w.x, w.z, spire_r)
+			if lp.z < -10.0:
+				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0)
+
+	# Scattered talus boulders near the cave pillars
+	for boulder: Array in [
+		[Vector3(-13.5, 0.0, 2.5), "RockBoulderA", 1.35, 0.4],
+		[Vector3(13.8, 0.0, 1.8), "RockBoulderB", 1.45, -0.7],
+		[Vector3(-16.0, 0.0, 22.0), "RockBoulderB", 1.30, 1.2],
+		[Vector3(16.5, 0.0, 24.0), "RockBoulderA", 1.25, 2.1],
+	]:
+		var bp: Vector3 = boulder[0]
+		var bsc := float(boulder[2])
+		var bw := _cave_zone_pos + cave_basis * bp
+		var by := _sample_footprint_min(bw.x, bw.z, bsc * 1.2) - _cave_zone_pos.y - 0.10
+		_make_prop_node(String(boulder[1]), false, Vector3(bp.x, by, bp.z), float(boulder[3]), Vector3.ONE * bsc, _cave_root, true)
+		if _track != null:
+			_track.register_mission_circle(bw.x, bw.z, bsc * 1.2)
 
 
 func _build_bomb_zone_ring() -> void:
@@ -937,10 +1079,43 @@ func _build_blast_fx() -> void:
 		_cave_zone_pos + Vector3(0.0, 0.06, 0.0),
 		false
 	)
-	_crater_ring.scale = Vector3(1.0, 0.28, 1.0)
+	_crater_ring.scale = Vector3(1.0, 1.0, 1.0)
 
 
 func _build_ranch_gate() -> void:
+	var gx := GATE_POS_XZ.x
+	var gz := GATE_POS_XZ.y
+	var gy_center := _sample_footprint_min(gx, gz, 6.2, 0.5)
+	_make_prop_node("RanchArch", true, Vector3(gx, gy_center - 0.06, gz), 0.0, Vector3.ONE, _props_root, true)
+	if _track != null:
+		# Left and right arch posts are solid; roadway center remains open.
+		_track.register_mission_circle(gx - 6.2, gz, 0.85)
+		_track.register_mission_circle(gx + 6.2, gz, 0.85)
+		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85)
+		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85)
+
+	# Neighboring Ranch Barn, Windmill Water Tower, and yard supply drums
+	var barn_pos := Vector2(-19.5, -42.0)
+	_make_prop_node("RanchBarn", true, Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) - 0.08, barn_pos.y), 0.42, Vector3.ONE, _props_root, true)
+	var mill_pos := Vector2(-10.8, -48.5)
+	_make_prop_node("RanchWindmill", true, Vector3(mill_pos.x, _sample_footprint_min(mill_pos.x, mill_pos.y, 1.4) - 0.08, mill_pos.y), 0.25, Vector3.ONE, _props_root, true)
+	if _track != null:
+		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42)
+		var porch := barn_pos + Vector2(cos(0.42), -sin(0.42)) * 6.2
+		_track.register_mission_obb(porch.x, porch.y, 1.5, 3.4, 0.42)
+		_track.register_mission_obstacle(Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) + 2.5, barn_pos.y), 5.0)
+		_track.register_mission_circle(mill_pos.x, mill_pos.y, 1.65)
+		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4)
+
+	for supply: Array in [
+		[Vector2(-14.0, -37.2), 0.55],
+		[Vector2(7.6, -27.5), -0.4],
+	]:
+		var sp: Vector2 = supply[0]
+		_make_prop_node("BarrelCrate", false, Vector3(sp.x, _sample_footprint_min(sp.x, sp.y, 0.8) - 0.05, sp.y), float(supply[1]), Vector3.ONE, _props_root, true)
+		if _track != null:
+			_track.register_mission_circle(sp.x, sp.y, 0.95)
+
 	var wood_mat := StandardMaterial3D.new()
 	wood_mat.albedo_color = Color(0.42, 0.29, 0.17)
 	wood_mat.roughness = 0.88
@@ -949,44 +1124,11 @@ func _build_ranch_gate() -> void:
 	rail_mat.albedo_color = Color(0.50, 0.36, 0.22)
 	rail_mat.roughness = 0.90
 
-	var gx := GATE_POS_XZ.x
-	var gz := GATE_POS_XZ.y
 	var half_span := 6.2
-	var post_h := 5.0
-
-	var post_mesh := CylinderMesh.new()
-	post_mesh.top_radius = 0.22
-	post_mesh.bottom_radius = 0.25
-	post_mesh.height = post_h
-	post_mesh.radial_segments = 8
-
-	var left_y := _sample_y(gx - half_span, gz)
-	var right_y := _sample_y(gx + half_span, gz)
-	var top_y := maxf(left_y, right_y) + post_h - 0.18
-
-	for side: float in [-1.0, 1.0]:
-		var px := gx + side * half_span
-		var py := _sample_y(px, gz)
-		var post := MeshInstance3D.new()
-		post.name = "RanchGatePost_%s" % ("L" if side < 0.0 else "R")
-		post.mesh = post_mesh
-		post.material_override = wood_mat
-		post.position = Vector3(px, py + post_h * 0.5, gz)
-		_props_root.add_child(post)
-
-	var crossbar_mesh := BoxMesh.new()
-	crossbar_mesh.size = Vector3(half_span * 2.0 + 1.0, 0.34, 0.34)
-	var crossbar := MeshInstance3D.new()
-	crossbar.name = "RanchGateCrossbar"
-	crossbar.mesh = crossbar_mesh
-	crossbar.material_override = wood_mat
-	crossbar.position = Vector3(gx, top_y, gz)
-	_props_root.add_child(crossbar)
-
 	var fence_post_mesh := CylinderMesh.new()
 	fence_post_mesh.top_radius = 0.12
 	fence_post_mesh.bottom_radius = 0.14
-	fence_post_mesh.height = 1.5
+	fence_post_mesh.height = 1.9
 	fence_post_mesh.radial_segments = 6
 
 	var section_len := 4.0
@@ -997,11 +1139,18 @@ func _build_ranch_gate() -> void:
 			var y0 := _sample_y(x0, gz)
 			var y1 := _sample_y(x1, gz)
 
+			# Break one outer fence span with a gnawed stump for Tremors lore
+			if side > 0.0 and s == 1:
+				_make_prop_node("ChewedPost", true, Vector3(x1, y1 - 0.05, gz), 0.7, Vector3.ONE, _props_root, true)
+				if _track != null:
+					_track.register_mission_circle(x1, gz, 0.32)
+				continue
+
 			var fpost := MeshInstance3D.new()
 			fpost.name = "FencePost_%s_%d" % ["L" if side < 0.0 else "R", s]
 			fpost.mesh = fence_post_mesh
 			fpost.material_override = wood_mat
-			fpost.position = Vector3(x1, y1 + 0.72, gz)
+			fpost.position = Vector3(x1, y1 + 0.52, gz)
 			_props_root.add_child(fpost)
 
 			var ax := minf(x0, x1)
@@ -1014,6 +1163,8 @@ func _build_ranch_gate() -> void:
 			var angle := atan2(dy, dx)
 			var mid_x := (ax + bx) * 0.5
 			var mid_y := (ay + by) * 0.5
+			if _track != null:
+				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0)
 			for rail_h: float in [0.55, 1.12]:
 				var rail_mesh := BoxMesh.new()
 				rail_mesh.size = Vector3(span_len, 0.12, 0.10)
@@ -1036,29 +1187,68 @@ func _build_field_funnel() -> void:
 		2.1,
 		4.6,
 		Color(0.54, 0.41, 0.26),
-		Vector3(fx, fy + 0.05, fz),
+		Vector3(fx, fy, fz),
 		false
 	)
-	funnel.scale = Vector3(1.0, 0.25, 1.0)
 	funnel.visible = true
 
-	var pit_mesh := CylinderMesh.new()
-	pit_mesh.top_radius = 2.3
-	pit_mesh.bottom_radius = 1.6
-	pit_mesh.height = 0.10
-	pit_mesh.radial_segments = 14
+	var pit := _make_ground_disk(
+		"FieldFunnelPit",
+		2.3,
+		Color(0.24, 0.18, 0.12),
+		Vector3(fx, fy, fz)
+	)
+	pit.visible = true
 
-	var pit_mat := StandardMaterial3D.new()
-	pit_mat.albedo_color = Color(0.24, 0.18, 0.12)
-	pit_mat.roughness = 1.0
+	# Lore props around the funnel: sun-bleached cattle bones and gnawed pasture posts
+	for bone_info: Array in [
+		[Vector2(fx - 3.6, fz - 2.4), 0.4, 1.15],
+		[Vector2(fx + 4.1, fz - 1.5), 2.1, 1.0],
+		[Vector2(fx + 1.1, fz + 4.4), -0.9, 1.1],
+	]:
+		var bp: Vector2 = bone_info[0]
+		var bsc := float(bone_info[2])
+		var by := _sample_footprint_min(bp.x, bp.y, 0.7 * bsc)
+		_make_prop_node("CattleBones", false, Vector3(bp.x, by - 0.03, bp.y), float(bone_info[1]), Vector3.ONE * bsc, _props_root, true)
 
-	var pit := MeshInstance3D.new()
-	pit.name = "FieldFunnelPit"
-	pit.mesh = pit_mesh
-	pit.material_override = pit_mat
-	pit.position = Vector3(fx, fy + 0.03, fz)
-	pit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_props_root.add_child(pit)
+	for post_off: Vector2 in [Vector2(-5.2, 2.2), Vector2(4.9, -4.5)]:
+		var px := fx + post_off.x
+		var pz := fz + post_off.y
+		_make_prop_node("ChewedPost", true, Vector3(px, _sample_y(px, pz) - 0.06, pz), post_off.x, Vector3.ONE * 1.1, _props_root, true)
+		if _track != null:
+			_track.register_mission_circle(px, pz, 0.34)
+
+	var sx := fx - 6.2
+	var sz := fz - 3.0
+	_make_prop_node("BarrelCrate", false, Vector3(sx, _sample_footprint_min(sx, sz, 0.8) - 0.05, sz), 0.85, Vector3.ONE, _props_root, true)
+	if _track != null:
+		_track.register_mission_circle(sx, sz, 0.95)
+
+
+func _make_prop_node(
+	mesh_name: String,
+	from_landmarks: bool,
+	pos: Vector3,
+	yaw: float,
+	sc: Vector3,
+	parent: Node3D,
+	cast_shadows: bool
+) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = mesh_name
+	if _track != null:
+		mi.mesh = _track.get_landmark_mesh(mesh_name) if from_landmarks else _track.get_prop_mesh(mesh_name)
+		mi.material_override = _track.get_vcol_material()
+	mi.position = pos
+	mi.rotation.y = yaw
+	mi.scale = sc
+	mi.cast_shadow = (
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if cast_shadows
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
+	parent.add_child(mi)
+	return mi
 
 
 func _build_report_ring() -> void:
@@ -1081,14 +1271,37 @@ func _make_ground_ring(
 	pos: Vector3,
 	unshaded_emissive: bool
 ) -> MeshInstance3D:
-	var ring := TorusMesh.new()
-	ring.inner_radius = inner_r
-	ring.outer_radius = outer_r
-	ring.rings = 28
-	ring.ring_segments = 6
+	# Terrain-conforming quad-strip ring so uneven dune slopes never leave floating edges.
+	const SEGS := 36
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var lift := 0.08 if unshaded_emissive else 0.04
+	for i in SEGS + 1:
+		var ang := (float(i) / float(SEGS)) * TAU
+		var ca := cos(ang)
+		var sa := sin(ang)
+		for r: float in [inner_r, outer_r]:
+			var dx := ca * r
+			var dz := sa * r
+			var wy := _sample_y(pos.x + dx, pos.z + dz) - pos.y + lift
+			verts.append(Vector3(dx, wy, dz))
+			norms.append(Vector3.UP)
+	for i in SEGS:
+		var b := i * 2
+		indices.append_array([b, b + 1, b + 2, b + 1, b + 3, b + 2])
+
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	if unshaded_emissive:
 		mat.emission_enabled = true
 		mat.emission = Color(color.r, color.g, color.b)
@@ -1101,14 +1314,62 @@ func _make_ground_ring(
 
 	var mi := MeshInstance3D.new()
 	mi.name = node_name
-	mi.mesh = ring
+	mi.mesh = mesh
 	mi.material_override = mat
 	mi.position = pos
-	mi.scale = Vector3(1.0, 0.25, 1.0)
 	mi.visible = false
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_props_root.add_child(mi)
 	return mi
+
+
+func _make_ground_disk(
+	node_name: String,
+	radius: float,
+	color: Color,
+	pos: Vector3
+) -> MeshInstance3D:
+	const SEGS := 24
+	var verts := PackedVector3Array([Vector3(0.0, 0.03, 0.0)])
+	var norms := PackedVector3Array([Vector3.UP])
+	var indices := PackedInt32Array()
+	for i in SEGS + 1:
+		var ang := (float(i) / float(SEGS)) * TAU
+		var dx := cos(ang) * radius
+		var dz := sin(ang) * radius
+		var wy := _sample_y(pos.x + dx, pos.z + dz) - pos.y + 0.03
+		verts.append(Vector3(dx, wy, dz))
+		norms.append(Vector3.UP)
+	for i in SEGS:
+		indices.append_array([0, i + 1, i + 2])
+
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 1.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_props_root.add_child(mi)
+	return mi
+
+
+func _sample_footprint_min(x: float, z: float, rx: float, rz: float = -1.0) -> float:
+	if _track != null:
+		return _track.sample_footprint_min_y(x, z, rx, rz)
+	return _sample_y(x, z)
 
 
 func _sample_y(x: float, z: float) -> float:

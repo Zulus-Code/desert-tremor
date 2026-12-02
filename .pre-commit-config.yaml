@@ -63,6 +63,50 @@ repos:
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
+      - id: input-rule-tests
+        name: Headless input rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_input_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: menu-rule-tests
+        name: Headless menu rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_menu_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: world-rule-tests
+        name: Headless world rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_world_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: collision-rule-tests
+        name: Headless collision rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_collision_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
       - id: gdlint
         name: GDScript lint (gdtoolkit)
         language: system
@@ -132,5 +176,49 @@ repos:
         pass_filenames: false
         entry: >-
           bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_station_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: input-rule-tests-push
+        name: Headless input rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_input_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: menu-rule-tests-push
+        name: Headless menu rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_menu_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: world-rule-tests-push
+        name: Headless world rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_world_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: collision-rule-tests-push
+        name: Headless collision rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_collision_rules.gd 2>&1);
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'

@@ -1,0 +1,109 @@
+extends SceneTree
+
+var _fails := 0
+
+
+func _check(cond: bool, msg: String) -> void:
+	if not cond:
+		_fails += 1
+		push_error("FAIL: " + msg)
+
+
+func _init() -> void:
+	_test_initial_menu_state()
+	_test_start_from_beginning_resets_upgrades()
+	_test_test_mission_selection_any_mission()
+	_test_cyclic_navigation_and_toggle_guards()
+	_test_campaign_progression_preserves_upgrades()
+	if _fails == 0:
+		print("ALL MENU RULE TESTS PASSED")
+	quit(1 if _fails > 0 else 0)
+
+
+func _test_initial_menu_state() -> void:
+	var menu := MenuRules.new()
+	_check(menu.is_open, "menu starts open at launch")
+	_check(not menu.has_active_mission, "no active mission on fresh boot")
+	var entries := menu.build_entries()
+	_check(entries.size() == 4, "fresh menu lists Start New + 3 test missions (got %d)" % entries.size())
+	_check(String(entries[0]["kind"]) == "start_new", "first option is start from Mission 1")
+	_check(int(entries[0]["mission_no"]) == 1, "start_new targets Mission 1")
+	_check(String(entries[1]["id"]) == "test_1" and int(entries[1]["mission_no"]) == 1, "includes Mission 1 test entry")
+	_check(String(entries[2]["id"]) == "test_2" and int(entries[2]["mission_no"]) == 2, "includes Mission 2 test entry")
+	_check(String(entries[3]["id"]) == "test_3" and int(entries[3]["mission_no"]) == 3, "includes Mission 3 test entry")
+	_check(MenuRules.get_missions().size() == MenuRules.MISSION_COUNT, "mission catalog matches count")
+
+
+func _test_start_from_beginning_resets_upgrades() -> void:
+	var menu := MenuRules.new()
+	var res := menu.activate_selected()
+	_check(String(res["action"]) == "start_mission", "activating start_new launches mission")
+	_check(int(res["mission_no"]) == 1, "playing from beginning starts Mission 1")
+	_check(bool(res["reset_upgrades"]), "playing from beginning resets upgrades")
+	_check(not menu.is_open and menu.has_active_mission, "menu closes and tracks active mission")
+	_check(menu.active_mission_no == 1, "active mission recorded as 1")
+
+
+func _test_test_mission_selection_any_mission() -> void:
+	var menu := MenuRules.new()
+	for target in [1, 2, 3]:
+		menu.open_menu()
+		var entries := menu.build_entries()
+		var test_idx := -1
+		for i in range(entries.size()):
+			var entry := entries[i]
+			if String(entry["kind"]) == "test" and int(entry["mission_no"]) == target:
+				test_idx = i
+				break
+		_check(test_idx >= 0, "found test menu item for mission %d" % target)
+		var res := menu.activate_entry(test_idx)
+		_check(String(res["action"]) == "start_mission", "test entry launches mission %d" % target)
+		_check(int(res["mission_no"]) == target, "launched requested test mission %d" % target)
+		_check(bool(res["reset_upgrades"]), "direct test launch resets upgrades for clean test")
+		_check(menu.active_mission_no == target and not menu.is_open, "active mission %d and menu closed" % target)
+
+	var clamped_low := menu.start_mission_direct(0, true)
+	var clamped_high := menu.start_mission_direct(99, true)
+	_check(int(clamped_low["mission_no"]) == 1, "mission number clamps low to 1")
+	_check(int(clamped_high["mission_no"]) == 3, "mission number clamps high to 3")
+
+
+func _test_cyclic_navigation_and_toggle_guards() -> void:
+	var menu := MenuRules.new()
+	# Cannot close menu with Esc before starting a mission.
+	_check(menu.toggle_menu(), "toggle_menu keeps menu open when no mission is active")
+	_check(menu.move_selection(-1) == 3, "up from top wraps to last entry")
+	_check(menu.move_selection(1) == 0, "down from bottom wraps back to top")
+
+	# Start Mission 2, reopen pause menu -> Resume appears at index 0.
+	menu.start_mission_direct(2, true)
+	_check(menu.toggle_menu(), "toggle_menu opens pause menu during gameplay")
+	var paused_entries := menu.build_entries()
+	_check(paused_entries.size() == 5, "paused menu adds Resume entry")
+	_check(String(paused_entries[0]["kind"]) == "resume", "first paused entry is Resume")
+	_check(menu.selected_index == 0, "reopening menu resets cursor to Resume")
+	var resume_res := menu.activate_selected()
+	_check(String(resume_res["action"]) == "resume", "activating index 0 resumes active mission")
+	_check(not bool(resume_res["reset_upgrades"]), "resuming keeps upgrades and state")
+	_check(not menu.is_open and menu.active_mission_no == 2, "resuming closes menu and stays in Mission 2")
+
+	# Opening and toggling again closes back into Mission 2.
+	_check(menu.toggle_menu(), "Esc opens menu")
+	_check(not menu.toggle_menu(), "Esc closes paused menu")
+
+
+func _test_campaign_progression_preserves_upgrades() -> void:
+	var menu := MenuRules.new()
+	menu.start_mission_direct(1, true)
+	var next2 := menu.advance_mission()
+	_check(String(next2["action"]) == "start_mission", "Mission 1 advances to Mission 2")
+	_check(int(next2["mission_no"]) == 2, "next mission after 1 is 2")
+	_check(not bool(next2["reset_upgrades"]), "advancing campaign preserves earned upgrades")
+
+	var next3 := menu.advance_mission()
+	_check(String(next3["action"]) == "start_mission" and int(next3["mission_no"]) == 3, "Mission 2 advances to Mission 3")
+	_check(not bool(next3["reset_upgrades"]), "advancing to Mission 3 preserves M2 damage upgrade")
+
+	_check(not MenuRules.has_next_mission(3) and MenuRules.next_mission_no(3) == 0, "no mission after Mission 3")
+	var none_res := menu.advance_mission()
+	_check(String(none_res["action"]) == "none", "advance_mission at final mission returns none")

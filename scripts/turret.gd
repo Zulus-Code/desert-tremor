@@ -22,6 +22,7 @@ var _yaw_deg := 0.0
 var _pitch_deg := IDLE_PITCH_DEG
 var _fire_cd := 0.0
 var _elapsed := 0.0
+var _los_blocked_sec := 0.0
 var _los_cache: Dictionary = {}
 var _tracers: Array[Dictionary] = []
 var _flashes: Array[Dictionary] = []
@@ -38,6 +39,7 @@ func reset() -> void:
 	_pitch_deg = IDLE_PITCH_DEG
 	_fire_cd = 0.0
 	_elapsed = 0.0
+	_los_blocked_sec = 0.0
 	_los_cache.clear()
 	for t in _tracers:
 		t["life"] = 0.0
@@ -100,7 +102,16 @@ func step(
 	if not locked_id.is_empty():
 		if by_id.has(locked_id):
 			var tgt: Dictionary = by_id[locked_id]
-			var chk := LockRules.should_keep_lock(origin, rig_basis, tgt["pos"], tgt["los_clear"], true)
+			var chk := LockRules.step_hold(
+				origin,
+				rig_basis,
+				tgt["pos"],
+				bool(tgt["los_clear"]),
+				true,
+				_los_blocked_sec,
+				delta
+			)
+			_los_blocked_sec = float(chk["blocked_sec"])
 			if bool(chk["ok"]):
 				var angles := LockRules.compute_turret_angles_deg(origin, rig_basis, tgt["pos"])
 				_slew_to(angles.x, angles.y, delta)
@@ -109,8 +120,10 @@ func step(
 				locked_info["label"] = _format_locked_label(String(tgt["label"]), String(tgt["phase"]))
 			else:
 				locked_id = ""
+				_los_blocked_sec = 0.0
 		else:
 			locked_id = ""
+			_los_blocked_sec = 0.0
 
 	if locked_id.is_empty():
 		_slew_to(0.0, IDLE_PITCH_DEG, delta * IDLE_RETURN_FACTOR)
@@ -172,6 +185,7 @@ func _handle_lock_toggle(
 		var picked := LockRules.pick_best_target_id(origin, rig_fwd, rig_basis, candidates)
 		if not picked.is_empty():
 			locked_id = picked
+			_los_blocked_sec = 0.0
 			input.rumble(0.2, 0.35, 0.1)
 		else:
 			input.rumble(0.12, 0.0, 0.06)
@@ -180,10 +194,12 @@ func _handle_lock_toggle(
 	var cycled := LockRules.pick_best_target_id(origin, rig_fwd, rig_basis, candidates, locked_id, 1)
 	if not cycled.is_empty() and cycled != locked_id:
 		locked_id = cycled
+		_los_blocked_sec = 0.0
 		input.rumble(0.2, 0.35, 0.1)
 		return
 
 	locked_id = ""
+	_los_blocked_sec = 0.0
 	input.rumble(0.12, 0.0, 0.06)
 
 

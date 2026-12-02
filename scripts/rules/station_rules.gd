@@ -46,6 +46,8 @@ static func step_station(
 			var wd := item as Dictionary
 			if bool(wd.get("dead", false)) or float(wd.get("hp", 1.0)) <= 0.0:
 				continue
+			if wd.has("phase") and String(wd["phase"]) != WormRules.PHASE_VULNERABLE:
+				continue
 			var pval: Variant = wd.get("pos", Vector3.ZERO)
 			if not (pval is Vector3):
 				continue

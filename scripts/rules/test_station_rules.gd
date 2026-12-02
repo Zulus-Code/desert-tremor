@@ -13,6 +13,7 @@ func _check(cond: bool, msg: String) -> void:
 func _initialize() -> void:
 	_test_no_chewers_no_damage()
 	_test_one_chewer_inside_radius()
+	_test_only_surfaced_worms_chew_station()
 	_test_chewer_outside_no_damage()
 	_test_player_far_multiplies_damage()
 	_test_destruction_at_zero_hp()
@@ -70,6 +71,30 @@ func _test_one_chewer_inside_radius() -> void:
 	_check(is_equal_approx(float(res["damage"]), expected), "one chewer inside leash must deal CHEW_DPS * delta")
 	_check(not bool(res["destroyed"]), "station must remain standing after 1.5s")
 	_check(is_equal_approx(float(station["hp"]), StationRules.STATION_HP - expected), "station HP must subtract dealt damage")
+
+
+func _test_only_surfaced_worms_chew_station() -> void:
+	var door := Vector3(0.0, 0.0, -100.0)
+	var player := door + Vector3(20.0, 0.0, 0.0)
+	var at_door := door + Vector3(2.0, 0.0, 0.0)
+	var station := StationRules.make_station()
+
+	var burrowed: Array[Dictionary] = [
+		{"pos": at_door, "phase": WormRules.PHASE_DORMANT, "hp": 100.0, "dead": false},
+		{"pos": at_door, "phase": WormRules.PHASE_APPROACH, "hp": 100.0, "dead": false},
+		{"pos": at_door, "phase": WormRules.PHASE_ATTACK, "hp": 100.0, "dead": false},
+		{"pos": at_door, "phase": WormRules.PHASE_RETREAT, "hp": 100.0, "dead": false},
+	]
+	var res_burrowed := StationRules.step_station(station, burrowed, door, player, 1.0)
+	_check(int(res_burrowed["chewing"]) == 0, "underground worms must not chew station")
+	_check(is_equal_approx(float(res_burrowed["damage"]), 0.0), "underground worms must deal 0 station damage")
+
+	var surfaced: Array[Dictionary] = [
+		{"pos": at_door, "phase": WormRules.PHASE_VULNERABLE, "hp": 100.0, "dead": false},
+	]
+	var res_surfaced := StationRules.step_station(station, surfaced, door, player, 1.0)
+	_check(int(res_surfaced["chewing"]) == 1, "emerged worm in vulnerable phase must chew station")
+	_check(is_equal_approx(float(res_surfaced["damage"]), StationRules.CHEW_DPS), "emerged worm must deal CHEW_DPS")
 
 
 func _test_chewer_outside_no_damage() -> void:

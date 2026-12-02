@@ -4,16 +4,24 @@ extends Node3D
 
 const WORLD_SIZE := 380.0
 const HALF_WORLD := WORLD_SIZE * 0.5
-const GRID_RES := 150
+const GRID_RES := 190
 const TRACK_HALF_WIDTH := 5.6
 const CELL_SIZE := 16.0
 const GRID_DIM := 24  # ceil(380 / 16)
+
+const DESERT_PROPS_PATH := "res://assets/models/desert_props.glb"
+const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
 var _total_length := 0.0
 var _seg_cells: Dictionary = {}
 var _obstacles: Array[Dictionary] = []
+var _driving_colliders: Array[Dictionary] = []
+var _terrain_y: PackedFloat32Array = PackedFloat32Array()
+var _prop_meshes: Dictionary = {}
+var _landmark_meshes: Dictionary = {}
+var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
 var _dust_vel: PackedVector3Array = PackedVector3Array()
@@ -26,12 +34,68 @@ func _init() -> void:
 
 
 func build() -> void:
+	_load_mesh_packs()
 	_build_track_curve()
 	_build_terrain_mesh()
-	_build_start_gate()
-	_build_track_markers()
-	_build_rocks_and_bushes()
+	_build_roadside_poles()
+	_build_desert_props()
+	_build_horizon_mesas()
 	_build_wheel_dust()
+
+
+func get_prop_mesh(mesh_name: String) -> Mesh:
+	return _prop_meshes.get(mesh_name, null) as Mesh
+
+
+func get_landmark_mesh(mesh_name: String) -> Mesh:
+	return _landmark_meshes.get(mesh_name, null) as Mesh
+
+
+func get_vcol_material() -> StandardMaterial3D:
+	return _vcol_mat
+
+
+func get_driving_colliders() -> Array[Dictionary]:
+	return _driving_colliders
+
+
+func register_obstacle(center: Vector3, radius: float) -> void:
+	_obstacles.append({"center": center, "radius": radius})
+
+
+func clear_mission_obstacles() -> void:
+	var kept: Array[Dictionary] = []
+	for obs in _obstacles:
+		if not bool(obs.get("mission_prop", false)):
+			kept.append(obs)
+	_obstacles = kept
+
+	var kept_col: Array[Dictionary] = []
+	for col in _driving_colliders:
+		if not bool(col.get("mission", false)):
+			kept_col.append(col)
+	_driving_colliders = kept_col
+
+
+func register_mission_obstacle(center: Vector3, radius: float) -> void:
+	_obstacles.append({"center": center, "radius": radius, "mission_prop": true})
+
+
+func register_mission_circle(cx: float, cz: float, radius: float) -> void:
+	_driving_colliders.append(CollisionRules.make_circle(cx, cz, radius, true))
+
+
+func register_mission_obb(cx: float, cz: float, hx: float, hz: float, yaw_rad: float) -> void:
+	_driving_colliders.append(CollisionRules.make_obb(cx, cz, hx, hz, yaw_rad, true))
+
+
+func sample_footprint_min_y(x: float, z: float, rx: float, rz: float = -1.0) -> float:
+	var half_z := rx if rz < 0.0 else rz
+	var min_y := sample_height(x, z)
+	for ox: float in [-rx, rx]:
+		for oz: float in [-half_z, half_z]:
+			min_y = minf(min_y, sample_height(x + ox, z + oz))
+	return min_y
 
 
 func get_start_position() -> Vector3:
@@ -47,6 +111,12 @@ func track_distance(x: float, z: float) -> float:
 
 
 func sample_height(x: float, z: float) -> float:
+	if not _terrain_y.is_empty():
+		return _sample_rendered_height(x, z)
+	return _sample_analytic_height(x, z)
+
+
+func _sample_analytic_height(x: float, z: float) -> float:
 	var info := _closest_track_info(x, z)
 	var d: float = info["dist"]
 	var track_y: float = info["y"]
@@ -55,6 +125,28 @@ func sample_height(x: float, z: float) -> float:
 	var flat_blend := smoothstep(TRACK_HALF_WIDTH - 0.8, TRACK_HALF_WIDTH + 9.5, d)
 	var berm := exp(-pow((d - (TRACK_HALF_WIDTH + 1.0)) * 0.55, 2.0)) * 0.28
 	return lerpf(track_y, dune_y, flat_blend) + berm
+
+
+func _sample_rendered_height(x: float, z: float) -> float:
+	var step := WORLD_SIZE / float(GRID_RES)
+	var gx := clampf((x + HALF_WORLD) / step, 0.0, float(GRID_RES) - 0.0001)
+	var gz := clampf((z + HALF_WORLD) / step, 0.0, float(GRID_RES) - 0.0001)
+	var ix := clampi(floori(gx), 0, GRID_RES - 1)
+	var iz := clampi(floori(gz), 0, GRID_RES - 1)
+	var u := gx - float(ix)
+	var v := gz - float(iz)
+	var row := GRID_RES + 1
+	var idx_a := iz * row + ix
+	var idx_b := idx_a + 1
+	var idx_c := idx_a + row
+	var idx_d := idx_c + 1
+	var ha := _terrain_y[idx_a]
+	var hb := _terrain_y[idx_b]
+	var hc := _terrain_y[idx_c]
+	var hd := _terrain_y[idx_d]
+	if u + v <= 1.0:
+		return ha * (1.0 - u - v) + hb * u + hc * v
+	return hb * (1.0 - v) + hc * (1.0 - u) + hd * (u + v - 1.0)
 
 
 func sample_normal(x: float, z: float) -> Vector3:
@@ -113,12 +205,12 @@ func has_line_of_sight(
 	car_boxes: Array[Dictionary] = [],
 	target_car_idx: int = -1
 ) -> bool:
-	# 1. Check dune/terrain ridge occlusion
+	# 1. Check dune/terrain ridge occlusion (0.55m clearance ignores low sand ripples to ground targets)
 	const STEPS := 10
 	for i in range(1, STEPS):
 		var t := float(i) / float(STEPS)
 		var p := from_pos.lerp(to_pos, t)
-		if p.y < sample_height(p.x, p.z) - 0.12:
+		if p.y < sample_height(p.x, p.z) - 0.55:
 			return false
 
 	# 2. Check large rock/gate spherical obstacles
@@ -327,14 +419,17 @@ func _build_terrain_mesh() -> void:
 	var verts := PackedVector3Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()
+	_terrain_y.resize(vcount)
 	verts.resize(vcount)
 	cols.resize(vcount)
 	uvs.resize(vcount)
 
-	var track_col := Color.html("#9c7849").srgb_to_linear()
-	var rut_col := Color.html("#73532d").srgb_to_linear()
-	var berm_col := Color.html("#c4a370").srgb_to_linear()
-	var dune_col := Color.html("#d4b681").srgb_to_linear()
+	var track_col := Color.html("#9e7a4b").srgb_to_linear()
+	var rut_col := Color.html("#72522d").srgb_to_linear()
+	var berm_col := Color.html("#c4a26e").srgb_to_linear()
+	var dune_col := Color.html("#d6b883").srgb_to_linear()
+	var rock_light_col := Color.html("#aa6f46").srgb_to_linear()
+	var rock_dark_col := Color.html("#7d482b").srgb_to_linear()
 
 	var vi := 0
 	for iz in GRID_RES + 1:
@@ -349,19 +444,25 @@ func _build_terrain_mesh() -> void:
 			var flat_blend := smoothstep(TRACK_HALF_WIDTH - 0.8, TRACK_HALF_WIDTH + 9.5, d)
 			var berm := exp(-pow((d - (TRACK_HALF_WIDTH + 1.0)) * 0.55, 2.0)) * 0.28
 			var y := lerpf(track_y, dune_y, flat_blend) + berm
+			_terrain_y[vi] = y
 			verts[vi] = Vector3(x, y, z)
 			uvs[vi] = Vector2(float(ix) / float(GRID_RES), v_coord)
 
-			# Surface coloring: sandy roadbed + dual wheel ruts + golden outer desert
-			var c := dune_col
+			# Surface coloring: sandy roadbed, wheel ruts, desert dunes, and exposed sandstone/rock zones
+			var rockiness := WorldRules.terrain_zone_rockiness(x, z)
+			var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
+			var rock_patch := rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
+			var ground_base := dune_col.lerp(rock_patch, rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d))
+
+			var c := ground_base
 			if d < TRACK_HALF_WIDTH + 5.0:
 				var rut := exp(-pow((d - 1.55) * 1.45, 2.0))
-				var road := track_col.lerp(rut_col, rut * 0.85)
+				var road := track_col.lerp(rock_patch, rockiness * 0.35).lerp(rut_col, rut * 0.85)
 				var edge := smoothstep(TRACK_HALF_WIDTH - 1.0, TRACK_HALF_WIDTH + 0.8, d)
 				var outer := smoothstep(TRACK_HALF_WIDTH + 0.8, TRACK_HALF_WIDTH + 4.8, d)
-				c = road.lerp(berm_col, edge).lerp(dune_col, outer)
+				c = road.lerp(berm_col.lerp(rock_patch, rockiness * 0.5), edge).lerp(ground_base, outer)
 
-			var grain := (sin(x * 0.73 + z * 0.41) + cos(x * 0.37 - z * 0.83)) * 0.012
+			var grain := (sin(x * 0.73 + z * 0.41) + cos(x * 0.37 - z * 0.83)) * 0.014
 			cols[vi] = Color(
 				clampf(c.r + grain, 0.0, 1.0),
 				clampf(c.g + grain * 0.85, 0.0, 1.0),
@@ -448,130 +549,202 @@ func _create_sand_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-func _build_start_gate() -> void:
-	var pillar_mat := StandardMaterial3D.new()
-	pillar_mat.albedo_color = Color(0.24, 0.22, 0.19)
-	pillar_mat.roughness = 0.7
+func _load_mesh_packs() -> void:
+	_vcol_mat = StandardMaterial3D.new()
+	_vcol_mat.vertex_color_use_as_albedo = true
+	_vcol_mat.roughness = 0.92
+	_vcol_mat.metallic = 0.02
+	_vcol_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
-	var banner_mat := StandardMaterial3D.new()
-	banner_mat.albedo_color = Color(0.84, 0.34, 0.14)
-	banner_mat.roughness = 0.6
-
-	var gate_z := -10.0
-	var base_y := sample_height(0.0, gate_z)
-	for side: float in [-1.0, 1.0]:
-		var post := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.32, 3.8, 0.32)
-		post.mesh = box
-		post.material_override = pillar_mat
-		post.position = Vector3(side * (TRACK_HALF_WIDTH + 0.5), base_y + 1.9, gate_z)
-		add_child(post)
-		_obstacles.append({"center": post.position, "radius": 0.45})
-
-	var top := MeshInstance3D.new()
-	var top_box := BoxMesh.new()
-	top_box.size = Vector3((TRACK_HALF_WIDTH + 0.7) * 2.0, 0.55, 0.24)
-	top.mesh = top_box
-	top.material_override = banner_mat
-	top.position = Vector3(0.0, base_y + 3.65, gate_z)
-	add_child(top)
+	_prop_meshes = _extract_glb_meshes(DESERT_PROPS_PATH)
+	_landmark_meshes = _extract_glb_meshes(LANDMARKS_PATH)
 
 
-func _build_track_markers() -> void:
-	var post_xforms: Array[Transform3D] = []
+func _extract_glb_meshes(path: String) -> Dictionary:
+	var out: Dictionary = {}
+	var packed := load(path) as PackedScene
+	if packed == null:
+		push_warning("DesertTrack: missing model pack %s" % path)
+		return out
+	var root_node := packed.instantiate()
+	for node in root_node.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null and mi.mesh != null:
+			out[String(mi.name)] = mi.mesh
+	root_node.free()
+	return out
+
+
+func _build_roadside_poles() -> void:
+	var pole_mesh := get_prop_mesh("PowerPole")
+	if pole_mesh == null:
+		return
+
+	var pole_xforms: Array[Transform3D] = []
 	var accum_dist := 0.0
-	var next_mark := 8.0
-	var step_dist := 14.0
+	var next_mark := 18.0
+	var step_dist := 34.0
 
 	for i in _pts.size():
 		var a := _pts[i]
 		var b := _pts[(i + 1) % _pts.size()]
-		var seg_len := a.distance_to(b)
-		accum_dist += seg_len
-		if accum_dist >= next_mark:
-			next_mark += step_dist
-			var dir := (b - a).normalized()
-			var right := Vector3(-dir.z, 0.0, dir.x).normalized()
-			for side: float in [-1.0, 1.0]:
-				var p := a + right * (side * (TRACK_HALF_WIDTH + 0.65))
-				p.y = sample_height(p.x, p.z) + 0.45
-				var basis := Basis(Vector3.UP, atan2(dir.x, dir.z))
-				post_xforms.append(Transform3D(basis, p))
+		accum_dist += a.distance_to(b)
+		if accum_dist < next_mark:
+			continue
+		next_mark += step_dist
+		var dir := (b - a).normalized()
+		var right := Vector3(-dir.z, 0.0, dir.x).normalized()
+		var p := a + right * (TRACK_HALF_WIDTH + 3.8)
+		# Keep spawn Ranch Arch corridor and M2 Cave Canyon mouth free of roadside poles
+		if absf(p.x) < 12.0 and p.z > -32.0 and p.z < 12.0:
+			continue
+		if Vector2(p.x, p.z).distance_to(Vector2(98.0, -52.0)) < 24.0:
+			continue
+		p.y = sample_footprint_min_y(p.x, p.z, 0.35) - 0.05
+		var lean := Basis.from_euler(Vector3(_rng.randf_range(-0.04, 0.04), atan2(dir.x, dir.z), _rng.randf_range(-0.05, 0.05)))
+		pole_xforms.append(Transform3D(lean, p))
+		_obstacles.append({"center": p + Vector3(0.0, 1.5, 0.0), "radius": 0.35})
+		_driving_colliders.append(CollisionRules.make_circle(p.x, p.z, 0.38))
 
-	var post_mesh := BoxMesh.new()
-	post_mesh.size = Vector3(0.16, 0.95, 0.16)
-	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.86, 0.36, 0.16)
-	post_mat.roughness = 0.65
-
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = post_mesh
-	mm.instance_count = post_xforms.size()
-	for i in post_xforms.size():
-		mm.set_instance_transform(i, post_xforms[i])
-
-	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "TrackMarkers"
-	mmi.multimesh = mm
-	mmi.material_override = post_mat
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mmi)
+	_add_multimesh("DesertPowerPoles", pole_mesh, _vcol_mat, pole_xforms, true)
 
 
-func _build_rocks_and_bushes() -> void:
-	var rock_mesh := SphereMesh.new()
-	rock_mesh.radius = 1.0
-	rock_mesh.height = 1.15
-	rock_mesh.radial_segments = 7
-	rock_mesh.rings = 3
-	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.64, 0.48, 0.31)
-	rock_mat.roughness = 0.95
+func _build_desert_props() -> void:
+	var rock_a := get_prop_mesh("RockBoulderA")
+	var rock_b := get_prop_mesh("RockBoulderB")
+	var joshua := get_prop_mesh("JoshuaTree")
+	var shrub := get_prop_mesh("DesertShrub")
 
-	var bush_mesh := SphereMesh.new()
-	bush_mesh.radius = 0.5
-	bush_mesh.height = 0.65
-	bush_mesh.radial_segments = 7
-	bush_mesh.rings = 3
-	var bush_mat := StandardMaterial3D.new()
-	bush_mat.albedo_color = Color(0.51, 0.46, 0.30)
-	bush_mat.roughness = 0.98
+	var clear_spots: Array[Vector2] = [
+		Vector2(0.0, 6.0),
+		Vector2(0.0, -26.0),
+		Vector2(16.0, -86.0),
+		Vector2(58.0, -12.0),
+		Vector2(98.0, -52.0),
+		Vector2(18.0, 28.0),
+		Vector2(18.0, 92.0),
+	]
 
-	var rock_xforms := _scatter_outside_track(95, 9.0, 0.45, 1.4, true)
-	var bush_xforms := _scatter_outside_track(120, 8.2, 0.55, 1.35, false)
+	var rock_a_xf := _scatter_desert(78, 8.8, 0.65, 1.65, clear_spots, 11.0, 1.15, true, false)
+	var rock_b_xf := _scatter_desert(52, 9.6, 0.70, 1.75, clear_spots, 12.0, 1.25, true, true)
+	var joshua_xf := _scatter_desert(48, 9.2, 0.85, 1.35, clear_spots, 13.0, 0.36, false, false)
+	var shrub_xf := _scatter_desert(155, 7.2, 0.75, 1.55, clear_spots, 7.0, 0.0, false, false)
 
-	_add_multimesh("DesertRocks", rock_mesh, rock_mat, rock_xforms)
-	_add_multimesh("DesertBushes", bush_mesh, bush_mat, bush_xforms)
+	if rock_a != null:
+		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true)
+	if rock_b != null:
+		_add_multimesh("DesertRocksB", rock_b, _vcol_mat, rock_b_xf, true)
+	if joshua != null:
+		_add_multimesh("DesertJoshuaTrees", joshua, _vcol_mat, joshua_xf, true)
+	if shrub != null:
+		_add_multimesh("DesertShrubs", shrub, _vcol_mat, shrub_xf, false)
 
 
-func _scatter_outside_track(count: int, min_track_dist: float, s_min: float, s_max: float, flatten: bool) -> Array[Transform3D]:
+func _build_horizon_mesas() -> void:
+	var mesa_mesh := get_prop_mesh("MesaButte")
+	if mesa_mesh == null:
+		return
+
+	var mesa_xf: Array[Transform3D] = []
+	var rim_count := 22
+	for i in rim_count:
+		var ang := (float(i) / float(rim_count)) * TAU + _rng.randf_range(-0.08, 0.08)
+		var r := _rng.randf_range(140.0, 168.0)
+		var x := cos(ang) * r
+		var z := sin(ang) * r
+		var sx := _rng.randf_range(2.2, 3.6)
+		var sy := _rng.randf_range(1.9, 3.4)
+		var sz := _rng.randf_range(2.0, 3.5)
+		var y := sample_footprint_min_y(x, z, sx * 3.8, sz * 3.0) - 0.15
+		var rot := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sz))
+		mesa_xf.append(Transform3D(rot, Vector3(x, y, z)))
+		_driving_colliders.append(CollisionRules.make_circle(x, z, maxf(sx, sz) * 4.4))
+
+	# Inland landmark buttes safely off road and outside mission fight corridors
+	var landmark_buttes: Array[Array] = [
+		[Vector2(-68.0, -58.0), Vector3(1.9, 2.0, 1.7), 0.7],
+		[Vector2(-74.0, 42.0), Vector3(1.7, 1.6, 1.9), 2.1],
+		[Vector2(132.0, 18.0), Vector3(2.2, 2.3, 1.8), -0.9],
+		[Vector2(-42.0, -118.0), Vector3(2.3, 2.4, 2.1), 1.4],
+	]
+	for entry in landmark_buttes:
+		var pos2: Vector2 = entry[0]
+		var sc: Vector3 = entry[1]
+		var yaw: float = float(entry[2])
+		var my := sample_footprint_min_y(pos2.x, pos2.y, sc.x * 3.8, sc.z * 3.0) - 0.15
+		var xf := Transform3D(Basis(Vector3.UP, yaw).scaled(sc), Vector3(pos2.x, my, pos2.y))
+		mesa_xf.append(xf)
+		var col_r := maxf(sc.x, sc.z) * 4.2
+		_obstacles.append({"center": Vector3(pos2.x, my + sc.y * 3.0, pos2.y), "radius": col_r})
+		_driving_colliders.append(CollisionRules.make_circle(pos2.x, pos2.y, col_r))
+
+	_add_multimesh("HorizonMesas", mesa_mesh, _vcol_mat, mesa_xf, false)
+
+
+func _scatter_desert(
+	count: int,
+	min_track_dist: float,
+	s_min: float,
+	s_max: float,
+	clear_spots: Array[Vector2],
+	clear_radius: float,
+	solid_radius_mult: float,
+	is_rock: bool,
+	prefer_rock_zone: bool
+) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var tries := 0
-	while out.size() < count and tries < count * 8:
+	while out.size() < count and tries < count * 10:
 		tries += 1
-		var x := _rng.randf_range(-145.0, 145.0)
-		var z := _rng.randf_range(-145.0, 145.0)
+		var x := _rng.randf_range(-148.0, 148.0)
+		var z := _rng.randf_range(-148.0, 148.0)
 		if track_distance(x, z) < min_track_dist:
 			continue
-		var y := sample_height(x, z)
-		var s := _rng.randf_range(s_min, s_max)
-		var basis := Basis.from_euler(Vector3(
-			_rng.randf_range(-0.15, 0.15),
-			_rng.randf_range(0.0, TAU),
-			_rng.randf_range(-0.15, 0.15)
-		))
-		var sy := s * (_rng.randf_range(0.45, 0.75) if flatten else _rng.randf_range(0.65, 1.0))
-		basis = basis.scaled(Vector3(s * _rng.randf_range(0.9, 1.4), sy, s * _rng.randf_range(0.9, 1.4)))
-		var pos := Vector3(x, y + sy * 0.2, z)
-		out.append(Transform3D(basis, pos))
-		if flatten and s >= 0.85:
-			_obstacles.append({"center": pos, "radius": s * 0.85})
+		if _near_any(Vector2(x, z), clear_spots, clear_radius):
+			continue
+		var rock_zone := WorldRules.terrain_zone_rockiness(x, z)
+		if prefer_rock_zone and rock_zone < 0.20 and _rng.randf() > 0.25:
+			continue
+		var zone_boost := 1.0 + rock_zone * 0.45 if is_rock else 1.0
+		var s := _rng.randf_range(s_min, s_max) * zone_boost
+		var fp := s * (1.2 if is_rock else 0.55)
+		var y := sample_footprint_min_y(x, z, fp)
+		var norm := sample_normal(x, z)
+		var up_dir := Vector3.UP.lerp(norm, 0.55 if is_rock or solid_radius_mult <= 0.0 else 0.15).normalized()
+		var yaw := _rng.randf_range(0.0, TAU)
+		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var right := up_dir.cross(fwd).normalized()
+		if right.length_squared() < 0.001:
+			right = Vector3.RIGHT
+		var aligned_fwd := right.cross(up_dir).normalized()
+		var xform_basis := Basis(right, up_dir, -aligned_fwd)
+		var sy := s * _rng.randf_range(0.85, 1.18)
+		xform_basis = xform_basis.scaled(Vector3(s * _rng.randf_range(0.92, 1.16), sy, s * _rng.randf_range(0.92, 1.16)))
+		var sink := 0.08 if solid_radius_mult > 0.0 or not is_rock else 0.14
+		var pos := Vector3(x, y - sink, z)
+		out.append(Transform3D(xform_basis, pos))
+		if is_rock and s >= 1.25:
+			_obstacles.append({"center": pos + Vector3(0.0, sy * 0.45, 0.0), "radius": sy * 0.72})
+		if solid_radius_mult > 0.0:
+			_driving_colliders.append(CollisionRules.make_circle(x, z, s * solid_radius_mult))
 	return out
 
 
-func _add_multimesh(node_name: String, mesh: Mesh, mat: Material, xforms: Array[Transform3D]) -> void:
+func _near_any(p: Vector2, spots: Array[Vector2], min_dist: float) -> bool:
+	var min_d2 := min_dist * min_dist
+	for spot in spots:
+		if p.distance_squared_to(spot) < min_d2:
+			return true
+	return false
+
+
+func _add_multimesh(
+	node_name: String,
+	mesh: Mesh,
+	mat: Material,
+	xforms: Array[Transform3D],
+	cast_shadows: bool = false
+) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = mesh
@@ -582,7 +755,11 @@ func _add_multimesh(node_name: String, mesh: Mesh, mat: Material, xforms: Array[
 	mmi.name = node_name
 	mmi.multimesh = mm
 	mmi.material_override = mat
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.cast_shadow = (
+		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if cast_shadows
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	)
 	add_child(mmi)
 
 

@@ -3,14 +3,16 @@ extends CanvasLayer
 ## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  E — заряд  ·  СКМ/Колесо — камера  ·  Backspace — рестарт"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  RS — камера  ·  Back — рестарт"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  E — заряд  ·  Backspace — рестарт  ·  Esc — меню"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  Back — рестарт  ·  Start — меню"
 
 var _label: Label
+var _mission_box: VBoxContainer
 var _mission_panel: PanelContainer
 var _mission_label: Label
 var _bomb_bar: ProgressBar
 var _notice_label: Label
+var _drive_box: VBoxContainer
 var _drive_label: Label
 var _hint_label: Label
 var _reticle: _ReticleOverlay
@@ -171,17 +173,17 @@ func _build_ui() -> void:
 	_label.add_theme_constant_override("line_spacing", 2)
 	gpu_panel.add_child(_label)
 
-	var mission_box := VBoxContainer.new()
-	mission_box.name = "MissionBox"
-	mission_box.add_theme_constant_override("separation", 6)
-	mission_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
-	add_child(mission_box)
+	_mission_box = VBoxContainer.new()
+	_mission_box.name = "MissionBox"
+	_mission_box.add_theme_constant_override("separation", 6)
+	_mission_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	add_child(_mission_box)
 
 	_mission_panel = PanelContainer.new()
 	_mission_panel.name = "MissionPanel"
 	_mission_panel.visible = false
 	_mission_panel.add_theme_stylebox_override("panel", style.duplicate())
-	mission_box.add_child(_mission_panel)
+	_mission_box.add_child(_mission_panel)
 
 	var mission_content := VBoxContainer.new()
 	mission_content.name = "MissionContent"
@@ -222,21 +224,21 @@ func _build_ui() -> void:
 	_notice_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.06, 0.92))
 	_notice_label.add_theme_constant_override("outline_size", 4)
 	_notice_label.text = ""
-	mission_box.add_child(_notice_label)
+	_mission_box.add_child(_notice_label)
 
-	var drive_box := VBoxContainer.new()
-	drive_box.name = "DriveBox"
-	drive_box.add_theme_constant_override("separation", 6)
-	drive_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
-	drive_box.grow_horizontal = Control.GROW_DIRECTION_END
-	drive_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	add_child(drive_box)
+	_drive_box = VBoxContainer.new()
+	_drive_box.name = "DriveBox"
+	_drive_box.add_theme_constant_override("separation", 6)
+	_drive_box.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	_drive_box.grow_horizontal = Control.GROW_DIRECTION_END
+	_drive_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_child(_drive_box)
 
 	var drive_panel := PanelContainer.new()
 	drive_panel.name = "DrivePanel"
 	drive_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	drive_panel.add_theme_stylebox_override("panel", style.duplicate())
-	drive_box.add_child(drive_panel)
+	_drive_box.add_child(drive_panel)
 
 	_drive_label = Label.new()
 	_drive_label.name = "DriveLabel"
@@ -252,7 +254,7 @@ func _build_ui() -> void:
 	hint_style.content_margin_top = 5
 	hint_style.content_margin_bottom = 5
 	hint_panel.add_theme_stylebox_override("panel", hint_style)
-	drive_box.add_child(hint_panel)
+	_drive_box.add_child(hint_panel)
 
 	_hint_label = Label.new()
 	_hint_label.name = "HintLabel"
@@ -296,6 +298,18 @@ func set_radar_upgrade(enabled: bool) -> void:
 	if _radar != null and _radar.upgrade_enabled != enabled:
 		_radar.upgrade_enabled = enabled
 		_radar.queue_redraw()
+
+
+func set_menu_mode(menu_open: bool) -> void:
+	if _mission_box != null:
+		_mission_box.visible = not menu_open
+	if _drive_box != null:
+		_drive_box.visible = not menu_open
+	if menu_open:
+		set_radar_visible(false)
+		if _reticle != null:
+			_reticle.has_marker = false
+			_reticle.queue_redraw()
 
 
 func set_drive_status(
@@ -362,15 +376,14 @@ func set_combat_status(
 	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
 	if victory:
 		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		if notice.is_empty():
-			_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! Нажмите %s для повтора" % restart_btn
-		else:
-			_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! · %s — повтор\n%s" % [restart_btn, notice]
+		var next_no := MenuRules.next_mission_no(mission_no)
+		var header := "МИССИЯ ВЫПОЛНЕНА! [Enter] — Миссия %d · %s — повтор · [Esc] — меню" % [next_no, restart_btn] if next_no > 0 else "ВСЕ МИССИИ ПРОЙДЕНЫ! %s — повтор · [Esc] — меню" % restart_btn
+		_notice_label.text = header if notice.is_empty() else "%s\n%s" % [header, notice]
 	elif defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
 		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
 		var defeat_title := "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
-		_notice_label.text = "%s — нажмите %s для рестарта" % [defeat_title, restart_btn]
+		_notice_label.text = "%s — %s для рестарта · [Esc] — меню" % [defeat_title, restart_btn]
 	else:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
 		_notice_label.text = notice
