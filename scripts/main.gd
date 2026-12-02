@@ -7,11 +7,18 @@ const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
 const MAX_REVERSE := -10.0
 const MAX_STEER_DEG := 25.0
+const BOOST_COOLDOWN := 2.5
+const BOOST_DURATION := 0.7
+const BOOST_IMPULSE := 16.0
+const BOOST_MIN_SPEED := 22.0
+const BOOST_MAX_SPEED := 34.0
 
 var track: DesertTrack
 var rig: BuggyRig
 var camera: Camera3D
 var hud: GpuHud
+var mission: Mission
+var turret: Turret
 var input := InputController.new()
 
 var _pos := Vector3.ZERO
@@ -19,6 +26,9 @@ var _yaw := 0.0
 var _speed := 0.0
 var _steer_deg := 0.0
 var _wheel_spin_angle := 0.0
+var _boost_cd := 0.0
+var _boost_active := 0.0
+var _cam_shake := 0.0
 
 var _smooth_y := 0.0
 var _smooth_pitch := 0.0
@@ -37,6 +47,7 @@ func _ready() -> void:
 	_build_buggy()
 	_build_camera()
 	_build_hud()
+	_build_combat_and_mission()
 	_reset_buggy()
 
 
@@ -102,11 +113,25 @@ func _build_hud() -> void:
 	add_child(hud)
 
 
+func _build_combat_and_mission() -> void:
+	turret = Turret.new()
+	turret.name = "Turret"
+	add_child(turret)
+
+	mission = Mission.new()
+	mission.name = "Mission"
+	add_child(mission)
+	mission.setup(track, self)
+
+
 func _reset_buggy() -> void:
 	_pos = track.get_start_position()
 	_yaw = 0.0
 	_speed = 0.0
 	_steer_deg = 0.0
+	_boost_cd = 0.0
+	_boost_active = 0.0
+	_cam_shake = 0.0
 	_smooth_y = _pos.y
 	_smooth_pitch = 0.0
 	_smooth_roll = 0.0
@@ -128,21 +153,76 @@ func _process(delta: float) -> void:
 	input.poll()
 	if input.restart_pressed:
 		_reset_buggy()
+		if turret != null:
+			turret.reset()
+		if mission != null:
+			mission.reset()
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
 	_cam_yaw_offset = wrapf(_cam_yaw_offset - input.mouse_orbit_delta.x * 0.0055 - input.camera_stick.x * 2.0 * dt, -PI, PI)
 	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 50.0 * dt, 6.0, 52.0)
 
+	var mission_failed := mission != null and mission.is_failed()
+	_update_boost(dt, mission_failed)
+
 	var on_track := track.is_on_track(_pos.x, _pos.z)
-	_update_driving(dt, on_track)
+	if mission_failed:
+		_speed = move_toward(_speed, 0.0, 24.0 * dt)
+		_pos += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * (_speed * dt)
+	else:
+		_update_driving(dt, on_track)
+
 	_sync_rig_transform(dt)
 	_update_rig_joints(dt)
+	_cam_shake = maxf(0.0, _cam_shake - dt * 1.4)
 	_update_camera(dt)
 	track.update_dust(dt, rig, _speed)
 
+	var boosting := _boost_active > 0.0
+	var buggy_fwd := -rig.global_transform.basis.z
+	var worms: Array[Dictionary] = []
+	var bump_positions: Dictionary = {}
+	var mission_info: Dictionary = {}
+	if mission != null and mission.active:
+		mission_info = mission.update(dt, rig.global_position, buggy_fwd, _speed, boosting, input)
+		worms = mission_info["worms"]
+		bump_positions = mission_info["bump_positions"]
+		if bool(mission_info.get("just_hit", false)):
+			_cam_shake = 0.35
+
+	var weapon_info: Dictionary = {}
+	if turret != null and not mission_failed:
+		weapon_info = turret.step(dt, rig, track, input, worms, bump_positions)
+
 	if hud != null:
-		hud.set_drive_status(_speed, on_track, input.active_device)
+		hud.set_drive_status(_speed, on_track, input.active_device, _boost_cd, boosting)
+		if not mission_info.is_empty():
+			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]))
+			hud.set_combat_status(
+				int(mission_info["worms_alive"]),
+				int(mission_info["worms_total"]),
+				float(mission_info["player_hp"]),
+				float(mission_info["noise_radius"]),
+				String(mission_info["objective"]),
+				String(mission_info["notice"]),
+				bool(mission_info["completed"]),
+				bool(mission_info["failed"]),
+				input.active_device
+			)
+		else:
+			hud.set_radar_visible(false)
+		hud.update_reticle(camera, weapon_info, input.active_device)
+
+
+func _update_boost(dt: float, disabled: bool) -> void:
+	_boost_cd = maxf(0.0, _boost_cd - dt)
+	_boost_active = maxf(0.0, _boost_active - dt)
+	if not disabled and input.boost_held and _boost_cd <= 0.0:
+		_boost_cd = BOOST_COOLDOWN
+		_boost_active = BOOST_DURATION
+		_speed = clampf(maxf(_speed, 0.0) + BOOST_IMPULSE, BOOST_MIN_SPEED, BOOST_MAX_SPEED)
+		input.rumble(0.32, 0.55, 0.16)
 
 
 func _update_driving(dt: float, on_track: bool) -> void:
@@ -156,13 +236,18 @@ func _update_driving(dt: float, on_track: bool) -> void:
 	_steer_deg = move_toward(_steer_deg, target_steer, steer_rate * dt)
 
 	var max_fwd := MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND
+	var boosting := _boost_active > 0.0
 	var prev_speed := _speed
 	if throttle > 0.02:
 		if _speed < 0.0:
 			_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		else:
 			var accel := (14.0 if on_track else 10.5) * throttle
-			_speed = minf(_speed + accel * dt, max_fwd * throttle + 4.0 * (1.0 - throttle))
+			var target_cap := max_fwd * throttle + 4.0 * (1.0 - throttle)
+			if _speed <= target_cap:
+				_speed = minf(_speed + accel * dt, target_cap)
+			elif not boosting:
+				_speed = move_toward(_speed, target_cap, 8.0 * dt)
 	elif throttle < -0.02:
 		var rev := -throttle
 		if _speed > 0.4:
@@ -170,10 +255,10 @@ func _update_driving(dt: float, on_track: bool) -> void:
 		else:
 			_speed = maxf(_speed - 9.0 * rev * dt, MAX_REVERSE * rev)
 	else:
-		var drag := 3.2 if on_track else 5.5
+		var drag := (3.2 if on_track else 5.5) * (0.3 if boosting else 1.0)
 		_speed = move_toward(_speed, 0.0, drag * dt)
 
-	if not on_track and _speed > max_fwd:
+	if not boosting and not on_track and _speed > max_fwd:
 		_speed = move_toward(_speed, max_fwd, 8.0 * dt)
 
 	var steer_rad := deg_to_rad(_steer_deg)
@@ -276,6 +361,12 @@ func _update_camera(dt: float) -> void:
 	target += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * clampf(_speed * 0.1, -0.8, 2.0)
 
 	var desired_pos := target + offset
+	if _cam_shake > 0.01:
+		desired_pos += Vector3(
+			sin(_elapsed * 52.0) * _cam_shake * 0.35,
+			cos(_elapsed * 43.0) * _cam_shake * 0.25,
+			sin(_elapsed * 37.0) * _cam_shake * 0.35
+		)
 	desired_pos.y = maxf(desired_pos.y, track.sample_height(desired_pos.x, desired_pos.z) + 0.85)
 	camera.global_position = camera.global_position.lerp(desired_pos, k) if dt < 0.99 else desired_pos
 	camera.look_at(target)

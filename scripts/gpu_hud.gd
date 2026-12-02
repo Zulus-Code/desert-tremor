@@ -3,8 +3,8 @@ extends CanvasLayer
 ## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  СКМ — камера  ·  Колесо — зум  ·  Backspace — рестарт"
-const HINTS_PAD := "LS — руль  ·  RT / LT — газ / тормоз  ·  RS — камера  ·  Back — рестарт"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  СКМ/Колесо — камера  ·  Backspace — рестарт"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  RS — камера  ·  Back — рестарт"
 
 var _label: Label
 var _mission_label: Label
@@ -12,6 +12,7 @@ var _notice_label: Label
 var _drive_label: Label
 var _hint_label: Label
 var _reticle: _ReticleOverlay
+var _radar: _RadarWidget
 
 var _busy_path := ""
 var _temp_path := ""
@@ -64,6 +65,53 @@ class _ReticleOverlay extends Control:
 				draw_string(font, Vector2(tx, ty), marker_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, marker_color)
 
 
+class _RadarWidget extends Control:
+	var pings: Array = []
+	var max_range := 60.0
+	var pulse_time := 0.0
+
+	func _draw() -> void:
+		var radius := minf(size.x, size.y) * 0.5 - 6.0
+		var center := size * 0.5
+		draw_circle(center, radius, Color(0.05, 0.07, 0.08, 0.70))
+		draw_arc(center, radius, 0.0, TAU, 48, Color(0.70, 0.76, 0.72, 0.38), 1.5)
+
+		for ring_m: float in [20.0, 40.0, 60.0]:
+			if ring_m <= max_range:
+				var rr := (ring_m / max_range) * radius
+				var alpha := 0.24 if ring_m < max_range else 0.40
+				draw_arc(center, rr, 0.0, TAU, 48, Color(0.58, 0.72, 0.62, alpha), 1.0)
+
+		draw_line(center + Vector2(-radius, 0.0), center + Vector2(radius, 0.0), Color(0.58, 0.72, 0.62, 0.14), 1.0)
+		draw_line(center + Vector2(0.0, -radius), center + Vector2(0.0, radius), Color(0.58, 0.72, 0.62, 0.14), 1.0)
+
+		var tri := PackedVector2Array([
+			center + Vector2(0.0, -6.0),
+			center + Vector2(4.2, 4.0),
+			center + Vector2(-4.2, 4.0),
+		])
+		draw_colored_polygon(tri, Color(0.88, 0.96, 0.90, 0.90))
+
+		for item in pings:
+			if not (item is Dictionary):
+				continue
+			var ping: Dictionary = item
+			var dist := float(ping.get("distance", max_range))
+			var r_norm := clampf(dist / maxf(max_range, 1.0), 0.0, 1.0)
+			var ang_rad := deg_to_rad(float(ping.get("angle_deg", 0.0)))
+			var dot_pos := center + Vector2(sin(ang_rad), -cos(ang_rad)) * (r_norm * radius)
+			var strength := clampf(float(ping.get("strength", 0.0)), 0.0, 1.0)
+			var col := Color(1.0, 0.88, 0.22).lerp(Color(1.0, 0.20, 0.14), strength)
+			var dot_r := lerpf(3.2, 7.2, strength)
+			var phase := String(ping.get("phase", WormRules.PHASE_DORMANT))
+			if phase != WormRules.PHASE_DORMANT:
+				var pulse := 1.0 + 0.26 * sin(pulse_time * 7.0)
+				dot_r *= pulse
+				if phase == WormRules.PHASE_ATTACK:
+					draw_arc(dot_pos, dot_r + 3.5, 0.0, TAU, 20, Color(1.0, 0.25, 0.12, 0.75), 1.5)
+			draw_circle(dot_pos, dot_r, col)
+
+
 func _ready() -> void:
 	layer = 10
 	_build_ui()
@@ -73,6 +121,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _radar != null and _radar.visible:
+		_radar.pulse_time += delta
+		if not _radar.pings.is_empty():
+			_radar.queue_redraw()
 	_accum += delta
 	if _accum >= UPDATE_INTERVAL:
 		_accum = 0.0
@@ -133,8 +185,12 @@ func _build_ui() -> void:
 
 	_notice_label = Label.new()
 	_notice_label.name = "NoticeLabel"
+	_notice_label.custom_minimum_size = Vector2(480.0, 0.0)
+	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice_label.add_theme_font_size_override("font_size", 17)
-	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.56, 0.24))
+	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
+	_notice_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.06, 0.92))
+	_notice_label.add_theme_constant_override("outline_size", 4)
 	_notice_label.text = ""
 	mission_box.add_child(_notice_label)
 
@@ -175,24 +231,65 @@ func _build_ui() -> void:
 	_hint_label.text = HINTS_KBM
 	hint_panel.add_child(_hint_label)
 
+	_radar = _RadarWidget.new()
+	_radar.name = "SeismicRadar"
+	_radar.custom_minimum_size = Vector2(172.0, 172.0)
+	_radar.size = Vector2(172.0, 172.0)
+	_radar.anchor_left = 1.0
+	_radar.anchor_top = 1.0
+	_radar.anchor_right = 1.0
+	_radar.anchor_bottom = 1.0
+	_radar.offset_left = -188.0
+	_radar.offset_top = -188.0
+	_radar.offset_right = -16.0
+	_radar.offset_bottom = -16.0
+	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar.visible = false
+	add_child(_radar)
 
-func set_drive_status(speed_mps: float, on_track: bool, device: String = "kbm") -> void:
+
+func set_radar(pings: Array, max_range: float) -> void:
+	if _radar == null:
+		return
+	_radar.visible = true
+	_radar.pings = pings
+	_radar.max_range = maxf(max_range, 1.0)
+	_radar.queue_redraw()
+
+
+func set_radar_visible(show_radar: bool) -> void:
+	if _radar != null:
+		_radar.visible = show_radar
+
+
+func set_drive_status(
+	speed_mps: float,
+	on_track: bool,
+	device: String = "kbm",
+	boost_cd: float = 0.0,
+	boosting: bool = false
+) -> void:
 	if _drive_label != null:
 		var kmh := roundi(absf(speed_mps) * 3.6)
 		var gear := "R" if speed_mps < -0.3 else ("D" if speed_mps > 0.3 else "N")
 		var surface := "ТРАССА" if on_track else "ПЕСОК"
-		_drive_label.text = "%s · %d км/ч · %s" % [gear, kmh, surface]
+		var boost_key := "[RB]" if device == "gamepad" else "[Shift]"
+		var boost_line := "\nРывок: ГОТОВ %s" % boost_key
+		if boosting:
+			boost_line = "\nРывок: АКТИВЕН (шум++)"
+		elif boost_cd > 0.05:
+			boost_line = "\nРывок: %.1f с" % boost_cd
+		_drive_label.text = "%s · %d км/ч · %s%s" % [gear, kmh, surface, boost_line]
 	if _hint_label != null:
 		_hint_label.text = HINTS_PAD if device == "gamepad" else HINTS_KBM
 
 
 func set_combat_status(
-	loco_hp: float,
-	loco_max: float,
-	attached_cars: int,
+	worms_alive: int,
+	worms_total: int,
 	player_hp: float,
-	overheated: bool,
-	vis: float,
+	noise_m: float,
+	objective: String,
 	notice: String,
 	victory: bool,
 	defeat: bool,
@@ -203,23 +300,23 @@ func set_combat_status(
 	var mission_panel := _mission_label.get_parent() as Control
 	if mission_panel != null:
 		mission_panel.visible = true
-	var loco_pct := clampi(roundi(loco_hp * 100.0 / maxf(loco_max, 1.0)), 0, 100)
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
-	var stealth := "ОБНАРУЖЕН" if vis >= 0.42 else ("В ЛУЧЕ" if vis >= 0.16 else "ТЕНЬ")
-	var overheat_str := " · СТВОЛ ПЕРЕГРЕТ!" if overheated else ""
-	_mission_label.text = "Локомотив: %d%% · Вагоны: %d/4\nБроня: %d%% · %s%s" % [
-		loco_pct, attached_cars, hp_pct, stealth, overheat_str
+	_mission_label.text = "Миссия 1: Пропавший скот\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м" % [
+		objective, worms_alive, worms_total, hp_pct, roundi(noise_m)
 	]
 
-	var restart_btn := "[A]" if device == "gamepad" else "[Пробел]"
+	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
 	if victory:
 		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		_notice_label.text = "ПОБЕДА! МЕГАПОЕЗД ОСТАНОВЛЕН — нажмите %s" % restart_btn
+		if notice.is_empty():
+			_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! Нажмите %s для повтора" % restart_btn
+		else:
+			_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! · %s — повтор\n%s" % [restart_btn, notice]
 	elif defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
-		_notice_label.text = "БАГГИ ПОДБИТ — нажмите %s для рестарта" % restart_btn
+		_notice_label.text = "БАГГИ УНИЧТОЖЕН — нажмите %s для рестарта" % restart_btn
 	else:
-		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.24))
+		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
 		_notice_label.text = notice
 
 
@@ -278,6 +375,8 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 		_reticle.hp_ratio = -1.0
 		if reason == "blocked":
 			_reticle.marker_text = "ПРЕПЯТСТВИЕ · %s" % target["label"]
+		elif reason == "out_of_angle":
+			_reticle.marker_text = "ВНЕ УГЛА ТУРЕЛИ · %s" % target["label"]
 		else:
 			_reticle.marker_text = "ПОДЪЕДЬ (<= %d м)" % int(LockRules.ACQUIRE_RANGE)
 

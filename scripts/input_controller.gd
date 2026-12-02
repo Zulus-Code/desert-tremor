@@ -9,6 +9,7 @@ var active_device := "kbm"
 var throttle := 0.0
 var steer := 0.0
 var fire_held := false
+var boost_held := false
 
 var lock_pressed := false
 var restart_pressed := false
@@ -97,6 +98,10 @@ func poll() -> void:
 		Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		or Input.is_key_pressed(KEY_SPACE)
 		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_Y))
+	)
+	boost_held = (
+		Input.is_key_pressed(KEY_SHIFT)
+		or (has_pad and Input.is_joy_button_pressed(_pad_id, JOY_BUTTON_RIGHT_SHOULDER))
 	)
 
 	var rmb_just := _rmb_just()
