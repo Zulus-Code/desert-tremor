@@ -15,6 +15,35 @@ godot --editor --path .      # открыть в редакторе
 
 ## Гейты
 
+В проекте настроены **локальные Git-хуки** ([.pre-commit-config.yaml](.pre-commit-config.yaml)), а **CI намеренно отсутствует**:
+
+- **`pre-commit`** (срабатывает только при изменении `*.gd`, < 10 с):
+  - `godot --headless --path . --check-only --script res://<file>` по изменённым `*.gd` (используется вместо `gdlint` из `gdtoolkit 4.5.0`: `gdlint` на чистой кодовой базе выдаёт 19 ошибок `max-line-length=100` в 8 из 9 файлов и не резолвит типы/API Godot, тогда как `--check-only` проверяет реальный парсер и типизацию Godot 4.7.2);
+  - `godot --headless --path . --script res://scripts/rules/test_combat_rules.gd` (unit-тесты правил).
+- **`pre-push`**:
+  - `godot --headless --path . --import` (импорт ассетов и реестра классов);
+  - `godot --headless --path . --quit-after 120` (проверка запуска главной сцены);
+  - `godot --headless --path . --script res://scripts/rules/test_combat_rules.gd` (при изменении `*.gd`).
+
+Установка хуков на новом клоне:
+
+```bash
+uv tool install pre-commit
+pre-commit install
+pre-commit install --hook-type pre-push
+godot --headless --path . --import   # первичный импорт ассетов в .godot/
+```
+
+Ручной прогон и осознанный обход:
+
+```bash
+pre-commit run --all-files                        # прогнать pre-commit гейты по всему репозиторию
+pre-commit run --hook-stage pre-push --all-files  # прогнать pre-push гейты целиком
+git commit --no-verify / git push --no-verify     # явный обход локальных хуков при необходимости
+```
+
+Отдельные команды без `pre-commit`:
+
 ```bash
 godot --headless --path . --import                              # импорт ассетов и классов
 godot --headless --path . --script res://scripts/rules/test_combat_rules.gd  # unit-тесты
@@ -22,6 +51,8 @@ godot --headless --path . --quit-after 120                      # сцена п�
 ```
 
 ## Структура
+
+- `.pre-commit-config.yaml` — локальные `pre-commit` и `pre-push` гейты (без CI)
 
 - `project.godot` — конфиг проекта
 - `scenes/main.tscn` — главная сцена

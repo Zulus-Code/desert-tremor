@@ -1,0 +1,46 @@
+# Local pre-commit and pre-push gates for Godot 4.7.2 (no CI by design).
+# Note: gdtoolkit/gdlint 4.5.0 is intentionally not used because its default rules flood
+# 8 of 9 clean GDScript files in this repo with 19 max-line-length (100) errors and do
+# not type-check Godot APIs or class_name symbols. `godot --check-only` runs native checks.
+
+repos:
+  - repo: local
+    hooks:
+      - id: gdscript-check
+        name: GDScript lint/check (godot --check-only)
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        require_serial: true
+        entry: >-
+          bash -c 'rc=0; for f in "$@"; do godot --headless --path . --check-only --script "res://$f" || rc=1; done; exit "$rc"' --
+
+      - id: combat-rule-tests
+        name: Headless combat rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: godot --headless --path . --script res://scripts/rules/test_combat_rules.gd
+
+      - id: godot-import
+        name: Godot headless import
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        entry: godot --headless --path . --import
+
+      - id: godot-scene-smoke
+        name: Godot headless scene smoke test
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        entry: godot --headless --path . --quit-after 120
+
+      - id: combat-rule-tests-push
+        name: Headless combat rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: godot --headless --path . --script res://scripts/rules/test_combat_rules.gd
