@@ -8,6 +8,18 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Assets](https://img.shields.io/badge/assets-CC%20BY%204.0-lightgrey)
 
+![Дрожь пустыни](docs/screenshots/01-driving.png)
+
+## Скриншоты
+
+| Бой на турели | Озвученное радио |
+|---|---|
+| ![Бой](docs/screenshots/03-combat.png) | ![Диалог](docs/screenshots/02-dialog.png) |
+
+| Оборона станции |
+|---|
+| ![Сейсмостанция](docs/screenshots/04-station.png) |
+
 ## Об игре
 
 Городок **Перфекшн** стоит на песке, а под песком — грабоиды. Частная служба
