@@ -27,6 +27,32 @@ const STAGE_OUTRO := "outro"
 const OUTRO_DURATION := 15.0
 
 
+static func get_cleanup_stragglers() -> Array[Dictionary]:
+	return [
+		{
+			"id": "straggler_0",
+			"label": "Беглая особь 1 · Ранчо",
+			"short": "1/3",
+			"variant": WormRules.VARIANT_NORMAL,
+			"xz": Vector2(14.0, -64.0),
+		},
+		{
+			"id": "straggler_1",
+			"label": "Беглая особь 2 · Восток",
+			"short": "2/3",
+			"variant": WormRules.VARIANT_NORMAL,
+			"xz": Vector2(40.0, -8.0),
+		},
+		{
+			"id": "straggler_2",
+			"label": "Беглый плевун 3 · Юг",
+			"short": "3/3",
+			"variant": WormRules.VARIANT_SPITTER,
+			"xz": Vector2(18.0, 52.0),
+		},
+	]
+
+
 static func make_guard_state() -> Dictionary:
 	return {
 		"wave": 0,

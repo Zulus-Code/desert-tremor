@@ -75,15 +75,19 @@ func _test_seamless_campaign_progression() -> void:
 	_check(int(at_m6["activated_mission"]) == 6 and c.mode == CampaignRules.MODE_ACTIVE, "entering M6 quarry activates final Mission 6")
 
 	var done6 := c.complete_active_mission()
-	_check(bool(done6["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M6 completion enters infinite contract freeroam")
-	var wp_contract := c.get_transit_waypoint(Vector2(-78.0, 10.0), Vector2(1.0, 0.0))
-	_check(bool(wp_contract["active"]) and String(wp_contract["kind"]) == "contract", "post-finale freeroam generates hunting contract waypoint")
+	_check(bool(done6["cleanup"]) and not bool(done6["freeroam"]) and c.mode == CampaignRules.MODE_CLEANUP, "M6 completion enters finite 3-straggler cleanup")
+	_check(c.cleanup_remaining == CampaignRules.CLEANUP_TOTAL and not c.campaign_won, "cleanup tracks 3 remaining stragglers before victory")
 
-	var c_loc := wp_contract["world_xz"] as Vector2
-	var act_c := c.step_position(c_loc, 150.0, 150.0)
-	_check(not (act_c["activated_contract"] as Dictionary).is_empty() and c.freeroam_contract_active, "arriving at contract sector activates contract")
-	var next_c := c.complete_freeroam_contract()
-	_check(c.freeroam_contracts_done == 1 and int(next_c["index"]) == 1 and not c.freeroam_contract_active, "completing contract rolls next hunting contract")
+	var step_mid := c.update_cleanup_count(1)
+	_check(not bool(step_mid["just_won"]) and c.mode == CampaignRules.MODE_CLEANUP and c.cleanup_remaining == 1, "partial cleanup updates count without premature win")
+
+	var cp_clean := c.restart_checkpoint()
+	_check(bool(cp_clean.get("cleanup", false)) and c.mode == CampaignRules.MODE_CLEANUP, "retry during cleanup stays in cleanup instead of resetting M6")
+
+	var step_win := c.update_cleanup_count(0)
+	_check(bool(step_win["just_won"]) and c.mode == CampaignRules.MODE_FREEROAM and c.campaign_won, "killing last straggler completes campaign 100% into peaceful freeroam")
+	var wp_peace := c.get_transit_waypoint(Vector2.ZERO, Vector2(0.0, -1.0))
+	_check(not bool(wp_peace["active"]), "peaceful post-victory freeroam has zero new threat waypoints")
 
 
 func _test_out_of_order_zone_is_ignored() -> void:

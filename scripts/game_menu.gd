@@ -48,6 +48,13 @@ func open_menu(status_text: String = "") -> void:
 	_sync_visibility()
 
 
+func open_victory(status_text: String = "") -> void:
+	rules.open_victory()
+	_rebuild_buttons()
+	set_status(status_text)
+	_sync_visibility()
+
+
 func close_menu() -> void:
 	rules.is_open = false
 	_sync_visibility()
@@ -230,7 +237,7 @@ func _create_entry_button(entry: Dictionary, index: int) -> Button:
 	btn.name = "Btn_" + String(entry["id"])
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn.custom_minimum_size = Vector2(520.0, 56.0)
+	btn.custom_minimum_size = Vector2(520.0, 48.0)
 	btn.flat = false
 
 	var pad := MarginContainer.new()
@@ -253,7 +260,7 @@ func _create_entry_button(entry: Dictionary, index: int) -> Button:
 	main_lbl.text = String(entry["label"])
 	main_lbl.add_theme_font_size_override("font_size", 17)
 	var kind := String(entry["kind"])
-	var main_color := Color(1.0, 0.86, 0.48) if (kind == "start_new" or kind == "resume") else Color(0.95, 0.94, 0.90)
+	var main_color := Color(0.45, 0.96, 0.62) if kind == "freeroam_explore" else (Color(1.0, 0.86, 0.48) if (kind == "start_new" or kind == "resume") else Color(0.95, 0.94, 0.90))
 	main_lbl.add_theme_color_override("font_color", main_color)
 	text_box.add_child(main_lbl)
 

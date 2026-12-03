@@ -8,6 +8,8 @@ var is_open := true
 var has_active_mission := false
 var active_mission_no := 1
 var selected_index := 0
+var campaign_won := false
+var victory_screen := false
 
 
 static func get_missions() -> Array[Dictionary]:
@@ -69,13 +71,23 @@ static func get_mission_info(mission_no: int) -> Dictionary:
 
 func build_entries() -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
-	if has_active_mission:
+	if victory_screen:
+		entries.append({
+			"id": "explore_freeroam",
+			"kind": "freeroam_explore",
+			"mission_no": MISSION_COUNT,
+			"label": "Свободная езда по тихой долине",
+			"subtitle": "Долина зачищена на 100% — осмотреть шрамы всех 6 секторов",
+		})
+	elif has_active_mission:
+		var res_label := "Продолжить свободную езду (100%)" if campaign_won else ("Продолжить (Миссия %d)" % active_mission_no)
+		var res_sub := "Долина полностью чиста — вернуться за руль" if campaign_won else "Вернуться в текущую миссию без сброса прогресса"
 		entries.append({
 			"id": "resume",
 			"kind": "resume",
 			"mission_no": active_mission_no,
-			"label": "Продолжить (Миссия %d)" % active_mission_no,
-			"subtitle": "Вернуться в текущую миссию без сброса прогресса",
+			"label": res_label,
+			"subtitle": res_sub,
 		})
 	entries.append({
 		"id": "start_new",
@@ -117,7 +129,22 @@ func set_selected_index(index: int) -> int:
 
 func open_menu() -> void:
 	is_open = true
+	victory_screen = false
 	selected_index = 0
+
+
+func open_victory() -> void:
+	is_open = true
+	has_active_mission = true
+	campaign_won = true
+	victory_screen = true
+	selected_index = 0
+
+
+func set_campaign_won(won: bool) -> void:
+	campaign_won = won
+	if not won:
+		victory_screen = false
 
 
 func toggle_menu() -> bool:
@@ -127,6 +154,7 @@ func toggle_menu() -> bool:
 	# Stay in the menu when no mission has started yet so Esc cannot drop into empty desert.
 	if has_active_mission:
 		is_open = false
+		victory_screen = false
 	return is_open
 
 
@@ -136,6 +164,9 @@ func start_mission_direct(mission_no: int, reset_upgrades: bool = true, launch_m
 	has_active_mission = true
 	active_mission_no = target
 	selected_index = 0
+	if reset_upgrades:
+		campaign_won = false
+		victory_screen = false
 	return {
 		"action": "start_mission",
 		"mission_no": target,
@@ -168,8 +199,17 @@ func activate_entry(index: int) -> Dictionary:
 	var kind := String(chosen["kind"])
 	if kind == "resume":
 		is_open = false
+		victory_screen = false
 		return {
 			"action": "resume",
+			"mission_no": active_mission_no,
+			"reset_upgrades": false,
+		}
+	if kind == "freeroam_explore":
+		is_open = false
+		victory_screen = false
+		return {
+			"action": "explore_freeroam",
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}

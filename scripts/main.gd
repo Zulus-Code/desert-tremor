@@ -187,6 +187,14 @@ func _on_menu_action(action: Dictionary) -> void:
 			hud.set_menu_mode(false)
 		input.suppress_combat_until_release()
 		return
+	if kind == "explore_freeroam":
+		_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, -0.35)
+		if turret != null:
+			turret.reset()
+		if hud != null:
+			hud.set_menu_mode(false)
+		input.suppress_combat_until_release()
+		return
 	if kind == "start_mission":
 		_start_mission(
 			int(action.get("mission_no", 1)),
@@ -238,8 +246,10 @@ func _menu_status_text() -> String:
 		return ""
 	var info := MenuRules.get_mission_info(campaign.target_mission_no)
 	var title := String(info.get("title", ""))
+	if campaign.mode == CampaignRules.MODE_CLEANUP:
+		return "Пауза — Финальная зачистка (осталось %d/%d)" % [campaign.cleanup_remaining, CampaignRules.CLEANUP_TOTAL]
 	if campaign.mode == CampaignRules.MODE_FREEROAM:
-		return "Пауза — Долина Перфекшн (кампания пройдена)"
+		return "Победа — Долина Перфекшн зачищена на 100%"
 	if campaign.mode == CampaignRules.MODE_TRANSIT:
 		return "Пауза — Перегон к Миссии %d: %s" % [campaign.target_mission_no, title]
 	if mission.failed:
@@ -405,6 +415,12 @@ func _process(delta: float) -> void:
 		outro_active = bool(mission_info.get("outro_active", false))
 		if outro_active:
 			_apply_outro_camera(mission_info.get("outro_camera", {}) as Dictionary, dt)
+		if game_menu != null and mission.consume_victory_prompt():
+			if hud != null:
+				hud.set_world_map_open(false)
+				hud.set_menu_mode(true)
+			game_menu.open_victory("🏆 ДОЛИНА ПЕРФЕКШН ЗАЧИЩЕНА НА 100%!\nМатка и кладка уничтожены, беглые особи добиты (3/3).")
+			return
 		if bool(mission_info.get("just_exploded", false)):
 			_cam_shake = 0.55
 		elif bool(mission_info.get("just_hit", false)):

@@ -165,3 +165,21 @@ func _test_contextual_nav_markers() -> void:
 		"fwd_xz": Vector2(-1.0, 0.0),
 	})
 	_check(m6_escape.size() == 1 and String(m6_escape[0]["id"]) == "m6_escape", "M6 armed thermobaric bomb flips compass to East escape")
+
+	# 7. Cleanup mode prioritizes nearest of the remaining stragglers; post-victory freeroam stays peaceful.
+	var cleanup_nav := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_CLEANUP,
+		"pos_xz": Vector2(15.0, -60.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+		"cleanup_targets": [
+			{"id": "s1", "label": "Восток", "short": "2/3", "world_xz": Vector2(54.0, -14.0)},
+			{"id": "s0", "label": "Ранчо", "short": "1/3", "world_xz": Vector2(14.0, -64.0)},
+		],
+	})
+	_check(cleanup_nav.size() == 2 and String(cleanup_nav[0]["id"]) == "s0", "cleanup sorts nearest surviving straggler first")
+	var peace_nav := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_FREEROAM,
+		"pos_xz": Vector2.ZERO,
+		"fwd_xz": Vector2(0.0, -1.0),
+	})
+	_check(peace_nav.is_empty(), "peaceful post-victory freeroam adds no threat markers")

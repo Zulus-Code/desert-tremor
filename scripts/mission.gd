@@ -151,10 +151,14 @@ const DIALOG_M6_BOSS: Array[Array] = [
 const DIALOG_M6_BOMB: Array[Array] = [
 	["rhonda", "Матка добита! Ставь термобарический заряд [E] прямо у входа в логово и рви на восток к выходу из карьера!"],
 ]
+const DIALOG_M6_CLEANUP: Array[Array] = [
+	["rhonda", "Логово Матки обрушено, но взрывной волной по долине разбросало трёх последних уцелевших взрослых грабоидов. Кладка и Матка уничтожены — это последние особи!"],
+	["earl", "Все трое отмечены на компасе и карте [M]. Добей оставшуюся троицу, и долина Перфекшн будет чиста на 100%!"],
+]
 const DIALOG_M6_FINALE: Array[Array] = [
-	["val", "Матка под обвалами, долина Перфекшн наконец может вздохнуть спокойно. Спасибо вам, ребята!"],
-	["rhonda", "Все шесть секторов зачищены, сонар чист впервые за месяцы. Запись «ГеоТек» уже у федерального маршала."],
-	["earl", "Багги остаётся на ходу — свободный патруль открыт, на карте и компасе будут всплывать новые контракты зачистки. ([Enter] — пропуск облёта)"],
+	["val", "Матка под обвалами, последние беглецы добиты — долина Перфекшн наконец свободна! Спасибо вам, ребята!"],
+	["rhonda", "Сонар абсолютно чист по всем шести секторам — кладка сожжена, новых тварей взяться неоткуда. Запись «ГеоТек» передана маршалу."],
+	["earl", "Работа сделана на 100%, напарник. Впереди только тихая долина и никаких монстров под колёсами. ([Enter] — к экрану победы)"],
 ]
 const DIALOG_GARAGE_REPAIR: Array[Array] = [
 	["earl", "Заскочил вовремя: протянул подвеску, заварил пробоины и долил масла. Броня 100% — удачной охоты!"],
@@ -282,6 +286,8 @@ var _m6_blast_dust: GPUParticles3D
 var _m6_flash_tween: Tween
 var _outro_active := false
 var _outro_timer := 0.0
+var _just_won_pending := false
+var _victory_ready := false
 
 
 func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
@@ -355,6 +361,8 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	completed = false
 	_outro_active = false
 	_outro_timer = 0.0
+	_just_won_pending = false
+	_victory_ready = false
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
 	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
 	_radio_queue.clear()
@@ -363,8 +371,15 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_radio_body = ""
 	_radio_timer = 0.0
 	_radio_duration = RADIO_LINE_DURATION
+	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
+		if worms.is_empty():
+			_spawn_cleanup_stragglers()
+		else:
+			for wi in worms.size():
+				if not bool(worms[wi].get("dead", false)):
+					worms[wi]["phase"] = WormRules.PHASE_DORMANT
+		return
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
-		campaign.freeroam_contract_active = false
 		_hide_all_worms()
 		worms.clear()
 		return
@@ -382,8 +397,22 @@ func is_outro_active() -> bool:
 func skip_outro() -> void:
 	if not _outro_active:
 		return
+	_finish_outro()
+
+
+func consume_victory_prompt() -> bool:
+	if not _victory_ready:
+		return false
+	_victory_ready = false
+	return true
+
+
+func _finish_outro() -> void:
 	_outro_active = false
 	_outro_timer = BossRules.OUTRO_DURATION
+	if _just_won_pending:
+		_just_won_pending = false
+		_victory_ready = true
 
 
 func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd: Vector3) -> void:
@@ -400,8 +429,8 @@ func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd
 	var body := ""
 	if String(wp.get("kind", "zone")) == "sector_teaser":
 		body = "Сектор «%s» (%d м) откроется в финальном выезде — глушилка снята, дорога на карьер открыта!" % [sector, dist]
-	elif String(wp.get("kind", "zone")) == "contract":
-		body = "Новый контракт патруля: %s (%s, %d м)." % [title, sector, dist]
+	elif String(wp.get("kind", "zone")) == "cleanup":
+		body = "Финальная зачистка: добей оторвавшихся особей по красным меткам на компасе и карте [M]."
 	else:
 		body = "Следующая цель уже на ободке радара: %s (%s, %d м)." % [title, sector, dist]
 	_radio_queue.clear()
@@ -515,6 +544,8 @@ func cleanup() -> void:
 	_m6_blast_dust = null
 	_outro_active = false
 	_outro_timer = 0.0
+	_just_won_pending = false
+	_victory_ready = false
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -552,9 +583,6 @@ func update(
 		var act_no := int(step_events.get("activated_mission", 0))
 		if act_no > 0:
 			activate_zone(act_no, campaign)
-		var act_contract := step_events.get("activated_contract", {}) as Dictionary
-		if not act_contract.is_empty():
-			_spawn_freeroam_contract_worms(act_contract)
 		if bool(step_events.get("garage_repaired", false)):
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
@@ -565,7 +593,7 @@ func update(
 	if _outro_active:
 		_outro_timer += delta
 		if _outro_timer >= BossRules.OUTRO_DURATION:
-			_outro_active = false
+			_finish_outro()
 
 	_update_hub_and_scars_visuals(campaign)
 	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
@@ -578,7 +606,7 @@ func update(
 	var just_completed_no := 0
 	_snapshot_worm_positions()
 
-	var freeroam_combat := not _outro_active and campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM and campaign.freeroam_contract_active
+	var cleanup_combat := not _outro_active and campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP
 	if active and not failed:
 		if _mission_no == 6:
 			just_hit = _step_mission6_combat(delta, buggy_pos, speed, boosting, noise, input, campaign)
@@ -589,11 +617,10 @@ func update(
 		if _mission_no == 4 or _mission_no == 6 or not _acid_spits.is_empty() or not _acid_pools.is_empty():
 			if _step_m4_acid(delta, buggy_pos, input, campaign):
 				just_hit = true
-	elif freeroam_combat and not failed:
+	elif cleanup_combat and not failed:
 		just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
-		if not _acid_spits.is_empty() or not _acid_pools.is_empty():
-			if _step_m4_acid(delta, buggy_pos, input, campaign):
-				just_hit = true
+		if _step_m4_acid(delta, buggy_pos, input, campaign):
+			just_hit = true
 
 	_update_worm_headings()
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
@@ -602,8 +629,8 @@ func update(
 	_step_sand_trails(delta)
 
 	var alive_count := _count_alive_worms()
-	if freeroam_combat and not failed:
-		_step_freeroam_contract(alive_count, campaign, input)
+	if cleanup_combat and not failed:
+		_step_finale_cleanup(alive_count, campaign, input)
 	elif active:
 		if _mission_no == 6:
 			var m6_res := _step_mission6_bomb(delta, buggy_pos, speed, input, campaign)
@@ -719,9 +746,9 @@ func update(
 		"m6_boss_alert": _m6_boss_alert,
 		"outro_active": _outro_active,
 		"outro_camera": outro_cam,
-		"freeroam_contract_active": campaign != null and campaign.freeroam_contract_active,
-		"freeroam_contracts_done": campaign.freeroam_contracts_done if campaign != null else 0,
-		"freeroam_contract_title": String(campaign.freeroam_contract.get("title", "")) if campaign != null else "",
+		"cleanup_remaining": campaign.cleanup_remaining if campaign != null else 0,
+		"cleanup_total": CampaignRules.CLEANUP_TOTAL,
+		"campaign_won": campaign != null and campaign.campaign_won,
 	}
 
 
@@ -769,6 +796,18 @@ func _build_navigation_payload(
 			"pos_xz": Vector2(b_pos.x, b_pos.z),
 		})
 	var camp_mode := campaign.mode if campaign != null else CampaignRules.MODE_ACTIVE
+	var cleanup_targets: Array[Dictionary] = []
+	if camp_mode == CampaignRules.MODE_CLEANUP:
+		for w in worms:
+			if bool(w.get("dead", false)) or float(w.get("hp", 0.0)) <= 0.0:
+				continue
+			var wp3 := w.get("pos", Vector3.ZERO) as Vector3
+			cleanup_targets.append({
+				"id": String(w.get("id", "")),
+				"label": String(w.get("label", "Оторвавшаяся особь")),
+				"short": String(w.get("cleanup_short", "ОСТАТОК")),
+				"world_xz": Vector2(wp3.x, wp3.z),
+			})
 	var door_xz := Vector2(_station_door_pos.x, _station_door_pos.z)
 	var outside := _mission_no == 3 and active and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
 	var markers := NavigationRules.build_nav_markers({
@@ -792,6 +831,7 @@ func _build_navigation_payload(
 		"m4_done": m4_done,
 		"m5_generator_destroyed": bool(_m5_generator.get("destroyed", false)),
 		"m6_stage": _m6_stage,
+		"cleanup_targets": cleanup_targets,
 		"waypoint": waypoint,
 	})
 	return {
@@ -1042,11 +1082,10 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	if finished_no == 4 and campaign.has_armor_upgrade():
 		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
 
-	if bool(trans.get("freeroam", false)):
-		_outro_active = true
-		_outro_timer = 0.0
+	if bool(trans.get("cleanup", false)):
+		_spawn_cleanup_stragglers()
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M6_FINALE, 4.2)
+		_queue_dialog_beat(DIALOG_M6_CLEANUP, RADIO_COMPLETE_DURATION)
 		return
 
 	var next_no := int(trans.get("next_mission_no", 0))
@@ -1474,6 +1513,8 @@ func _reset_mission6() -> void:
 	_bomb_fuse_remaining = 0.0
 	_outro_active = false
 	_outro_timer = 0.0
+	_just_won_pending = false
+	_victory_ready = false
 
 	if _m6_nest_mesh != null:
 		_m6_nest_mesh.visible = true
@@ -1722,44 +1763,46 @@ func _trigger_m6_explosion() -> void:
 		_m6_blast_dust.emitting = true
 
 
-func _spawn_freeroam_contract_worms(contract: Dictionary) -> void:
+func _spawn_cleanup_stragglers() -> void:
 	_acid_spits.clear()
 	_acid_pools.clear()
 	_sync_m4_acid_fx()
-	var center := contract.get("center_xz", Vector2.ZERO) as Vector2
-	var is_acid := String(contract.get("kind", "pack")) == "acid"
-	var count := int(contract.get("worm_count", 3))
 	var list: Array[Dictionary] = []
-	for i in count:
-		var ang := (TAU / float(maxi(count, 1))) * float(i) + 0.35
-		var sp_xz := Vector2(
-			clampf(center.x + cos(ang) * 13.0, -165.0, 165.0),
-			clampf(center.y + sin(ang) * 13.0, -165.0, 165.0)
+	var specs := BossRules.get_cleanup_stragglers()
+	for i in specs.size():
+		var sp := specs[i]
+		var w := _make_patrol_worm_dict(
+			String(sp["id"]),
+			String(sp["label"]),
+			String(sp["variant"]),
+			sp["xz"] as Vector2,
+			0.5 + float(i) * 0.7
 		)
-		var variant := WormRules.VARIANT_SPITTER if is_acid else WormRules.VARIANT_NORMAL
-		var label := ("Кислотный отступник %d" % (i + 1)) if is_acid else ("Дикий грабоид %d" % (i + 1))
-		list.append(_make_patrol_worm_dict("fr_%d_%d" % [int(contract.get("index", 0)), i], label, variant, sp_xz, 0.5 + float(i) * 0.8))
+		w["cleanup_short"] = String(sp.get("short", "%d/3" % (i + 1)))
+		list.append(w)
 	_spawn_worm_batch(list)
-	_queue_radio_entry("rhonda", "Контракт активирован: %s — добей стаю в этом секторе!" % String(contract.get("title", "")), RADIO_LINE_DURATION)
 
 
-func _step_freeroam_contract(alive_count: int, campaign: CampaignRules, input: InputController) -> void:
-	if alive_count > 0 or campaign == null or not campaign.freeroam_contract_active:
+func _step_finale_cleanup(alive_count: int, campaign: CampaignRules, input: InputController) -> void:
+	if campaign == null or campaign.mode != CampaignRules.MODE_CLEANUP:
 		return
-	var nxt := campaign.complete_freeroam_contract()
+	var res := campaign.update_cleanup_count(alive_count)
+	if not bool(res.get("just_won", false)):
+		return
 	_hide_all_worms()
 	worms.clear()
 	_acid_spits.clear()
 	_acid_pools.clear()
 	_sync_m4_acid_fx()
-	if input != null:
-		input.rumble(0.28, 0.50, 0.22)
+	player_hp = _max_hp(campaign)
+	_outro_active = true
+	_outro_timer = 0.0
+	_just_won_pending = true
+	_victory_ready = false
 	_radio_queue.clear()
-	_queue_radio_entry(
-		"rhonda",
-		"Сектор зачищен! Следующий патрульный контракт: %s." % String(nxt.get("title", "")),
-		RADIO_LINE_DURATION
-	)
+	_queue_dialog_beat(DIALOG_M6_FINALE, 4.2)
+	if input != null:
+		input.rumble(0.45, 0.80, 0.35)
 
 
 func _sync_turret_targets_in() -> void:
@@ -2647,8 +2690,10 @@ func _hud_title(campaign: CampaignRules) -> String:
 	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
 		var cfg := WorldRules.get_zone_config(campaign.target_mission_no)
 		return "Перегон → Миссия %d: %s" % [campaign.target_mission_no, String(cfg["title"])]
+	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
+		return "Финал · Зачистка долины (6/6)"
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
-		return "Долина Перфекшн: свободный патруль"
+		return "Долина Перфекшн · Зачищено 100%"
 	var cur_cfg := WorldRules.get_zone_config(_mission_no)
 	return "Миссия %d: %s" % [_mission_no, String(cur_cfg["title"])]
 
@@ -2681,16 +2726,12 @@ func _current_objective(
 		var sector := String(waypoint.get("sector", ""))
 		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < _max_hp(campaign) - 0.1) else ""
 		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
+	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
+		return "Добить последних оторвавшихся особей: осталось %d/%d" % [alive_count, CampaignRules.CLEANUP_TOTAL]
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
 		if _outro_active:
-			return "Долина свободна · Финальный облёт ([Enter] пропуск)"
-		var done_n := campaign.freeroam_contracts_done
-		var title := String(waypoint.get("title", "Контракт патруля"))
-		if campaign.freeroam_contract_active:
-			return "%s · Осталось грабоидов: %d" % [title, alive_count]
-		var f_dist := roundi(float(waypoint.get("distance", 0.0)))
-		var f_sector := String(waypoint.get("sector", ""))
-		return "Патруль (зачищено %d) · %s (%s, %d м)" % [done_n, title, f_sector, f_dist]
+			return "Долина зачищена на 100%! ([Enter] — к экрану победы)"
+		return "Мирная долина · Свободная езда (Esc — меню / переигрывание)"
 	if completed:
 		return "Миссия выполнена"
 	return _active_mission_objective(alive_count, buggy_pos)

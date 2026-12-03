@@ -14,6 +14,7 @@ func _init() -> void:
 	_test_guard_wave_progression()
 	_test_blind_burrower_stealth_and_decoy_priority()
 	_test_outro_camera_keyframes()
+	_test_cleanup_stragglers_clear_sand()
 	if _fails == 0:
 		print("ALL BOSS RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -72,3 +73,15 @@ func _test_outro_camera_keyframes() -> void:
 	_check(not bool(k0["finished"]) and is_equal_approx(float(k0["progress"]), 0.0), "outro camera starts at quarry crater")
 	_check(not bool(k_mid["finished"]) and float(k_mid["progress"]) > 0.45, "outro glides across valley scars")
 	_check(bool(k_end["finished"]) and is_equal_approx(float(k_end["progress"]), 1.0), "outro ends back at PSS garage")
+
+
+func _test_cleanup_stragglers_clear_sand() -> void:
+	var list := BossRules.get_cleanup_stragglers()
+	_check(list.size() == 3, "finale cleanup defines exactly 3 surviving stragglers")
+	var seen := {}
+	for item: Dictionary in list:
+		var wid := String(item.get("id", ""))
+		var xz := item.get("xz", Vector2.ZERO) as Vector2
+		_check(not seen.has(wid), "straggler ID unique: %s" % wid)
+		seen[wid] = true
+		_check(not WorldRules.is_rock_blocked_for_worm(xz.x, xz.y), "straggler %s spawns in diggable sand" % wid)

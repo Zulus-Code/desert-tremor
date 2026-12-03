@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_test_mission_selection_any_mission()
 	_test_cyclic_navigation_and_toggle_guards()
 	_test_campaign_progression_preserves_upgrades()
+	_test_victory_screen_and_peaceful_resume()
 	if _fails == 0:
 		print("ALL MENU RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -124,3 +125,17 @@ func _test_campaign_progression_preserves_upgrades() -> void:
 	_check(not MenuRules.has_next_mission(6) and MenuRules.next_mission_no(6) == 0, "no mission after Mission 6")
 	var none_res := menu.advance_mission()
 	_check(String(none_res["action"]) == "none", "advance_mission at final mission returns none")
+
+
+func _test_victory_screen_and_peaceful_resume() -> void:
+	var menu := MenuRules.new()
+	menu.start_mission_direct(6, false, "campaign")
+	menu.open_victory()
+	var entries := menu.build_entries()
+	_check(String(entries[0]["kind"]) == "freeroam_explore", "victory screen puts peaceful freeroam explore first")
+	var explore := menu.activate_selected()
+	_check(String(explore["action"]) == "explore_freeroam" and not menu.is_open, "activating explore closes victory screen cleanly")
+
+	menu.open_menu()
+	var paused := menu.build_entries()
+	_check(String(paused[0]["label"]).contains("свободную езду"), "pause after victory labels resume as peaceful free drive instead of M6")

@@ -1124,18 +1124,18 @@ func set_combat_status(
 	var decoy_line := "\nПриманка: АКТИВНА" if decoy_active else ("\nПриманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "\nПриманка [%s]: ГОТОВА" % decoy_btn)
 	var status_row := ""
 	if is_outro:
-		status_row = "Кампания пройдена · [Enter] — пропустить облёт"
+		status_row = "Кампания пройдена (100%) · [Enter] — к экрану победы"
 	elif campaign_mode == CampaignRules.MODE_ACTIVE:
 		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s%s" % [
 			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, decoy_line, bomb_line, station_line
 		]
-	elif campaign_mode == CampaignRules.MODE_FREEROAM:
-		var c_done := int(extra.get("freeroam_contracts_done", 0))
-		var c_act := bool(extra.get("freeroam_contract_active", false))
-		var pat_st := "В БОЮ (%d)" % worms_alive if c_act else "В ПУТИ"
-		status_row = "Контракты: %d · %s · Броня: %s · Шум: %d м%s" % [
-			c_done, pat_st, armor_str, roundi(noise_m), decoy_line
+	elif campaign_mode == CampaignRules.MODE_CLEANUP:
+		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
+		status_row = "Осталось особей: %d/%d · Броня: %s · Шум: %d м%s" % [
+			worms_alive, c_tot, armor_str, roundi(noise_m), decoy_line
 		]
+	elif campaign_mode == CampaignRules.MODE_FREEROAM:
+		status_row = "Секторы: 6/6 · Долина чиста 100%% · Броня: %s" % armor_str
 	else:
 		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]
 	_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, status_row]

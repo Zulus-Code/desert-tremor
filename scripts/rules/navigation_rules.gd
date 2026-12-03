@@ -110,20 +110,30 @@ static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
 				"priority": 0,
 			})
 		_maybe_append_repair(raw_markers, ctx)
-	elif mode == CampaignRules.MODE_FREEROAM:
-		var fwp := ctx.get("waypoint", {}) as Dictionary
-		if bool(fwp.get("active", false)):
-			var wp_kind := String(fwp.get("kind", "sector_teaser"))
-			var is_contract := wp_kind == "contract"
-			var nxt := int(fwp.get("mission_no", 6))
+	elif mode == CampaignRules.MODE_CLEANUP:
+		var targets: Array = ctx.get("cleanup_targets", [])
+		var sorted: Array[Dictionary] = []
+		for item in targets:
+			if item is Dictionary:
+				var td := (item as Dictionary).duplicate()
+				var wxz := td.get("world_xz", Vector2.ZERO) as Vector2
+				td["dist_sort"] = pos_xz.distance_to(wxz)
+				sorted.append(td)
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["dist_sort"]) < float(b["dist_sort"])
+		)
+		for i in sorted.size():
+			var st := sorted[i]
 			raw_markers.append({
-				"id": "freeroam_contract" if is_contract else "teaser_zone",
-				"label": String(fwp.get("title", "")) if is_contract else ("М%d · %s" % [nxt, String(fwp.get("title", ""))]),
-				"short_label": "ОХОТА" if is_contract else ("М%d" % nxt),
-				"kind": KIND_OBJECTIVE if is_contract else KIND_TEASER,
-				"world_xz": fwp.get("world_xz", Vector2.ZERO) as Vector2,
-				"priority": 0,
+				"id": String(st.get("id", "cleanup_%d" % i)),
+				"label": String(st.get("label", "Оторвавшаяся особь")),
+				"short_label": String(st.get("short", "ОСТАТОК")),
+				"kind": KIND_URGENT,
+				"world_xz": st.get("world_xz", Vector2.ZERO) as Vector2,
+				"priority": i,
 			})
+		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_FREEROAM:
 		_maybe_append_repair(raw_markers, ctx)
 	elif mode == CampaignRules.MODE_ACTIVE and not bool(ctx.get("completed", false)):
 		_append_active_markers(raw_markers, ctx)
