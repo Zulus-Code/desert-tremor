@@ -1,11 +1,11 @@
 ; Engine configuration file.
-; Chaborz Convoy — Godot 4.7 project.
+; Дрожь пустыни — Godot 4.7 project.
 
 config_version=5
 
 [application]
 
-config/name="Chaborz Convoy"
+config/name="Дрожь пустыни"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 

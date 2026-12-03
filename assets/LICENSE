@@ -1,0 +1,20 @@
+# Лицензия на ассеты
+
+3D-модели (`assets/models/`), портреты (`assets/portraits/`), текстуры
+(`assets/textures/`) и шейдеры, созданные для этого проекта, распространяются
+по лицензии **Creative Commons Attribution 4.0 International (CC BY 4.0)**:
+
+https://creativecommons.org/licenses/by/4.0/
+
+Атрибуция: «Дрожь пустыни» (Zulus-Code), https://github.com/Zulus-Code/chaborz-convoy
+
+## Аудио
+
+Реплики радиодиалогов (`assets/audio/`) синтезированы через edge-tts
+(нейронные голоса Microsoft). Они включены в игру для её прямого использования
+и не лицензируются отдельно как CC BY. При переиспользовании аудио вне игры
+учитывай условия поставщика голосов.
+
+## Код
+
+Код проекта распространяется по лицензии MIT — см. [LICENSE](../LICENSE).

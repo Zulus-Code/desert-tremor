@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Graboid-hunting desert driving game on a Chaborz M-3 buggy (working title **Tremor**; private repo), built with **Godot 4.7.2** and **GDScript** (`mobile` renderer).
+Graboid-hunting desert driving game on a Chaborz M-3 buggy (**Desert Tremor**, «Дрожь пустыни»; public repo), built with **Godot 4.7.2** and **GDScript** (`mobile` renderer).
 Speed drives vibration/noise across sand vs. rock and turret combat targets worm vulnerability windows; see [README.md](README.md) and [docs/PLAN.md](docs/PLAN.md) for current scope and roadmap.
 
 ## How to Run
