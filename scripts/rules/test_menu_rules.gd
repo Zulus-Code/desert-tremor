@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_cyclic_navigation_and_toggle_guards()
 	_test_campaign_progression_preserves_upgrades()
 	_test_victory_screen_and_peaceful_resume()
+	_test_net_hunt_entries()
 	if _fails == 0:
 		print("ALL MENU RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -26,7 +27,7 @@ func _test_initial_menu_state() -> void:
 	_check(menu.is_open, "menu starts open at launch")
 	_check(not menu.has_active_mission, "no active mission on fresh boot")
 	var entries := menu.build_entries()
-	_check(entries.size() == 7, "fresh menu lists Start New + 6 test missions (got %d)" % entries.size())
+	_check(entries.size() == 9, "fresh menu lists Start New + 6 test missions + 2 network entries (got %d)" % entries.size())
 	_check(String(entries[0]["kind"]) == "start_new", "first option is start from Mission 1")
 	_check(int(entries[0]["mission_no"]) == 1, "start_new targets Mission 1")
 	_check(String(entries[1]["id"]) == "test_1" and int(entries[1]["mission_no"]) == 1, "includes Mission 1 test entry")
@@ -35,6 +36,8 @@ func _test_initial_menu_state() -> void:
 	_check(String(entries[4]["id"]) == "test_4" and int(entries[4]["mission_no"]) == 4, "includes Mission 4 test entry")
 	_check(String(entries[5]["id"]) == "test_5" and int(entries[5]["mission_no"]) == 5, "includes Mission 5 test entry")
 	_check(String(entries[6]["id"]) == "test_6" and int(entries[6]["mission_no"]) == 6, "includes Mission 6 test entry")
+	_check(String(entries[7]["kind"]) == "net_host", "network host entry follows the mission list")
+	_check(String(entries[8]["kind"]) == "net_join", "network join entry is last")
 	_check(MenuRules.get_missions().size() == MenuRules.MISSION_COUNT, "mission catalog matches count")
 
 
@@ -78,14 +81,14 @@ func _test_cyclic_navigation_and_toggle_guards() -> void:
 	var menu := MenuRules.new()
 	# Cannot close menu with Esc before starting a mission.
 	_check(menu.toggle_menu(), "toggle_menu keeps menu open when no mission is active")
-	_check(menu.move_selection(-1) == 6, "up from top wraps to last entry")
+	_check(menu.move_selection(-1) == 8, "up from top wraps to last entry")
 	_check(menu.move_selection(1) == 0, "down from bottom wraps back to top")
 
 	# Start Mission 2, reopen pause menu -> Resume appears at index 0.
 	menu.start_mission_direct(2, true)
 	_check(menu.toggle_menu(), "toggle_menu opens pause menu during gameplay")
 	var paused_entries := menu.build_entries()
-	_check(paused_entries.size() == 8, "paused menu adds Resume entry")
+	_check(paused_entries.size() == 10, "paused menu adds Resume entry")
 	_check(String(paused_entries[0]["kind"]) == "resume", "first paused entry is Resume")
 	_check(menu.selected_index == 0, "reopening menu resets cursor to Resume")
 	var resume_res := menu.activate_selected()
@@ -139,3 +142,40 @@ func _test_victory_screen_and_peaceful_resume() -> void:
 	menu.open_menu()
 	var paused := menu.build_entries()
 	_check(String(paused[0]["label"]).contains("свободную езду"), "pause after victory labels resume as peaceful free drive instead of M6")
+
+
+func _test_net_hunt_entries() -> void:
+	var menu := MenuRules.new()
+	var entries := menu.build_entries()
+	var host_idx := -1
+	var join_idx := -1
+	for i in entries.size():
+		if String(entries[i]["kind"]) == "net_host":
+			host_idx = i
+		elif String(entries[i]["kind"]) == "net_join":
+			join_idx = i
+	_check(host_idx >= 0 and join_idx >= 0, "boot menu offers host and join")
+	var host_res := menu.activate_entry(host_idx)
+	_check(String(host_res["action"]) == "net_host", "host entry asks main to open a session")
+	_check(menu.is_open and not menu.has_active_mission, "menu waits for the session before closing")
+	_check(String(menu.activate_entry(join_idx)["action"]) == "net_join", "join entry asks main to connect")
+
+	menu.enter_net()
+	_check(not menu.is_open and menu.has_active_mission and menu.net_active, "live session closes the menu")
+	_check(menu.toggle_menu(), "Esc opens the menu over the shared hunt")
+	var live := menu.build_entries()
+	_check(live.size() == 2, "live session offers only resume and leave (got %d)" % live.size())
+	_check(String(live[0]["kind"]) == "resume" and String(live[0]["label"]).contains("сетевую"), "resume returns to the hunt")
+	_check(String(live[1]["kind"]) == "net_leave", "leave entry is offered")
+	for e in live:
+		_check(String(e["kind"]) != "test" and String(e["kind"]) != "start_new", "no campaign launches inside a session")
+	_check(String(menu.activate_entry(1)["action"]) == "net_leave", "leave entry asks main to disconnect")
+
+	menu.leave_net()
+	_check(menu.is_open and not menu.has_active_mission and not menu.net_active, "leaving returns to the boot menu")
+	_check(menu.build_entries().size() == 9, "boot menu is back to full size")
+
+	menu.start_mission_direct(6, false, "campaign")
+	menu.open_victory()
+	for e in menu.build_entries():
+		_check(not String(e["kind"]).begins_with("net_"), "victory screen stays focused on the ending")

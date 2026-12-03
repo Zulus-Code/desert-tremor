@@ -10,6 +10,7 @@ var active_mission_no := 1
 var selected_index := 0
 var campaign_won := false
 var victory_screen := false
+var net_active := false
 
 
 static func get_missions() -> Array[Dictionary]:
@@ -82,6 +83,9 @@ func build_entries() -> Array[Dictionary]:
 	elif has_active_mission:
 		var res_label := "Продолжить свободную езду (100%)" if campaign_won else ("Продолжить (Миссия %d)" % active_mission_no)
 		var res_sub := "Долина полностью чиста — вернуться за руль" if campaign_won else "Вернуться в текущую миссию без сброса прогресса"
+		if net_active:
+			res_label = "Вернуться в сетевую охоту"
+			res_sub = "Мир не на паузе — пока открыто меню, черви продолжают охоту"
 		entries.append({
 			"id": "resume",
 			"kind": "resume",
@@ -89,6 +93,10 @@ func build_entries() -> Array[Dictionary]:
 			"label": res_label,
 			"subtitle": res_sub,
 		})
+	if net_active:
+		# Campaign launches would fight the shared hunt; leaving the session comes first.
+		_append_net_entries(entries)
+		return entries
 	entries.append({
 		"id": "start_new",
 		"kind": "start_new",
@@ -105,7 +113,55 @@ func build_entries() -> Array[Dictionary]:
 			"label": "Миссия %d: %s" % [m_no, String(mission_info["title"])],
 			"subtitle": String(mission_info["subtitle"]),
 		})
+	_append_net_entries(entries)
 	return entries
+
+
+func _append_net_entries(entries: Array[Dictionary]) -> void:
+	if victory_screen:
+		return
+	if net_active:
+		entries.append({
+			"id": "net_leave",
+			"kind": "net_leave",
+			"mission_no": active_mission_no,
+			"label": "Покинуть сетевую охоту",
+			"subtitle": "Отключиться и вернуться в главное меню",
+		})
+		return
+	entries.append({
+		"id": "net_host",
+		"kind": "net_host",
+		"mission_no": active_mission_no,
+		"label": "Сетевая охота: создать игру",
+		"subtitle": "Вы — хост, друзья подключаются к вашему адресу (до 4 охотников)",
+	})
+	entries.append({
+		"id": "net_join",
+		"kind": "net_join",
+		"mission_no": active_mission_no,
+		"label": "Сетевая охота: подключиться",
+		"subtitle": "Подключиться к хосту по адресу из поля ниже",
+	})
+
+
+## Session is live: the menu closes and Esc behaves like a pause toggle over the shared hunt.
+func enter_net() -> void:
+	net_active = true
+	has_active_mission = true
+	campaign_won = false
+	victory_screen = false
+	is_open = false
+	selected_index = 0
+
+
+## Back to the boot menu after leaving or losing a session.
+func leave_net() -> void:
+	net_active = false
+	has_active_mission = false
+	is_open = true
+	victory_screen = false
+	selected_index = 0
 
 
 func move_selection(delta: int) -> int:
@@ -213,5 +269,7 @@ func activate_entry(index: int) -> Dictionary:
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}
+	if kind == "net_host" or kind == "net_join" or kind == "net_leave":
+		return {"action": kind, "mission_no": active_mission_no, "reset_upgrades": false}
 	var launch_mode := "campaign" if kind == "start_new" else "debug"
 	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)

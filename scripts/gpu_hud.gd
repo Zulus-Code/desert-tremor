@@ -1136,6 +1136,8 @@ func set_combat_status(
 		]
 	elif campaign_mode == CampaignRules.MODE_FREEROAM:
 		status_row = "Секторы: 6/6 · Долина чиста 100%% · Броня: %s" % armor_str
+	elif campaign_mode == CoopRules.MODE_NET_HUNT:
+		status_row = "Черви: %d · %s" % [worms_alive, String(extra.get("net_status", ""))]
 	else:
 		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]
 	_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, status_row]

@@ -15,6 +15,11 @@ const TRACER_POOL_SIZE := 8
 const FLASH_POOL_SIZE := 4
 const LOS_CACHE_INTERVAL := 1.0 / 8.0
 
+## Every shot, for mirroring tracers to co-op teammates.
+signal shot_fired(start_pos: Vector3, end_pos: Vector3)
+## A shot that actually hurt a worm; co-op clients forward it to the host.
+signal worm_damaged(worm_id: String, amount: float, killed: bool)
+
 var locked_id := ""
 var damage_mult := 1.0
 
@@ -269,6 +274,7 @@ func _fire_shot(
 					end_pos = c["pos"]
 
 	_spawn_tracer(muzzle, end_pos)
+	shot_fired.emit(muzzle, end_pos)
 
 	if not hit_id.is_empty():
 		var damaged := _apply_shot_damage(hit_id, worms, end_pos, input)
@@ -292,6 +298,7 @@ func _apply_shot_damage(
 		var updated := WormRules.damage_worm(worms[i], dmg, in_window)
 		worms[i] = updated
 		if bool(updated.get("damaged", false)):
+			worm_damaged.emit(hit_id, float(updated.get("damage_taken", dmg)), bool(updated.get("dead", false)))
 			_spawn_flash(hit_pos)
 			if bool(updated.get("dead", false)):
 				input.rumble(0.55, 0.80, 0.20)
@@ -300,6 +307,11 @@ func _apply_shot_damage(
 			return true
 		return false
 	return false
+
+
+## Draws a teammate's tracer received over the network.
+func spawn_remote_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
+	_spawn_tracer(start_pos, end_pos)
 
 
 func _spawn_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
