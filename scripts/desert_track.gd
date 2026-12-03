@@ -25,6 +25,7 @@ var _prop_meshes: Dictionary = {}
 var _landmark_meshes: Dictionary = {}
 var _lore_meshes: Dictionary = {}
 var _canyon_meshes: Dictionary = {}
+var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
@@ -70,6 +71,46 @@ func get_vcol_material() -> StandardMaterial3D:
 
 func get_driving_colliders() -> Array[Dictionary]:
 	return _driving_colliders
+
+
+func get_world_map_backdrop(tex_size: int = 128) -> Dictionary:
+	if not _map_backdrop.is_empty() and int(_map_backdrop.get("tex_size", 0)) == tex_size:
+		return _map_backdrop
+
+	var road_pts := PackedVector2Array()
+	for p in _pts:
+		road_pts.append(Vector2(p.x, p.z))
+
+	var sz := clampi(tex_size, 32, 256)
+	var buf := PackedByteArray()
+	buf.resize(sz * sz * 3)
+	var ptr := 0
+	var sand_col := Color(0.14, 0.13, 0.10)
+	var rock_col := Color(0.28, 0.18, 0.13)
+	for py in sz:
+		var v := (float(py) + 0.5) / float(sz)
+		var wz := lerpf(-HALF_WORLD, HALF_WORLD, v)
+		for px in sz:
+			var u := (float(px) + 0.5) / float(sz)
+			var wx := lerpf(-HALF_WORLD, HALF_WORLD, u)
+			var rock := WorldRules.terrain_zone_rockiness(wx, wz)
+			var h := sample_height(wx, wz)
+			var shade := clampf(0.88 + h * 0.045, 0.65, 1.32)
+			var contour := 0.06 if absf(fposmod(h + 24.0, 2.2) - 1.1) < 0.11 else 0.0
+			var c := sand_col.lerp(rock_col, rock) * shade
+			buf[ptr] = clampi(roundi((c.r + contour) * 255.0), 0, 255)
+			buf[ptr + 1] = clampi(roundi((c.g + contour) * 255.0), 0, 255)
+			buf[ptr + 2] = clampi(roundi((c.b + contour * 0.6) * 255.0), 0, 255)
+			ptr += 3
+	var img := Image.create_from_data(sz, sz, false, Image.FORMAT_RGB8, buf)
+	var tex := ImageTexture.create_from_image(img)
+	_map_backdrop = {
+		"tex_size": sz,
+		"terrain_tex": tex,
+		"road_pts": road_pts,
+		"half_world": HALF_WORLD,
+	}
+	return _map_backdrop
 
 
 func register_obstacle(center: Vector3, radius: float) -> void:

@@ -1,0 +1,124 @@
+extends SceneTree
+## Headless unit tests for NavigationRules (compass heading/projection, map coordinates, and contextual markers).
+
+var _fails := 0
+
+
+func _check(cond: bool, msg: String) -> void:
+	if not cond:
+		_fails += 1
+		push_error("FAIL: " + msg)
+
+
+func _init() -> void:
+	_test_heading_and_compass_ticks()
+	_test_compass_projection_and_clamping()
+	_test_world_to_map_norm()
+	_test_contextual_nav_markers()
+	if _fails == 0:
+		print("ALL NAVIGATION RULE TESTS PASSED")
+	quit(1 if _fails > 0 else 0)
+
+
+func _test_heading_and_compass_ticks() -> void:
+	_check(is_equal_approx(NavigationRules.heading_deg_from_fwd(Vector2(0.0, -1.0)), 0.0), "facing -Z is North (0 deg)")
+	_check(is_equal_approx(NavigationRules.heading_deg_from_fwd(Vector2(1.0, 0.0)), 90.0), "facing +X is East (90 deg)")
+	_check(is_equal_approx(NavigationRules.heading_deg_from_fwd(Vector2(0.0, 1.0)), 180.0), "facing +Z is South (180 deg)")
+	_check(is_equal_approx(NavigationRules.heading_deg_from_fwd(Vector2(-1.0, 0.0)), 270.0), "facing -X is West (270 deg)")
+	_check(NavigationRules.heading_label(355.0) == "С", "heading near 360 wraps to North 'С'")
+	_check(NavigationRules.heading_label(92.0) == "В", "heading 92 maps to East 'В'")
+
+	# Crossing North seam (heading 350 deg) keeps both 315 ('СЗ'), 0 ('С'), and 45 ('СВ') visible cleanly.
+	var ticks := NavigationRules.compass_ticks(350.0, 75.0)
+	var labels := {}
+	for t in ticks:
+		if not String(t["label"]).is_empty():
+			labels[String(t["label"])] = float(t["norm_x"])
+	_check(labels.has("С") and absf(float(labels["С"]) - (10.0 / 75.0)) < 0.02, "North tick wraps smoothly across 360->0 seam")
+	_check(labels.has("СЗ") and float(labels["СЗ"]) < 0.0, "NW lies left of 350 heading")
+	_check(labels.has("СВ") and float(labels["СВ"]) > 0.0, "NE lies right of 350 heading")
+
+
+func _test_compass_projection_and_clamping() -> void:
+	var ahead := NavigationRules.project_compass_offset(0.0)
+	_check(int(ahead["edge"]) == 0 and is_equal_approx(float(ahead["norm_x"]), 0.0), "target dead ahead sits at center")
+
+	var half_right := NavigationRules.project_compass_offset(37.5)
+	_check(int(half_right["edge"]) == 0 and absf(float(half_right["norm_x"]) - 0.5) < 0.01, "target +37.5 deg maps to +0.5 on 75 FOV strip")
+
+	var behind_left := NavigationRules.project_compass_offset(-135.0)
+	_check(int(behind_left["edge"]) == -1 and is_equal_approx(float(behind_left["norm_x"]), -1.0), "target far left/behind pins left edge (-1)")
+
+	var behind_right := NavigationRules.project_compass_offset(140.0)
+	_check(int(behind_right["edge"]) == 1 and is_equal_approx(float(behind_right["norm_x"]), 1.0), "target far right/behind pins right edge (+1)")
+
+
+func _test_world_to_map_norm() -> void:
+	var center := NavigationRules.world_to_map_norm(Vector2.ZERO)
+	_check(center.is_equal_approx(Vector2(0.5, 0.5)), "origin maps to center of 380x380 map")
+	var north_gate := NavigationRules.world_to_map_norm(Vector2(0.0, -95.0))
+	_check(is_equal_approx(north_gate.x, 0.5) and north_gate.y < 0.3, "north coordinates map toward top (low Y)")
+	var south_east := NavigationRules.world_to_map_norm(Vector2(95.0, 95.0))
+	_check(south_east.x > 0.7 and south_east.y > 0.7, "southeast maps to lower-right quadrant")
+
+
+func _test_contextual_nav_markers() -> void:
+	# 1. Transit mode with damaged buggy and ready garage repair -> primary destination + secondary repair marker.
+	var m_transit := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_TRANSIT,
+		"target_mission_no": 2,
+		"pos_xz": Vector2(0.0, -10.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+		"waypoint": {"active": true, "mission_no": 2, "title": "Кладка в пещере", "world_xz": Vector2(98.0, -52.0)},
+		"garage_repair_ready": true,
+		"player_hp": 60.0,
+		"max_hp": 100.0,
+	})
+	_check(m_transit.size() == 2, "transit shows zone destination + PSS repair when damaged")
+	_check(String(m_transit[0]["id"]) == "transit_zone" and String(m_transit[1]["id"]) == "garage_repair", "transit lists target first then garage")
+
+	# 2. Active M1 switches from worms to green Ranch Gate report when all worms dead.
+	var m1_done := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 1,
+		"worms_alive": 0,
+		"pos_xz": Vector2(16.0, -86.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+	})
+	_check(m1_done.size() == 1 and String(m1_done[0]["kind"]) == NavigationRules.KIND_RETURN, "M1 returns green report marker after worms cleared")
+
+	# 3. Active M2 switches to urgent escape when bomb is armed.
+	var m2_armed := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 2,
+		"bomb_state": BombRules.STATE_ARMED,
+		"pos_xz": Vector2(98.0, -52.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+	})
+	_check(m2_armed.size() == 1 and String(m2_armed[0]["kind"]) == NavigationRules.KIND_URGENT, "M2 armed bomb flips compass to urgent canyon escape")
+
+	# 4. Active M4 prioritizes remaining unplaced bomb site, then flips to east exit once armed.
+	var m4_one_left := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 4,
+		"pos_xz": Vector2(-50.0, 62.0),
+		"fwd_xz": Vector2(-1.0, 0.0),
+		"m4_bombs": [
+			{"state": BombRules.STATE_ARMED_WAIT, "pos_xz": WorldRules.M4_BOMB_A_XZ},
+			{"state": BombRules.STATE_IDLE, "pos_xz": WorldRules.M4_BOMB_B_XZ},
+		],
+	})
+	_check(m4_one_left.size() == 1 and String(m4_one_left[0]["short_label"]) == "B", "M4 drops placed bomb A and points to remaining bomb B")
+
+	var m4_escape := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 4,
+		"pos_xz": Vector2(-60.0, 46.0),
+		"fwd_xz": Vector2(-1.0, 0.0),
+		"m4_bombs": [
+			{"state": BombRules.STATE_ARMED, "pos_xz": WorldRules.M4_BOMB_A_XZ},
+			{"state": BombRules.STATE_ARMED, "pos_xz": WorldRules.M4_BOMB_B_XZ},
+		],
+	})
+	_check(m4_escape.size() == 1 and String(m4_escape[0]["kind"]) == NavigationRules.KIND_URGENT, "M4 synchronized timer points east exit out of canyon blast")
+	_check(int(m4_escape[0]["edge"]) == 1 or absf(float(m4_escape[0]["angle_deg"])) > 90.0, "facing West makes East escape sit behind player")

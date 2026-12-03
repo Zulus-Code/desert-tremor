@@ -459,12 +459,16 @@ func update(
 
 	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
 	_attach_ping_headings(pings, buggy_fwd)
-	var waypoint := campaign.get_transit_waypoint(Vector2(buggy_pos.x, buggy_pos.z), Vector2(buggy_fwd.x, buggy_fwd.z)) if campaign != null else {"active": false}
+	var buggy_pos2 := Vector2(buggy_pos.x, buggy_pos.z)
+	var buggy_fwd2 := Vector2(buggy_fwd.x, buggy_fwd.z)
+	var waypoint := campaign.get_transit_waypoint(buggy_pos2, buggy_fwd2) if campaign != null else {"active": false}
 	var m2_done := (campaign != null and bool(campaign.completed_zones.get(2, false))) or (_mission_no == 2 and completed)
 	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and completed)
 	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
 	max_hp = _max_hp(campaign)
 	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String(_bomb.get("state", BombRules.STATE_IDLE))
+	var nav_payload := _build_navigation_payload(buggy_pos2, buggy_fwd2, alive_count, bomb_st, max_hp, m4_done, waypoint, campaign)
+	var objective_str := _current_objective(alive_count, buggy_pos, campaign, waypoint)
 
 	var sp_info: Dictionary = SPEAKER_PROFILES.get(_radio_speaker, {})
 	var sp_title := "%s · %s" % [String(sp_info.get("name", "")), String(sp_info.get("role", ""))] if not sp_info.is_empty() else ""
@@ -483,7 +487,10 @@ func update(
 		"player_max_hp": max_hp,
 		"worms_alive": alive_count,
 		"worms_total": worms.size(),
-		"objective": _current_objective(alive_count, buggy_pos, campaign, waypoint),
+		"objective": objective_str,
+		"nav_markers": nav_payload["nav_markers"],
+		"player_heading_deg": nav_payload["player_heading_deg"],
+		"map_state": _make_map_state(nav_payload, buggy_pos2, max_hp, m4_done, objective_str, campaign),
 		"notice": _radio_text,
 		"radio_speaker": _radio_speaker,
 		"radio_speaker_title": sp_title,
@@ -518,6 +525,96 @@ func get_bump_positions() -> Dictionary:
 		if i < _visuals.size():
 			out[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
 	return out
+
+
+func _nearest_alive_worm_xz(pos_xz: Vector2) -> Dictionary:
+	var best_d2 := 1e12
+	var best_xz := Vector2.ZERO
+	var found := false
+	for w in worms:
+		if bool(w.get("dead", false)) or float(w.get("hp", WormRules.WORM_HP)) <= 0.0:
+			continue
+		var wp := w.get("pos", Vector3.ZERO) as Vector3
+		var w2 := Vector2(wp.x, wp.z)
+		var d2 := pos_xz.distance_squared_to(w2)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_xz = w2
+			found = true
+	return {"has": found, "pos_xz": best_xz}
+
+
+func _build_navigation_payload(
+	pos_xz: Vector2,
+	fwd_xz: Vector2,
+	alive_count: int,
+	bomb_st: String,
+	max_hp: float,
+	m4_done: bool,
+	waypoint: Dictionary,
+	campaign: CampaignRules
+) -> Dictionary:
+	var near := _nearest_alive_worm_xz(pos_xz)
+	var m4_list: Array[Dictionary] = []
+	for i in _m4_bombs.size():
+		var b_pos := _m4_bomb_positions[i] if i < _m4_bomb_positions.size() else Vector3.ZERO
+		m4_list.append({
+			"state": String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)),
+			"pos_xz": Vector2(b_pos.x, b_pos.z),
+		})
+	var camp_mode := campaign.mode if campaign != null else CampaignRules.MODE_ACTIVE
+	var door_xz := Vector2(_station_door_pos.x, _station_door_pos.z)
+	var outside := _mission_no == 3 and active and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
+	var markers := NavigationRules.build_nav_markers({
+		"mode": camp_mode,
+		"mission_no": _mission_no,
+		"target_mission_no": campaign.target_mission_no if campaign != null else _mission_no,
+		"completed": completed,
+		"failed": failed,
+		"pos_xz": pos_xz,
+		"fwd_xz": fwd_xz,
+		"worms_alive": alive_count,
+		"has_nearest_worm": bool(near["has"]),
+		"nearest_worm_xz": near["pos_xz"],
+		"bomb_state": bomb_st,
+		"m4_bombs": m4_list,
+		"outside_leash": outside,
+		"station_door_xz": door_xz,
+		"garage_repair_ready": campaign != null and campaign.garage_repair_ready,
+		"player_hp": player_hp,
+		"max_hp": max_hp,
+		"m4_done": m4_done,
+		"waypoint": waypoint,
+	})
+	return {
+		"nav_markers": markers,
+		"player_heading_deg": NavigationRules.heading_deg_from_fwd(fwd_xz),
+		"m4_list": m4_list,
+	}
+
+
+func _make_map_state(
+	nav_payload: Dictionary,
+	pos_xz: Vector2,
+	max_hp: float,
+	m4_done: bool,
+	objective_str: String,
+	campaign: CampaignRules
+) -> Dictionary:
+	return {
+		"player_xz": pos_xz,
+		"player_heading_deg": float(nav_payload["player_heading_deg"]),
+		"campaign_mode": campaign.mode if campaign != null else CampaignRules.MODE_ACTIVE,
+		"active_mission_no": _mission_no,
+		"target_mission_no": campaign.target_mission_no if campaign != null else _mission_no,
+		"completed_zones": campaign.completed_zones.duplicate() if campaign != null else {},
+		"m4_blockade_open": m4_done,
+		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
+		"m4_bombs": nav_payload["m4_list"],
+		"nav_markers": nav_payload["nav_markers"],
+		"sector_title": _hud_title(campaign),
+		"objective": objective_str,
+	}
 
 
 func is_failed() -> bool:

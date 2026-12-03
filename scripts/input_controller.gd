@@ -22,6 +22,7 @@ var menu_back_pressed := false
 var menu_confirm_pressed := false
 var menu_move_y := 0
 var next_mission_pressed := false
+var map_toggle_pressed := false
 
 var camera_stick := Vector2.ZERO
 var mouse_orbit_delta := Vector2.ZERO
@@ -131,6 +132,7 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 	var k_e := _key_just(KEY_E)
 	var k_q := _key_just(KEY_Q)
 	var k_tab := _key_just(KEY_TAB)
+	var k_m := _key_just(KEY_M)
 
 	var j_start := use_pad and _joy_just(_pad_id, JOY_BUTTON_START)
 	var j_a := use_pad and _joy_just(_pad_id, JOY_BUTTON_A)
@@ -139,12 +141,14 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 	var j_down := use_pad and _joy_just(_pad_id, JOY_BUTTON_DPAD_DOWN)
 	var j_back := use_pad and _joy_just(_pad_id, JOY_BUTTON_BACK)
 	var j_x := use_pad and _joy_just(_pad_id, JOY_BUTTON_X)
+	var j_lb := use_pad and _joy_just(_pad_id, JOY_BUTTON_LEFT_SHOULDER)
 
 	menu_pressed = k_esc or j_start
 	menu_back_pressed = k_esc or j_b
 	menu_confirm_pressed = k_enter or k_space or j_a or j_start
 	next_mission_pressed = k_enter
 	skip_dialog_pressed = k_q or k_tab or j_b
+	map_toggle_pressed = k_m or j_lb
 
 	var stick_dir := 0
 	if use_pad:

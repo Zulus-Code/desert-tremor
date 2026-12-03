@@ -1,0 +1,285 @@
+class_name NavigationRules
+extends RefCounted
+## Pure navigation math: compass strip projection, cardinal ticks, 2D world map mapping, and contextual markers.
+
+const COMPASS_HALF_FOV_DEG := 75.0
+const WORLD_HALF_EXTENT := 190.0
+const TICK_STEP_DEG := 15
+
+const KIND_OBJECTIVE := "objective"
+const KIND_URGENT := "urgent"
+const KIND_RETURN := "return"
+const KIND_REPAIR := "repair"
+const KIND_TEASER := "teaser"
+
+const CARDINALS := {
+	0: "С",
+	45: "СВ",
+	90: "В",
+	135: "ЮВ",
+	180: "Ю",
+	225: "ЮЗ",
+	270: "З",
+	315: "СЗ",
+}
+
+
+static func heading_deg_from_fwd(fwd_xz: Vector2) -> float:
+	if fwd_xz.length_squared() <= 1e-6:
+		return 0.0
+	var norm := fwd_xz.normalized()
+	return fposmod(rad_to_deg(atan2(norm.x, -norm.y)), 360.0)
+
+
+static func heading_label(deg: float) -> String:
+	var snapped_deg := int(round(fposmod(deg, 360.0) / 45.0)) * 45 % 360
+	return String(CARDINALS.get(snapped_deg, "С"))
+
+
+static func project_compass_offset(
+	rel_deg: float,
+	half_fov: float = COMPASS_HALF_FOV_DEG
+) -> Dictionary:
+	var wrapped := wrapf(rel_deg, -180.0, 180.0)
+	var span := maxf(half_fov, 1.0)
+	var norm_x := clampf(wrapped / span, -1.0, 1.0)
+	var edge := -1 if wrapped < -span else (1 if wrapped > span else 0)
+	return {
+		"norm_x": norm_x,
+		"rel_deg": wrapped,
+		"edge": edge,
+	}
+
+
+static func compass_ticks(
+	heading_deg: float,
+	half_fov: float = COMPASS_HALF_FOV_DEG
+) -> Array[Dictionary]:
+	var ticks: Array[Dictionary] = []
+	var span := maxf(half_fov, 1.0)
+	var h := fposmod(heading_deg, 360.0)
+	for deg_val in range(0, 360, TICK_STEP_DEG):
+		var rel := wrapf(float(deg_val) - h, -180.0, 180.0)
+		if absf(rel) > span + 0.5:
+			continue
+		var norm_x := clampf(rel / span, -1.0, 1.0)
+		var label := String(CARDINALS.get(deg_val, ""))
+		ticks.append({
+			"deg": deg_val,
+			"rel_deg": rel,
+			"norm_x": norm_x,
+			"label": label,
+			"major": (deg_val % 45) == 0,
+		})
+	return ticks
+
+
+static func world_to_map_norm(
+	pos_xz: Vector2,
+	half_world: float = WORLD_HALF_EXTENT
+) -> Vector2:
+	var h := maxf(half_world, 1.0)
+	var span := h * 2.0
+	return Vector2(
+		clampf((pos_xz.x + h) / span, 0.0, 1.0),
+		clampf((pos_xz.y + h) / span, 0.0, 1.0)
+	)
+
+
+static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
+	if bool(ctx.get("failed", false)):
+		return []
+	var mode := String(ctx.get("mode", CampaignRules.MODE_MENU))
+	if mode == CampaignRules.MODE_MENU:
+		return []
+
+	var pos_xz: Vector2 = ctx.get("pos_xz", Vector2.ZERO)
+	var fwd_xz: Vector2 = ctx.get("fwd_xz", Vector2(0.0, -1.0))
+	var raw_markers: Array[Dictionary] = []
+
+	if mode == CampaignRules.MODE_TRANSIT:
+		var wp := ctx.get("waypoint", {}) as Dictionary
+		if bool(wp.get("active", false)):
+			var mno := int(wp.get("mission_no", ctx.get("target_mission_no", 1)))
+			raw_markers.append({
+				"id": "transit_zone",
+				"label": "М%d · %s" % [mno, String(wp.get("title", ""))],
+				"short_label": "М%d" % mno,
+				"kind": KIND_OBJECTIVE,
+				"world_xz": wp.get("world_xz", Vector2.ZERO) as Vector2,
+				"priority": 0,
+			})
+		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_FREEROAM:
+		var fwp := ctx.get("waypoint", {}) as Dictionary
+		if bool(fwp.get("active", false)):
+			var nxt := int(fwp.get("mission_no", 5))
+			raw_markers.append({
+				"id": "teaser_zone",
+				"label": "М%d · %s" % [nxt, String(fwp.get("title", ""))],
+				"short_label": "М%d" % nxt,
+				"kind": KIND_TEASER,
+				"world_xz": fwp.get("world_xz", Vector2.ZERO) as Vector2,
+				"priority": 0,
+			})
+		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_ACTIVE and not bool(ctx.get("completed", false)):
+		_append_active_markers(raw_markers, ctx)
+
+	return _enrich_markers(raw_markers, pos_xz, fwd_xz)
+
+
+static func _maybe_append_repair(out: Array[Dictionary], ctx: Dictionary) -> void:
+	if not bool(ctx.get("garage_repair_ready", false)):
+		return
+	var hp := float(ctx.get("player_hp", 100.0))
+	var max_hp := float(ctx.get("max_hp", 100.0))
+	if hp >= max_hp - 0.1:
+		return
+	out.append({
+		"id": "garage_repair",
+		"label": "Гараж PSS (ремонт)",
+		"short_label": "PSS",
+		"kind": KIND_REPAIR,
+		"world_xz": WorldRules.GARAGE_REPAIR_XZ,
+		"priority": 1,
+	})
+
+
+static func _append_active_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var mission_no := int(ctx.get("mission_no", 1))
+	if mission_no == 1:
+		_append_m1_marker(out, ctx)
+	elif mission_no == 2:
+		_append_m2_marker(out, ctx)
+	elif mission_no == 3:
+		_append_m3_marker(out, ctx)
+	elif mission_no == 4:
+		_append_m4_markers(out, ctx)
+
+
+static func _append_m1_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var alive := int(ctx.get("worms_alive", 0))
+	if alive == 0:
+		out.append({
+			"id": "m1_report",
+			"label": "Ворота ранчо",
+			"short_label": "ОТЧЁТ",
+			"kind": KIND_RETURN,
+			"world_xz": Vector2(0.0, -26.0),
+			"priority": 0,
+		})
+		return
+	var target_xz := Vector2(16.0, -86.0)
+	if bool(ctx.get("has_nearest_worm", false)):
+		target_xz = ctx.get("nearest_worm_xz", target_xz) as Vector2
+	out.append({
+		"id": "m1_worms",
+		"label": "Воронка / цели",
+		"short_label": "ЦЕЛЬ",
+		"kind": KIND_OBJECTIVE,
+		"world_xz": target_xz,
+		"priority": 0,
+	})
+
+
+static func _append_m2_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
+	if String(ctx.get("bomb_state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+		out.append({
+			"id": "m2_escape",
+			"label": "ОТХОД ИЗ КАНЬОНА",
+			"short_label": "БЕГИ!",
+			"kind": KIND_URGENT,
+			"world_xz": Vector2(58.0, -12.0),
+			"priority": 0,
+		})
+		return
+	out.append({
+		"id": "m2_bomb",
+		"label": "Кладка у грота",
+		"short_label": "БОМБА",
+		"kind": KIND_OBJECTIVE,
+		"world_xz": Vector2(98.0, -52.0),
+		"priority": 0,
+	})
+
+
+static func _append_m3_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var outside := bool(ctx.get("outside_leash", false))
+	out.append({
+		"id": "m3_station",
+		"label": "ВЕРНИСЬ К СТАНЦИИ" if outside else "Станция PSS",
+		"short_label": "СТАНЦ." if outside else "PSS",
+		"kind": KIND_URGENT if outside else KIND_OBJECTIVE,
+		"world_xz": ctx.get("station_door_xz", Vector2(18.0, 87.45)) as Vector2,
+		"priority": 0,
+	})
+
+
+static func _append_m4_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var bombs: Array = ctx.get("m4_bombs", [])
+	var any_armed := false
+	for b in bombs:
+		if b is Dictionary and String((b as Dictionary).get("state", "")) == BombRules.STATE_ARMED:
+			any_armed = true
+			break
+	if any_armed:
+		out.append({
+			"id": "m4_escape",
+			"label": "ВЫЕЗД ИЗ КАНЬОНА",
+			"short_label": "ВЫХОД!",
+			"kind": KIND_URGENT,
+			"world_xz": Vector2(-20.0, 62.0),
+			"priority": 0,
+		})
+		return
+
+	var pos_xz: Vector2 = ctx.get("pos_xz", Vector2.ZERO)
+	var unplaced: Array[Dictionary] = []
+	var site_defaults: Array[Vector2] = [WorldRules.M4_BOMB_A_XZ, WorldRules.M4_BOMB_B_XZ]
+	var site_names: Array[String] = ["A", "B"]
+	for i in site_defaults.size():
+		var st := BombRules.STATE_IDLE
+		var target := site_defaults[i]
+		if i < bombs.size() and bombs[i] is Dictionary:
+			var bd := bombs[i] as Dictionary
+			st = String(bd.get("state", BombRules.STATE_IDLE))
+			if bd.has("pos_xz"):
+				target = bd["pos_xz"] as Vector2
+		if st == BombRules.STATE_IDLE or st == BombRules.STATE_PLACING:
+			unplaced.append({
+				"id": "m4_bomb_%s" % site_names[i].to_lower(),
+				"label": "Заряд %s" % site_names[i],
+				"short_label": site_names[i],
+				"kind": KIND_OBJECTIVE,
+				"world_xz": target,
+				"dist_sort": pos_xz.distance_to(target),
+			})
+	unplaced.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist_sort"]) < float(b["dist_sort"])
+	)
+	for i in unplaced.size():
+		var item := unplaced[i]
+		item["priority"] = i
+		item.erase("dist_sort")
+		out.append(item)
+
+
+static func _enrich_markers(
+	raw_markers: Array[Dictionary],
+	pos_xz: Vector2,
+	fwd_xz: Vector2
+) -> Array[Dictionary]:
+	var enriched: Array[Dictionary] = []
+	for m in raw_markers:
+		var item := m.duplicate()
+		var target_xz: Vector2 = item.get("world_xz", Vector2.ZERO) as Vector2
+		var bd := WorldRules.bearing_and_distance(pos_xz, fwd_xz, target_xz)
+		var ang := float(bd["angle_deg"])
+		var proj := project_compass_offset(ang)
+		item["angle_deg"] = ang
+		item["distance"] = float(bd["distance"])
+		item["norm_x"] = float(proj["norm_x"])
+		item["edge"] = int(proj["edge"])
+		enriched.append(item)
+	return enriched

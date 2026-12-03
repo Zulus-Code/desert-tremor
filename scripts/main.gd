@@ -205,6 +205,7 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 	if hud != null:
 		if reset_upgrades:
 			hud.set_radar_upgrade(false)
+		hud.set_world_map_open(false)
 		hud.set_menu_mode(false)
 
 	if launch_mode == "campaign":
@@ -279,6 +280,10 @@ func _process(delta: float) -> void:
 
 	input.poll(dt)
 	if game_menu != null and input.menu_pressed:
+		if not game_menu.is_open() and hud != null and hud.is_world_map_open():
+			hud.set_world_map_open(false)
+			input.suppress_combat_until_release()
+			return
 		var now_open := game_menu.toggle_menu(_menu_status_text())
 		if hud != null:
 			hud.set_menu_mode(now_open)
@@ -303,6 +308,9 @@ func _process(delta: float) -> void:
 
 	if hud != null and hud.is_dialog_pointer_blocked() and input.fire_held:
 		input.suppress_combat_until_release()
+
+	if input.map_toggle_pressed and hud != null and campaign.mode != CampaignRules.MODE_MENU:
+		hud.toggle_world_map()
 
 	if input.skip_dialog_pressed and mission != null:
 		mission.advance_radio()
@@ -399,6 +407,12 @@ func _process(delta: float) -> void:
 				var has_armor := bool(mission_info.get("armor_upgrade", false))
 				rig.set_armor_plates(has_armor, track.get_canyon_mesh("BuggyArmorPlates"), track.get_vcol_material())
 			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]), mission_info.get("waypoint", {}) as Dictionary)
+			hud.set_compass_and_map(
+				mission_info.get("nav_markers", []) as Array,
+				float(mission_info.get("player_heading_deg", 0.0)),
+				mission_info.get("map_state", {}) as Dictionary,
+				track.get_world_map_backdrop() if track != null else {}
+			)
 			hud.set_combat_status(
 				int(mission_info["worms_alive"]),
 				int(mission_info["worms_total"]),

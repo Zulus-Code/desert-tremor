@@ -5,8 +5,8 @@ extends CanvasLayer
 signal dialog_skip_requested
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  M — карта  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  LB — карта  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
 const PORTRAIT_PATHS := {
 	"rhonda": "res://assets/portraits/rhonda.png",
 	"earl": "res://assets/portraits/earl.png",
@@ -25,6 +25,12 @@ var _drive_label: Label
 var _hint_label: Label
 var _reticle: _ReticleOverlay
 var _radar: _RadarWidget
+var _compass_panel: PanelContainer
+var _compass: _CompassWidget
+var _map_panel: PanelContainer
+var _map_canvas: _WorldMapCanvas
+var _map_info_lbl: Label
+var _map_close_btn: Button
 
 var _dialog_panel: PanelContainer
 var _dialog_style: StyleBoxFlat
@@ -88,6 +94,275 @@ class _ReticleOverlay extends Control:
 				var ty := p.y + half + 18.0
 				draw_rect(Rect2(tx - 6.0, ty - fsize, tsize.x + 12.0, fsize + 7.0), Color(0.05, 0.06, 0.07, 0.76))
 				draw_string(font, Vector2(tx, ty), marker_text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, marker_color)
+
+
+class _CompassWidget extends Control:
+	var heading_deg := 0.0
+	var markers: Array = []
+	var pulse_time := 0.0
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		var w := size.x
+		var h := size.y
+		var cx := w * 0.5
+		var pad_x := 22.0
+		var half_w := maxf((w - pad_x * 2.0) * 0.5, 40.0)
+		var track_y := 22.0
+
+		draw_line(Vector2(pad_x, track_y), Vector2(w - pad_x, track_y), Color(0.65, 0.72, 0.68, 0.34), 1.0)
+		var ticks := NavigationRules.compass_ticks(heading_deg)
+		for t in ticks:
+			var nx := float(t["norm_x"])
+			var tx := cx + nx * half_w
+			var major := bool(t["major"])
+			var tick_len := 7.0 if major else 4.0
+			var tick_col := Color(0.88, 0.90, 0.84, 0.72) if major else Color(0.66, 0.70, 0.68, 0.36)
+			draw_line(Vector2(tx, track_y - tick_len), Vector2(tx, track_y), tick_col, 1.5 if major else 1.0)
+			var lbl := String(t["label"])
+			if major and not lbl.is_empty() and font != null:
+				var col := Color(1.0, 0.52, 0.34, 0.96) if lbl == "С" else Color(0.88, 0.92, 0.88, 0.88)
+				var ts := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
+				draw_string(font, Vector2(tx - ts.x * 0.5, 13.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, col)
+
+		var lubber := PackedVector2Array([
+			Vector2(cx, track_y + 2.0),
+			Vector2(cx - 4.0, track_y + 8.0),
+			Vector2(cx + 4.0, track_y + 8.0),
+		])
+		draw_colored_polygon(lubber, Color(0.95, 0.96, 0.94, 0.82))
+
+		var sorted := markers.duplicate()
+		sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a.get("priority", 0)) > int(b.get("priority", 0))
+		)
+
+		var primary: Dictionary = {}
+		var secondary_repair: Dictionary = {}
+		for item in sorted:
+			if not (item is Dictionary):
+				continue
+			var m := item as Dictionary
+			var kind := String(m.get("kind", NavigationRules.KIND_OBJECTIVE))
+			var col := GpuHud.nav_kind_color(kind)
+			var edge := int(m.get("edge", 0))
+			var prio := int(m.get("priority", 0))
+			if prio == 0:
+				primary = m
+			elif kind == NavigationRules.KIND_REPAIR:
+				secondary_repair = m
+
+			var pulse := 1.0 + 0.16 * sin(pulse_time * 7.0) if kind == NavigationRules.KIND_URGENT else 1.0
+			if edge == 0:
+				var mx := cx + float(m.get("norm_x", 0.0)) * half_w
+				var r := (6.0 if prio == 0 else 4.5) * pulse
+				var icon_y := track_y - 4.0
+				var pip := PackedVector2Array([
+					Vector2(mx, icon_y + r),
+					Vector2(mx + r, icon_y - r * 0.55),
+					Vector2(mx - r, icon_y - r * 0.55),
+				])
+				draw_colored_polygon(pip, col)
+				var short_txt := String(m.get("short_label", ""))
+				if not short_txt.is_empty() and font != null and prio > 0:
+					var st_sz := font.get_string_size(short_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
+					draw_string(font, Vector2(mx - st_sz.x * 0.5, 11.0), short_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
+			else:
+				var ax := 9.0 if edge < 0 else (w - 9.0)
+				var dir_s := -1.0 if edge < 0 else 1.0
+				var tip := PackedVector2Array([
+					Vector2(ax + dir_s * 6.0 * pulse, 17.0),
+					Vector2(ax - dir_s * 3.0 * pulse, 11.0),
+					Vector2(ax - dir_s * 3.0 * pulse, 23.0),
+				])
+				draw_colored_polygon(tip, col)
+
+		if font != null:
+			var hdg_str := "%s %03d°" % [NavigationRules.heading_label(heading_deg), roundi(fposmod(heading_deg, 360.0)) % 360]
+			draw_string(font, Vector2(pad_x, h - 4.0), hdg_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.80, 0.78, 0.84))
+			if not primary.is_empty():
+				var p_col := GpuHud.nav_kind_color(String(primary.get("kind", "")))
+				var arrow_pfx := "◄ " if int(primary.get("edge", 0)) < 0 else ("► " if int(primary.get("edge", 0)) > 0 else "▾ ")
+				var p_txt := "%s%s · %d м" % [arrow_pfx, String(primary.get("label", "")), roundi(float(primary.get("distance", 0.0)))]
+				var psz := font.get_string_size(p_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
+				draw_string(font, Vector2(cx - psz.x * 0.5, h - 3.0), p_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, p_col)
+			if not secondary_repair.is_empty():
+				var rep_col := GpuHud.nav_kind_color(NavigationRules.KIND_REPAIR)
+				var r_txt := "PSS %dм" % roundi(float(secondary_repair.get("distance", 0.0)))
+				var rsz := font.get_string_size(r_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+				draw_string(font, Vector2(w - pad_x - rsz.x, h - 4.0), r_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, rep_col)
+
+
+class _WorldMapCanvas extends Control:
+	var backdrop: Dictionary = {}
+	var map_state: Dictionary = {}
+	var pulse_time := 0.0
+
+	func _draw() -> void:
+		var font := ThemeDB.fallback_font
+		var map_size := minf(size.x, size.y)
+		var origin := (size - Vector2(map_size, map_size)) * 0.5
+		var map_rect := Rect2(origin, Vector2(map_size, map_size))
+		draw_rect(map_rect, Color(0.08, 0.08, 0.07, 1.0))
+
+		var tex := backdrop.get("terrain_tex", null) as Texture2D
+		if tex != null:
+			draw_texture_rect(tex, map_rect, false)
+
+		var half_w := float(backdrop.get("half_world", NavigationRules.WORLD_HALF_EXTENT))
+		for g_idx in range(1, 4):
+			var frac := float(g_idx) * 0.25
+			var gx := origin.x + map_size * frac
+			var gy := origin.y + map_size * frac
+			draw_line(Vector2(gx, origin.y), Vector2(gx, origin.y + map_size), Color(0.55, 0.62, 0.56, 0.14), 1.0)
+			draw_line(Vector2(origin.x, gy), Vector2(origin.x + map_size, gy), Color(0.55, 0.62, 0.56, 0.14), 1.0)
+
+		var road_pts := backdrop.get("road_pts", PackedVector2Array()) as PackedVector2Array
+		if road_pts.size() >= 3:
+			var mapped := PackedVector2Array()
+			for rp in road_pts:
+				mapped.append(origin + NavigationRules.world_to_map_norm(rp, half_w) * map_size)
+			mapped.append(mapped[0])
+			draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.85), 5.0, true)
+			draw_polyline(mapped, Color(0.66, 0.55, 0.36, 0.90), 2.4, true)
+
+		_draw_m4_canyon_features(origin, map_size, half_w, font)
+		_draw_garage_and_zones(origin, map_size, half_w, font)
+		_draw_nav_vectors_and_player(origin, map_size, half_w, font)
+		draw_rect(map_rect, Color(0.70, 0.78, 0.72, 0.45), false, 1.5)
+
+		if font != null:
+			for c_entry: Array in [
+				["С", Vector2(origin.x + map_size * 0.5 - 4.0, origin.y + 14.0)],
+				["Ю", Vector2(origin.x + map_size * 0.5 - 4.0, origin.y + map_size - 6.0)],
+				["З", Vector2(origin.x + 6.0, origin.y + map_size * 0.5 + 4.0)],
+				["В", Vector2(origin.x + map_size - 16.0, origin.y + map_size * 0.5 + 4.0)],
+			]:
+				draw_string(font, c_entry[1] as Vector2, String(c_entry[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.90, 0.92, 0.86, 0.75))
+
+	func _to_canvas(world_xz: Vector2, origin: Vector2, map_size: float, half_w: float) -> Vector2:
+		return origin + NavigationRules.world_to_map_norm(world_xz, half_w) * map_size
+
+	func _draw_m4_canyon_features(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
+		var px_per_m := map_size / maxf(half_w * 2.0, 1.0)
+		for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
+			var c := shelf["center"] as Vector2
+			var mc := _to_canvas(c, origin, map_size, half_w)
+			var hx := float(shelf["hx"]) * px_per_m
+			var hz := float(shelf["hz"]) * px_per_m
+			var yaw := float(shelf["yaw"])
+			var cy := cos(yaw)
+			var sy := sin(yaw)
+			var corners := PackedVector2Array()
+			for local_v: Vector2 in [Vector2(-hx, -hz), Vector2(hx, -hz), Vector2(hx, hz), Vector2(-hx, hz)]:
+				var rx := local_v.x * cy + local_v.y * sy
+				var rz := -local_v.x * sy + local_v.y * cy
+				corners.append(mc + Vector2(rx, rz))
+			draw_colored_polygon(corners, Color(0.62, 0.66, 0.70, 0.72))
+
+		var b_center := _to_canvas(WorldRules.M4_BLOCKADE_XZ, origin, map_size, half_w)
+		var b_half_w := 8.0 * px_per_m
+		var open := bool(map_state.get("m4_blockade_open", false))
+		var b_col := Color(0.32, 0.92, 0.48, 0.88) if open else Color(0.95, 0.34, 0.22, 0.92)
+		if open:
+			draw_line(b_center + Vector2(-b_half_w, 0.0), b_center + Vector2(-b_half_w * 0.45, 0.0), b_col, 2.5)
+			draw_line(b_center + Vector2(b_half_w * 0.45, 0.0), b_center + Vector2(b_half_w, 0.0), b_col, 2.5)
+		else:
+			draw_line(b_center + Vector2(-b_half_w, 0.0), b_center + Vector2(b_half_w, 0.0), b_col, 4.0)
+
+		var target_no := int(map_state.get("target_mission_no", 1))
+		if target_no == 4 and String(map_state.get("campaign_mode", "")) == CampaignRules.MODE_ACTIVE:
+			var m4_bombs: Array = map_state.get("m4_bombs", [])
+			var labels: Array[String] = ["A", "B"]
+			var pts: Array[Vector2] = [WorldRules.M4_BOMB_A_XZ, WorldRules.M4_BOMB_B_XZ]
+			for i in pts.size():
+				var st := BombRules.STATE_IDLE
+				if i < m4_bombs.size() and m4_bombs[i] is Dictionary:
+					st = String((m4_bombs[i] as Dictionary).get("state", BombRules.STATE_IDLE))
+				var mp := _to_canvas(pts[i], origin, map_size, half_w)
+				var is_idle := st == BombRules.STATE_IDLE or st == BombRules.STATE_PLACING
+				var bc := Color(1.0, 0.78, 0.22, 0.95) if is_idle else Color(1.0, 0.30, 0.18, 0.95)
+				draw_circle(mp, 5.0, bc)
+				if font != null:
+					draw_string(font, mp + Vector2(7.0, 4.0), labels[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, bc)
+
+	func _draw_garage_and_zones(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
+		var gp := _to_canvas(WorldRules.GARAGE_POS_XZ, origin, map_size, half_w)
+		var rep_ready := bool(map_state.get("garage_repair_ready", false))
+		var g_col := Color(0.36, 0.96, 0.58, 0.98) if rep_ready else Color(0.45, 0.86, 0.86, 0.92)
+		draw_rect(Rect2(gp - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), g_col)
+		if rep_ready:
+			var rp := 8.5 + 2.0 * sin(pulse_time * 5.0)
+			draw_arc(gp, rp, 0.0, TAU, 24, g_col, 1.5)
+		if font != null:
+			draw_string(font, gp + Vector2(8.0, 4.0), "PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, g_col)
+
+		var completed: Dictionary = map_state.get("completed_zones", {})
+		var target_no := int(map_state.get("target_mission_no", 1))
+		var mode := String(map_state.get("campaign_mode", CampaignRules.MODE_TRANSIT))
+		for z: Dictionary in WorldRules.get_all_zones():
+			var zid := int(z.get("zone_id", 0))
+			var wp := z.get("waypoint_xz", Vector2.ZERO) as Vector2
+			var mp := _to_canvas(wp, origin, map_size, half_w)
+			var is_done := bool(completed.get(zid, false))
+			var is_impl := bool(z.get("implemented", false))
+			var is_target := (mode != CampaignRules.MODE_FREEROAM and zid == target_no) or (mode == CampaignRules.MODE_FREEROAM and zid == WorldRules.PLAYABLE_MISSION_COUNT + 1)
+			var col := Color(0.55, 0.56, 0.52, 0.65)
+			if is_done:
+				col = Color(0.32, 0.86, 0.48, 0.88)
+			elif is_target:
+				col = Color(0.35, 0.90, 0.84, 0.95) if not is_impl else Color(1.0, 0.82, 0.24, 0.98)
+			elif not is_impl:
+				col = Color(0.42, 0.58, 0.60, 0.58)
+			draw_circle(mp, 5.5 if is_target else 4.5, col)
+			if is_target:
+				var ring_r := 9.5 + 2.2 * sin(pulse_time * 4.5)
+				draw_arc(mp, ring_r, 0.0, TAU, 24, col, 1.8)
+			elif is_done:
+				draw_line(mp + Vector2(-2.5, 0.2), mp + Vector2(-0.4, 2.4), Color(0.06, 0.12, 0.08, 0.95), 1.8)
+				draw_line(mp + Vector2(-0.4, 2.4), mp + Vector2(3.0, -2.0), Color(0.06, 0.12, 0.08, 0.95), 1.8)
+			if font != null:
+				draw_string(font, mp + Vector2(7.0, 4.0), "M%d" % zid, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+
+	func _draw_nav_vectors_and_player(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
+		var p_xz := map_state.get("player_xz", Vector2.ZERO) as Vector2
+		var pm := _to_canvas(p_xz, origin, map_size, half_w)
+		var navs: Array = map_state.get("nav_markers", [])
+		for item in navs:
+			if not (item is Dictionary):
+				continue
+			var m := item as Dictionary
+			var tm := _to_canvas(m.get("world_xz", Vector2.ZERO) as Vector2, origin, map_size, half_w)
+			var col := GpuHud.nav_kind_color(String(m.get("kind", "")))
+			draw_line(pm, tm, Color(col.r, col.g, col.b, 0.45), 1.6)
+			if int(m.get("priority", 0)) == 0:
+				draw_arc(tm, 8.0, 0.0, TAU, 20, col, 1.8)
+
+		var hdg_rad := deg_to_rad(float(map_state.get("player_heading_deg", 0.0)))
+		var fwd := Vector2(sin(hdg_rad), -cos(hdg_rad))
+		var side := Vector2(-fwd.y, fwd.x)
+		var arrow := PackedVector2Array([
+			pm + fwd * 9.5,
+			pm - fwd * 5.5 + side * 6.0,
+			pm - fwd * 3.0,
+			pm - fwd * 5.5 - side * 6.0,
+		])
+		draw_colored_polygon(arrow, Color(0.96, 0.98, 1.0, 0.98))
+		draw_polyline(arrow + PackedVector2Array([arrow[0]]), Color(0.05, 0.08, 0.10, 0.95), 1.4, true)
+		if font != null:
+			draw_string(font, pm + Vector2(9.0, -7.0), "БАГГИ", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.98, 1.0, 0.92))
+
+
+static func nav_kind_color(kind: String) -> Color:
+	if kind == NavigationRules.KIND_URGENT:
+		return Color(1.0, 0.28, 0.18, 0.98)
+	if kind == NavigationRules.KIND_RETURN:
+		return Color(0.32, 0.96, 0.52, 0.96)
+	if kind == NavigationRules.KIND_REPAIR:
+		return Color(0.38, 0.94, 0.58, 0.96)
+	if kind == NavigationRules.KIND_TEASER:
+		return Color(0.35, 0.90, 0.84, 0.96)
+	return Color(1.0, 0.82, 0.24, 0.98)
 
 
 class _RadarWidget extends Control:
@@ -187,6 +462,13 @@ func _process(delta: float) -> void:
 		_radar.pulse_time += delta
 		if not _radar.pings.is_empty() or bool(_radar.waypoint.get("active", false)):
 			_radar.queue_redraw()
+	if _compass != null and _compass_panel != null and _compass_panel.visible:
+		_compass.pulse_time += delta
+		if not _compass.markers.is_empty():
+			_compass.queue_redraw()
+	if _map_canvas != null and _map_panel != null and _map_panel.visible:
+		_map_canvas.pulse_time += delta
+		_map_canvas.queue_redraw()
 	_accum += delta
 	if _accum >= UPDATE_INTERVAL:
 		_accum = 0.0
@@ -317,6 +599,8 @@ func _build_ui() -> void:
 	hint_panel.add_child(_hint_label)
 
 	_build_dialog_box()
+	_build_compass_bar(style)
+	_build_world_map_overlay()
 
 	_radar = _RadarWidget.new()
 	_radar.name = "SeismicRadar"
@@ -361,22 +645,190 @@ func set_menu_mode(menu_open: bool) -> void:
 		_mission_box.visible = not menu_open
 	if _drive_box != null:
 		_drive_box.visible = not menu_open
+	if _compass_panel != null:
+		_compass_panel.visible = not menu_open
 	if menu_open:
 		if _dialog_panel != null:
 			_dialog_panel.visible = false
+		if _map_panel != null:
+			_map_panel.visible = false
 		set_radar_visible(false)
 		if _reticle != null:
 			_reticle.has_marker = false
 			_reticle.queue_redraw()
 
 
-func is_dialog_pointer_blocked() -> bool:
-	if _dialog_panel == null or not _dialog_panel.visible:
+func toggle_world_map() -> bool:
+	if _map_panel == null:
 		return false
+	_map_panel.visible = not _map_panel.visible
+	if _map_panel.visible and _map_canvas != null:
+		_map_canvas.queue_redraw()
+	return _map_panel.visible
+
+
+func is_world_map_open() -> bool:
+	return _map_panel != null and _map_panel.visible
+
+
+func set_world_map_open(opened: bool) -> void:
+	if _map_panel != null:
+		_map_panel.visible = opened
+		if opened and _map_canvas != null:
+			_map_canvas.queue_redraw()
+
+
+func set_compass_and_map(
+	nav_markers: Array,
+	heading_deg: float,
+	map_state: Dictionary,
+	backdrop: Dictionary
+) -> void:
+	if _compass != null and _compass_panel != null:
+		_compass_panel.visible = true
+		_compass.heading_deg = heading_deg
+		_compass.markers = nav_markers
+		_compass.queue_redraw()
+	if _map_canvas != null:
+		_map_canvas.backdrop = backdrop
+		_map_canvas.map_state = map_state
+		if _map_panel != null and _map_panel.visible:
+			_map_canvas.queue_redraw()
+	_refresh_map_sidebar(map_state, nav_markers)
+
+
+func is_dialog_pointer_blocked() -> bool:
 	var vp := get_viewport()
 	if vp == null:
 		return false
-	return _dialog_panel.get_global_rect().has_point(vp.get_mouse_position())
+	var mpos := vp.get_mouse_position()
+	if _dialog_panel != null and _dialog_panel.visible and _dialog_panel.get_global_rect().has_point(mpos):
+		return true
+	if _map_panel != null and _map_panel.visible and _map_panel.get_global_rect().has_point(mpos):
+		return true
+	return false
+
+
+func _build_compass_bar(base_style: StyleBoxFlat) -> void:
+	var cstyle := base_style.duplicate() as StyleBoxFlat
+	cstyle.bg_color = Color(0.06, 0.07, 0.09, 0.78)
+	cstyle.border_color = Color(0.75, 0.80, 0.74, 0.34)
+	cstyle.content_margin_left = 10
+	cstyle.content_margin_right = 10
+	cstyle.content_margin_top = 4
+	cstyle.content_margin_bottom = 4
+
+	_compass_panel = PanelContainer.new()
+	_compass_panel.name = "CompassPanel"
+	_compass_panel.anchor_left = 0.5
+	_compass_panel.anchor_right = 0.5
+	_compass_panel.anchor_top = 0.0
+	_compass_panel.anchor_bottom = 0.0
+	_compass_panel.offset_left = -210.0
+	_compass_panel.offset_right = 210.0
+	_compass_panel.offset_top = 12.0
+	_compass_panel.offset_bottom = 66.0
+	_compass_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_compass_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_panel.visible = false
+	_compass_panel.add_theme_stylebox_override("panel", cstyle)
+	add_child(_compass_panel)
+
+	_compass = _CompassWidget.new()
+	_compass.name = "CompassWidget"
+	_compass.custom_minimum_size = Vector2(396.0, 44.0)
+	_compass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_panel.add_child(_compass)
+
+
+func _build_world_map_overlay() -> void:
+	var mstyle := StyleBoxFlat.new()
+	mstyle.bg_color = Color(0.05, 0.06, 0.08, 0.94)
+	mstyle.border_color = Color(0.45, 0.82, 0.80, 0.78)
+	mstyle.set_border_width_all(2)
+	mstyle.set_corner_radius_all(8)
+	mstyle.content_margin_left = 14
+	mstyle.content_margin_right = 14
+	mstyle.content_margin_top = 12
+	mstyle.content_margin_bottom = 12
+
+	_map_panel = PanelContainer.new()
+	_map_panel.name = "WorldMapPanel"
+	_map_panel.anchor_left = 0.5
+	_map_panel.anchor_right = 0.5
+	_map_panel.anchor_top = 0.5
+	_map_panel.anchor_bottom = 0.5
+	_map_panel.offset_left = -360.0
+	_map_panel.offset_right = 360.0
+	_map_panel.offset_top = -270.0
+	_map_panel.offset_bottom = 270.0
+	_map_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_map_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_map_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_panel.visible = false
+	_map_panel.add_theme_stylebox_override("panel", mstyle)
+	add_child(_map_panel)
+
+	var root_vbox := VBoxContainer.new()
+	root_vbox.name = "MapVBox"
+	root_vbox.add_theme_constant_override("separation", 10)
+	_map_panel.add_child(root_vbox)
+
+	var header := HBoxContainer.new()
+	root_vbox.add_child(header)
+	var title_lbl := Label.new()
+	title_lbl.text = "КАРТА ДОЛИНЫ ПЕРФЕКШН · 380×380 м"
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_lbl.add_theme_font_size_override("font_size", 16)
+	title_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92))
+	header.add_child(title_lbl)
+
+	_map_close_btn = Button.new()
+	_map_close_btn.name = "MapCloseButton"
+	_map_close_btn.text = "Закрыть [M / Esc]"
+	_map_close_btn.focus_mode = Control.FOCUS_NONE
+	_map_close_btn.pressed.connect(func() -> void: set_world_map_open(false))
+	header.add_child(_map_close_btn)
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	root_vbox.add_child(body)
+
+	_map_canvas = _WorldMapCanvas.new()
+	_map_canvas.name = "WorldMapCanvas"
+	_map_canvas.custom_minimum_size = Vector2(460.0, 460.0)
+	_map_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(_map_canvas)
+
+	_map_info_lbl = Label.new()
+	_map_info_lbl.name = "MapInfoLabel"
+	_map_info_lbl.custom_minimum_size = Vector2(215.0, 460.0)
+	_map_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_map_info_lbl.add_theme_font_size_override("font_size", 13)
+	_map_info_lbl.add_theme_color_override("font_color", Color(0.90, 0.90, 0.86))
+	_map_info_lbl.add_theme_constant_override("line_spacing", 4)
+	body.add_child(_map_info_lbl)
+
+
+func _refresh_map_sidebar(map_state: Dictionary, nav_markers: Array) -> void:
+	if _map_info_lbl == null:
+		return
+	var sec := String(map_state.get("sector_title", "Долина Перфекшн"))
+	var obj := String(map_state.get("objective", ""))
+	var p_xz := map_state.get("player_xz", Vector2.ZERO) as Vector2
+	var hdg := roundi(fposmod(float(map_state.get("player_heading_deg", 0.0)), 360.0)) % 360
+	var nav_lines := ""
+	for item in nav_markers:
+		if item is Dictionary:
+			var m := item as Dictionary
+			nav_lines += "• %s (%d м)\n" % [String(m.get("label", "")), roundi(float(m.get("distance", 0.0)))]
+	if nav_lines.is_empty():
+		nav_lines = "• Свободный маршрут\n"
+	var barrier_st := "Проход открыт к М5" if bool(map_state.get("m4_blockade_open", false)) else "Завал в каньоне М4"
+	_map_info_lbl.text = (
+		"%s\n\nЦель:\n%s\n\nКурс: %s (%03d°)\nКоорд.: %.0f, %.0f\n\nОриентиры:\n%s\nЛегенда:\n▲ Багги (курс)\n● Цель / Миссия\n■ Гараж PSS\n▬ %s\n[OK] Сектор зачищен"
+		% [sec, obj, NavigationRules.heading_label(float(hdg)), hdg, p_xz.x, p_xz.y, nav_lines, barrier_st]
+	)
 
 
 func _build_dialog_box() -> void:
