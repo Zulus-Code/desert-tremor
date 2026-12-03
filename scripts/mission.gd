@@ -58,12 +58,21 @@ const MAX_ACID_SPIT_FX := 6
 const MAX_ACID_POOL_FX := 8
 const DECOY_MODEL_PATH := "res://assets/models/vibro_decoy.glb"
 const MAX_ACTIVE_DECOYS := 2
+const MAX_TRAIL_MARKS := 96
+const TRAIL_STEP_DIST := 1.65
+const TRAIL_LIFE_SEC := 7.5
+const M5_WORM_SPAWNS: Array[Vector2] = [
+	Vector2(-34.0, -54.0),
+	Vector2(-62.0, -32.0),
+	Vector2(-38.0, -26.0),
+]
 
 const SPEAKER_PROFILES := {
 	"rhonda": {"name": "РОНДА", "role": "Сейсмолог PSS"},
 	"earl": {"name": "ЭРЛ", "role": "Механик гаража PSS"},
 	"val": {"name": "ВЭЛ", "role": "Фермер · Северное ранчо"},
 	"tech": {"name": "ТЕХНИК", "role": "Южная станция PSS"},
+	"geotec_agent": {"name": "АГЕНТ «ГЕОТЕК»", "role": "Куратор шахты · Сектор 5"},
 }
 
 const DIALOG_CAMPAIGN_DISPATCH: Array[Array] = [
@@ -115,8 +124,21 @@ const DIALOG_M4_BOTH_ARMED: Array[Array] = [
 	["rhonda", "Оба заряда на синхронизации! 9 секунд до детонации — выводи багги за границу каньона на восток!"],
 ]
 const DIALOG_M4_VICTORY: Array[Array] = [
-	["rhonda", "Каменный завал снесён, кислотные стражи нейтрализованы! Проход на север открыт — впереди северо-западное плато и заброшенная шахта «ГеоТек»."],
+	["rhonda", "Каменный завал снесён, кислотные стражи нейтрализованы! За каньоном на север открыт прямой проход к северо-западному плато и старой шахте «ГеоТек»."],
 	["earl", "Из каньона я вытащил листы титано-композита и сварил для тебя усиленную броню (+50 ОЗ, -35% по урону). В гараже подлатаемся до 150!"],
+	["geotec_agent", "Внимание, бродяги из PSS. Вы вошли в закрытый сектор добычи. Активирую сейсмоглушилку — можете попрощаться со своим радаром."],
+]
+const DIALOG_M5_START: Array[Array] = [
+	["rhonda", "Радар ослеп и забит фантомными отметками — глушилка работает с центра плато! Выслеживай грабоидов глазами по свежим бороздам на песке и бей турелью по генератору!"],
+	["geotec_agent", "Мы бурим глубинный сейсмопласт в этой шахте, и ваши жестянки нам не помеха. Охрана уже пошла на шум двигателя."],
+]
+const DIALOG_M5_GEN_DOWN: Array[Array] = [
+	["rhonda", "Отличный выстрел! Сейсмогенератор снесён, радар и частота полностью чисты! Добивай оставшихся червей у шахты!"],
+	["geotec_agent", "К чёрту генератор… образцы и данные уже в Западном карьере. Вы сами разбудили ту, кто спит под долиной!"],
+]
+const DIALOG_M5_VICTORY: Array[Array] = [
+	["rhonda", "Эфир полностью чист! Глубинный сонар поймал чудовищный инфразвуковой сигнал на западе — там Матка всего выводка в старом карьере."],
+	["earl", "С обломков генератора я снял бронебойные заряды и форсажный клапан: урон турели x2.0, а рывок [Shift] откатывается на 25% быстрее! Выдвигайся на финал!"],
 ]
 const DIALOG_GARAGE_REPAIR: Array[Array] = [
 	["earl", "Заскочил вовремя: протянул подвеску, заварил пробоины и долил масла. Броня 100% — удачной охоты!"],
@@ -205,6 +227,25 @@ var _decoy_cooldown := 0.0
 var _decoy_seq := 0
 var _decoy_nodes: Array[Dictionary] = []
 
+var _trail_mm: MultiMeshInstance3D
+var _trail_pos: PackedVector3Array = PackedVector3Array()
+var _trail_yaw: PackedFloat32Array = PackedFloat32Array()
+var _trail_life: PackedFloat32Array = PackedFloat32Array()
+var _trail_head := 0
+var _trail_last_by_worm: Dictionary = {}
+
+var _m5_root: Node3D
+var _m5_generator: Dictionary = MineRules.make_generator()
+var _m5_gen_pos := Vector3.ZERO
+var _m5_gen_mesh: MeshInstance3D
+var _m5_gen_wreck: MeshInstance3D
+var _m5_gen_light: OmniLight3D
+var _m5_crater_ring: MeshInstance3D
+var _m5_blast_light: OmniLight3D
+var _m5_blast_dust: GPUParticles3D
+var _m5_flash_tween: Tween
+var _m5_turret_targets: Array[Dictionary] = []
+
 
 func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
 	cleanup()
@@ -243,7 +284,9 @@ func ensure_zone_built(zone_no: int, campaign: CampaignRules) -> void:
 	_zones_container.add_child(zroot)
 	_zone_roots[zone_no] = zroot
 
-	if zone_no == 4:
+	if zone_no == 5:
+		_build_mission5(zroot)
+	elif zone_no == 4:
 		_build_mission4(zroot)
 	elif zone_no == 3:
 		_build_mission3(zroot)
@@ -299,7 +342,7 @@ func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd
 	var dist := roundi(float(wp.get("distance", 0.0)))
 	var body := ""
 	if String(wp.get("kind", "zone")) == "sector_teaser":
-		body = "Сектор «%s» (%d м) откроется в следующем выезде кампании — проход через каньон на север уже свободен!" % [sector, dist]
+		body = "Сектор «%s» (%d м) откроется в финальном выезде — глушилка снята, дорога на карьер открыта!" % [sector, dist]
 	else:
 		body = "Следующая цель уже на ободке радара: %s (%s, %d м)." % [title, sector, dist]
 	_radio_queue.clear()
@@ -321,13 +364,14 @@ func advance_radio() -> bool:
 
 
 func cleanup() -> void:
-	for tw: Tween in [_slab_tween, _flash_tween, _m4_barricade_tween, _m4_flash_tween]:
+	for tw: Tween in [_slab_tween, _flash_tween, _m4_barricade_tween, _m4_flash_tween, _m5_flash_tween]:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_slab_tween = null
 	_flash_tween = null
 	_m4_barricade_tween = null
 	_m4_flash_tween = null
+	_m5_flash_tween = null
 
 	worms.clear()
 	_visuals.clear()
@@ -383,6 +427,17 @@ func cleanup() -> void:
 	_m4_crater_ring = null
 	_m4_blast_light = null
 	_m4_blast_dust = null
+	_trail_mm = null
+	_trail_last_by_worm.clear()
+	_m5_root = null
+	_m5_generator = MineRules.make_generator()
+	_m5_gen_mesh = null
+	_m5_gen_wreck = null
+	_m5_gen_light = null
+	_m5_crater_ring = null
+	_m5_blast_light = null
+	_m5_blast_dust = null
+	_m5_turret_targets.clear()
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -429,6 +484,7 @@ func update(
 
 	_update_hub_and_scars_visuals(campaign)
 	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
+	_sync_turret_targets_in()
 
 	var noise := WormRules.noise_radius(speed, boosting)
 	var bump_positions: Dictionary = {}
@@ -450,10 +506,16 @@ func update(
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
 	_sync_m4_acid_fx()
 	_sync_decoy_fx()
+	_step_sand_trails(delta)
 
 	var alive_count := _count_alive_worms()
 	if active:
-		if _mission_no == 4:
+		if _mission_no == 5:
+			var m5_res := _step_mission5(buggy_pos, alive_count, input, campaign)
+			just_exploded = bool(m5_res["exploded"])
+			if bool(m5_res["blast_hit"]):
+				just_hit = true
+		elif _mission_no == 4:
 			var m4_res := _step_mission4(delta, buggy_pos, speed, input, campaign)
 			just_exploded = bool(m4_res["exploded"])
 			if bool(m4_res["blast_hit"]):
@@ -470,31 +532,44 @@ func update(
 			just_completed_no = _mission_no
 			_on_campaign_mission_finished(just_completed_no, campaign)
 
+	var jam := MineRules.jam_level(_m5_generator) if (active and _mission_no == 5) else 0.0
+	var eff_radar_range := MineRules.active_radar_range(jam, RADAR_MAX_RANGE)
 	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
 	_attach_ping_headings(pings, buggy_fwd)
+	pings = MineRules.apply_radar_jam(pings, jam, _elapsed)
 	var buggy_pos2 := Vector2(buggy_pos.x, buggy_pos.z)
 	var buggy_fwd2 := Vector2(buggy_fwd.x, buggy_fwd.z)
 	var waypoint := campaign.get_transit_waypoint(buggy_pos2, buggy_fwd2) if campaign != null else {"active": false}
 	var m2_done := (campaign != null and bool(campaign.completed_zones.get(2, false))) or (_mission_no == 2 and completed)
 	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and completed)
 	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
+	var m5_done := (campaign != null and campaign.has_geotec_upgrade()) or (_mission_no == 5 and completed)
 	max_hp = _max_hp(campaign)
 	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String(_bomb.get("state", BombRules.STATE_IDLE))
 	var nav_payload := _build_navigation_payload(buggy_pos2, buggy_fwd2, alive_count, bomb_st, max_hp, m4_done, waypoint, campaign)
 	var objective_str := _current_objective(alive_count, buggy_pos, campaign, waypoint)
+	var turret_targets := _build_turret_targets(bump_positions)
+	var reward_dmg := MineRules.M5_TURRET_DAMAGE_MULT if m5_done else (M2_TURRET_DAMAGE_MULT if m2_done else 1.0)
+	var boost_cd_mult := MineRules.M5_BOOST_COOLDOWN_MULT if m5_done else 1.0
 
 	var sp_info: Dictionary = SPEAKER_PROFILES.get(_radio_speaker, {})
 	var sp_title := "%s · %s" % [String(sp_info.get("name", "")), String(sp_info.get("role", ""))] if not sp_info.is_empty() else ""
+	sp_title = MineRules.glitch_speaker_title(sp_title, jam, _elapsed)
 
 	return {
 		"mission_no": _mission_no,
 		"mission_title": _hud_title(campaign),
 		"campaign_mode": campaign.mode if campaign != null else CampaignRules.MODE_ACTIVE,
 		"worms": worms,
+		"turret_targets": turret_targets,
 		"bump_positions": bump_positions,
 		"pings": pings,
 		"waypoint": waypoint,
-		"max_range": RADAR_MAX_RANGE,
+		"max_range": eff_radar_range,
+		"radar_jam": jam,
+		"m5_generator_hp": float(_m5_generator.get("hp", 0.0)),
+		"m5_generator_max_hp": float(_m5_generator.get("max_hp", MineRules.GENERATOR_HP)),
+		"m5_generator_destroyed": bool(_m5_generator.get("destroyed", false)),
 		"noise_radius": noise,
 		"player_hp": player_hp,
 		"player_max_hp": max_hp,
@@ -521,13 +596,15 @@ func update(
 		"m4_bombs_placed": _m4_bombs_placed_count,
 		"m4_bombs_total": 2,
 		"buggy_on_rock": active and _mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
-		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if m2_done else 1.0,
+		"damage_mult_reward": reward_dmg,
+		"boost_cooldown_mult": boost_cd_mult,
 		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
 		"station_max_hp": float(_station.get("max_hp", StationRules.STATION_HP)),
 		"wave_num": _current_wave_index + 1,
 		"wave_total": StationRules.WAVE_SIZES.size(),
 		"radar_upgrade": m3_done,
 		"armor_upgrade": m4_done,
+		"geotec_upgrade": m5_done,
 		"decoys": _decoys,
 		"decoy_cooldown": _decoy_cooldown,
 		"decoy_max_cooldown": WormRules.DECOY_COOLDOWN,
@@ -601,6 +678,7 @@ func _build_navigation_payload(
 		"player_hp": player_hp,
 		"max_hp": max_hp,
 		"m4_done": m4_done,
+		"m5_generator_destroyed": bool(_m5_generator.get("destroyed", false)),
 		"waypoint": waypoint,
 	})
 	return {
@@ -626,6 +704,7 @@ func _make_map_state(
 		"target_mission_no": campaign.target_mission_no if campaign != null else _mission_no,
 		"completed_zones": campaign.completed_zones.duplicate() if campaign != null else {},
 		"m4_blockade_open": m4_done,
+		"m5_generator_destroyed": bool(_m5_generator.get("destroyed", false)),
 		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
 		"m4_bombs": nav_payload["m4_list"],
 		"decoys": _decoys,
@@ -658,6 +737,7 @@ func _init_shared_roots(track: DesertTrack, world_parent: Node3D) -> void:
 	_build_worm_visuals()
 	_build_acid_fx()
 	_build_decoy_fx()
+	_build_sand_trails()
 	_build_garage_repair_ring()
 
 
@@ -716,6 +796,8 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_decoys.clear()
 	_decoy_cooldown = 0.0
 	_sync_decoy_fx()
+	_clear_sand_trails()
+	_m5_turret_targets.clear()
 	if not is_retry:
 		_radio_queue.clear()
 
@@ -756,7 +838,9 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	for j in range(worms.size(), _visuals.size()):
 		_visuals[j].visible = false
 
-	if is_m4:
+	if mission_no == 5:
+		_reset_mission5()
+	elif is_m4:
 		_reset_mission4()
 	elif mission_no == 2:
 		_reset_mission2()
@@ -799,6 +883,15 @@ func _apply_zone_scar(zone_no: int) -> void:
 				mesh.visible = false
 		if _m4_crater_ring != null:
 			_m4_crater_ring.visible = true
+	elif zone_no == 5:
+		if _m5_gen_mesh != null:
+			_m5_gen_mesh.visible = false
+		if _m5_gen_wreck != null:
+			_m5_gen_wreck.visible = true
+		if _m5_gen_light != null:
+			_m5_gen_light.visible = false
+		if _m5_crater_ring != null:
+			_m5_crater_ring.visible = true
 
 
 func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) -> void:
@@ -813,13 +906,15 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	_decoy_cooldown = 0.0
 	_sync_m4_acid_fx()
 	_sync_decoy_fx()
+	_clear_sand_trails()
+	_m5_turret_targets.clear()
 
 	if finished_no == 4 and campaign.has_armor_upgrade():
 		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
 
 	if bool(trans.get("freeroam", false)):
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M4_VICTORY, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat(DIALOG_M5_VICTORY, RADIO_COMPLETE_DURATION)
 		return
 
 	var next_no := int(trans.get("next_mission_no", 0))
@@ -832,6 +927,8 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 		_queue_dialog_beat(DIALOG_M2_TO_M3, RADIO_COMPLETE_DURATION)
 	elif finished_no == 3:
 		_queue_dialog_beat(DIALOG_M3_TO_M4, RADIO_COMPLETE_DURATION)
+	elif finished_no == 4:
+		_queue_dialog_beat(DIALOG_M4_VICTORY, RADIO_COMPLETE_DURATION)
 
 
 func _hide_all_worms() -> void:
@@ -844,6 +941,8 @@ func _hide_all_worms() -> void:
 	_decoy_cooldown = 0.0
 	_sync_m4_acid_fx()
 	_sync_decoy_fx()
+	_clear_sand_trails()
+	_m5_turret_targets.clear()
 
 
 func _step_standard_worms(
@@ -987,6 +1086,265 @@ func _build_mission4(parent_root: Node3D) -> void:
 	_m4_blast_light = fx["light"] as OmniLight3D
 	_m4_blast_dust = fx["dust"] as GPUParticles3D
 	_m4_crater_ring = fx["crater"] as MeshInstance3D
+
+
+func _build_mission5(parent_root: Node3D) -> void:
+	_m5_root = Node3D.new()
+	_m5_root.name = "GeoTecMineZone"
+	parent_root.add_child(_m5_root)
+
+	# 1. Mine portal entrance facing South (+Z) toward plateau arena
+	var mpx := MineRules.MINE_PORTAL_XZ.x
+	var mpz := MineRules.MINE_PORTAL_XZ.y
+	var mpy := _sample_footprint_min(mpx, mpz, 5.5, 4.0) - 0.15
+	_make_prop_node("MinePortal", "mine", Vector3(mpx, mpy, mpz), 0.0, Vector3.ONE, _m5_root, true)
+	if _track != null:
+		_track.register_mission_obb(mpx, mpz + 1.2, 6.2, 4.2, 0.0, 5)
+		_track.register_mission_obstacle(Vector3(mpx, mpy + 3.2, mpz + 1.2), 5.6, 5)
+
+	# 2. Corporate drill derrick on west flank
+	var drx := MineRules.DRILL_RIG_XZ.x
+	var drz := MineRules.DRILL_RIG_XZ.y
+	var dry := _sample_footprint_min(drx, drz, 2.8, 2.8) - 0.08
+	_make_prop_node("GeoTecDrillRig", "mine", Vector3(drx, dry, drz), 0.45, Vector3.ONE, _m5_root, true)
+	if _track != null:
+		_track.register_mission_circle(drx, drz, 2.7, 5)
+		_track.register_mission_obstacle(Vector3(drx, dry + 4.5, drz), 2.5, 5)
+
+	# 3. Supporting mine perimeter props (crates, probes, plateau rocks)
+	for crate_cfg: Array in [
+		[Vector2(-35.0, -52.0), 0.4],
+		[Vector2(-59.0, -29.0), -0.6],
+	]:
+		var cp := crate_cfg[0] as Vector2
+		var cy := _sample_footprint_min(cp.x, cp.y, 0.9) - 0.05
+		_make_prop_node("BarrelCrate", "props", Vector3(cp.x, cy, cp.y), float(crate_cfg[1]), Vector3.ONE * 1.15, _m5_root, true)
+		if _track != null:
+			_track.register_mission_circle(cp.x, cp.y, 1.0, 5)
+	for pr_xz: Vector2 in [Vector2(-41.0, -49.0), Vector2(-56.0, -52.0)]:
+		var py := _sample_footprint_min(pr_xz.x, pr_xz.y, 0.7) - 0.04
+		_make_prop_node("GeoTecProbe", "lore", Vector3(pr_xz.x, py, pr_xz.y), 0.25, Vector3.ONE, _m5_root, true)
+		if _track != null:
+			_track.register_mission_circle(pr_xz.x, pr_xz.y, 0.70, 5)
+
+	# 4. Central destructible SeismicGenerator (jammer) + wreck + blast FX
+	var gx := MineRules.GENERATOR_XZ.x
+	var gz := MineRules.GENERATOR_XZ.y
+	var gy := _sample_footprint_min(gx, gz, 2.6, 2.4) - 0.04
+	_m5_gen_pos = Vector3(gx, gy, gz)
+	_m5_gen_mesh = _make_prop_node("SeismicGenerator", "mine", _m5_gen_pos, 0.0, Vector3.ONE, _m5_root, true)
+	_m5_gen_wreck = _make_prop_node("SeismicGeneratorWreck", "mine", _m5_gen_pos, 0.0, Vector3.ONE, _m5_root, true)
+	_m5_gen_wreck.visible = false
+	if _track != null:
+		_track.register_mission_circle(gx, gz, 2.8, 5)
+
+	_m5_gen_light = OmniLight3D.new()
+	_m5_gen_light.name = "GeoTekJammerLight"
+	_m5_gen_light.light_color = Color(1.0, 0.26, 0.12)
+	_m5_gen_light.omni_range = 18.0
+	_m5_gen_light.light_energy = 2.4
+	_m5_gen_light.shadow_enabled = false
+	_m5_gen_light.position = _m5_gen_pos + Vector3(0.0, 4.9, 0.0)
+	_m5_root.add_child(_m5_gen_light)
+
+	var m5_fx := _make_blast_fx_bundle("M5", _m5_gen_pos, _m5_root, 3.8, 7.2)
+	_m5_blast_light = m5_fx["light"] as OmniLight3D
+	_m5_blast_dust = m5_fx["dust"] as GPUParticles3D
+	_m5_crater_ring = m5_fx["crater"] as MeshInstance3D
+
+
+func _reset_mission5() -> void:
+	if _m5_flash_tween != null and _m5_flash_tween.is_valid():
+		_m5_flash_tween.kill()
+	_m5_generator = MineRules.make_generator()
+	_m5_turret_targets.clear()
+	if _m5_gen_mesh != null:
+		_m5_gen_mesh.visible = true
+	if _m5_gen_wreck != null:
+		_m5_gen_wreck.visible = false
+	if _m5_gen_light != null:
+		_m5_gen_light.visible = true
+		_m5_gen_light.light_energy = 2.4
+	if _m5_crater_ring != null:
+		_m5_crater_ring.visible = false
+	if _m5_blast_light != null:
+		_m5_blast_light.visible = false
+		_m5_blast_light.light_energy = 0.0
+	if _m5_blast_dust != null:
+		_m5_blast_dust.restart()
+		_m5_blast_dust.emitting = false
+	_queue_dialog_beat(DIALOG_M5_START, RADIO_LINE_DURATION)
+
+
+func _step_mission5(
+	buggy_pos: Vector3,
+	alive_count: int,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> Dictionary:
+	var exploded := false
+	var blast_hit := false
+	if _m5_gen_light != null and _m5_gen_light.visible:
+		_m5_gen_light.light_energy = lerpf(1.4, 3.6, 0.5 + 0.5 * sin(_elapsed * 7.5))
+
+	if not active or failed or completed:
+		return {"exploded": false, "blast_hit": false}
+
+	if bool(_m5_generator.get("just_destroyed", false)):
+		_m5_generator["just_destroyed"] = false
+		_trigger_m5_explosion()
+		exploded = true
+		var blast_dmg := MineRules.blast_damage_from_generator(buggy_pos, _m5_gen_pos)
+		if blast_dmg > 0.0:
+			_apply_player_damage(blast_dmg, campaign, input)
+			blast_hit = true
+		if input != null:
+			input.rumble(0.75, 0.95, 0.35)
+		if not failed and alive_count > 0:
+			_radio_queue.clear()
+			_queue_dialog_beat(DIALOG_M5_GEN_DOWN, RADIO_LINE_DURATION)
+
+	if not failed and bool(_m5_generator.get("destroyed", false)) and alive_count == 0:
+		completed = true
+		if input != null:
+			input.rumble(0.35, 0.65, 0.25)
+
+	return {"exploded": exploded, "blast_hit": blast_hit}
+
+
+func _trigger_m5_explosion() -> void:
+	if _m5_gen_mesh != null:
+		_m5_gen_mesh.visible = false
+	if _m5_gen_wreck != null:
+		_m5_gen_wreck.visible = true
+	if _m5_gen_light != null:
+		_m5_gen_light.visible = false
+	if _m5_crater_ring != null:
+		_m5_crater_ring.visible = true
+
+	if _m5_blast_light != null:
+		_m5_blast_light.visible = true
+		_m5_blast_light.light_energy = 16.0
+		if _m5_flash_tween != null and _m5_flash_tween.is_valid():
+			_m5_flash_tween.kill()
+		_m5_flash_tween = create_tween()
+		_m5_flash_tween.tween_property(_m5_blast_light, "light_energy", 0.0, 0.28)
+		_m5_flash_tween.tween_callback(func() -> void:
+			if _m5_blast_light != null:
+				_m5_blast_light.visible = false
+		)
+
+	if _m5_blast_dust != null:
+		_m5_blast_dust.restart()
+		_m5_blast_dust.emitting = true
+
+
+func _sync_turret_targets_in() -> void:
+	if not active or _mission_no != 5 or _m5_turret_targets.is_empty():
+		return
+	for t: Dictionary in _m5_turret_targets:
+		var tid := String(t.get("id", ""))
+		if tid == MineRules.GENERATOR_ID:
+			_m5_generator = MineRules.sync_generator_from_target(_m5_generator, t)
+			continue
+		for wi in worms.size():
+			if String(worms[wi].get("id", "")) == tid:
+				worms[wi] = t
+				break
+
+
+func _build_turret_targets(bump_positions: Dictionary) -> Array[Dictionary]:
+	if _mission_no != 5 or not active:
+		_m5_turret_targets.clear()
+		return worms
+	var list: Array[Dictionary] = worms.duplicate()
+	if not bool(_m5_generator.get("destroyed", false)):
+		var aim_pos := _m5_gen_pos + Vector3(0.0, 2.2, 0.0)
+		bump_positions[MineRules.GENERATOR_ID] = aim_pos
+		list.append(MineRules.make_generator_target(_m5_generator, aim_pos))
+	_m5_turret_targets = list
+	return _m5_turret_targets
+
+
+func _build_sand_trails() -> void:
+	_trail_pos.resize(MAX_TRAIL_MARKS)
+	_trail_yaw.resize(MAX_TRAIL_MARKS)
+	_trail_life.resize(MAX_TRAIL_MARKS)
+	_trail_life.fill(0.0)
+	_trail_head = 0
+	_trail_last_by_worm.clear()
+
+	var mound := SphereMesh.new()
+	mound.radius = 0.72
+	mound.height = 1.44
+	mound.radial_segments = 8
+	mound.rings = 4
+	var tmat := StandardMaterial3D.new()
+	tmat.albedo_color = Color(0.55, 0.40, 0.24)
+	tmat.roughness = 0.98
+	mound.material = tmat
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mound
+	mm.instance_count = MAX_TRAIL_MARKS
+
+	_trail_mm = MultiMeshInstance3D.new()
+	_trail_mm.name = "WormSandTrails"
+	_trail_mm.multimesh = mm
+	_trail_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_worms_root.add_child(_trail_mm)
+	_clear_sand_trails()
+
+
+func _clear_sand_trails() -> void:
+	_trail_life.fill(0.0)
+	_trail_last_by_worm.clear()
+	if _trail_mm == null or _trail_mm.multimesh == null:
+		return
+	var mm := _trail_mm.multimesh
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -100.0, 0.0))
+	for i in MAX_TRAIL_MARKS:
+		mm.set_instance_transform(i, hidden)
+
+
+func _step_sand_trails(delta: float) -> void:
+	if _trail_mm == null or _trail_mm.multimesh == null:
+		return
+	if active and not failed:
+		for w: Dictionary in worms:
+			if bool(w.get("dead", false)) or float(w.get("hp", WormRules.WORM_HP)) <= 0.0:
+				continue
+			var phase := String(w.get("phase", WormRules.PHASE_DORMANT))
+			if phase != WormRules.PHASE_APPROACH and phase != WormRules.PHASE_RETREAT:
+				continue
+			var wid := String(w.get("id", ""))
+			var wp := w.get("pos", Vector3.ZERO) as Vector3
+			var cur_xz := Vector2(wp.x, wp.z)
+			if not _trail_last_by_worm.has(wid) or cur_xz.distance_to(_trail_last_by_worm[wid] as Vector2) >= TRAIL_STEP_DIST:
+				var hdir := _worm_headings.get(wid, Vector3.FORWARD) as Vector3
+				var hyaw := atan2(-hdir.x, -hdir.z)
+				_trail_pos[_trail_head] = Vector3(cur_xz.x, _sample_y(cur_xz.x, cur_xz.y) + 0.04, cur_xz.y)
+				_trail_yaw[_trail_head] = hyaw
+				_trail_life[_trail_head] = TRAIL_LIFE_SEC
+				_trail_head = (_trail_head + 1) % MAX_TRAIL_MARKS
+				_trail_last_by_worm[wid] = cur_xz
+
+	var mm := _trail_mm.multimesh
+	var step_dt := maxf(delta, 0.0)
+	for i in MAX_TRAIL_MARKS:
+		var life := _trail_life[i]
+		if life <= 0.0:
+			continue
+		life -= step_dt
+		_trail_life[i] = life
+		if life <= 0.0:
+			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3(0.0, -100.0, 0.0)))
+			continue
+		var frac := clampf(life / TRAIL_LIFE_SEC, 0.0, 1.0)
+		var sc := smoothstep(0.0, 1.0, frac)
+		var b := Basis(Vector3.UP, _trail_yaw[i]).scaled(Vector3(1.15 * sc, 0.34 * sc, 1.45 * sc))
+		mm.set_instance_transform(i, Transform3D(b, _trail_pos[i]))
 
 
 func _reset_mission4() -> void:
@@ -1755,6 +2113,8 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 
 
 func _worm_spawns() -> Array[Vector2]:
+	if _mission_no == 5:
+		return M5_WORM_SPAWNS
 	if _mission_no == 4:
 		return M4_WORM_SPAWNS
 	return WORM_SPAWNS_M2_XZ if _mission_no == 2 else WORM_SPAWNS_M1_XZ
@@ -1799,15 +2159,20 @@ func _current_objective(
 		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < _max_hp(campaign) - 0.1) else ""
 		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
-		var m5_dist := roundi(float(waypoint.get("distance", 0.0)))
-		var next_title := String(waypoint.get("title", "Шахта «ГеоТек»"))
-		return "Каньон открыт · %s (%d м)" % [next_title, m5_dist]
+		var m6_dist := roundi(float(waypoint.get("distance", 0.0)))
+		var next_title := String(waypoint.get("title", "Охота на матку"))
+		return "Плато зачищено · %s (%d м)" % [next_title, m6_dist]
 	if completed:
 		return "Миссия выполнена"
 	return _active_mission_objective(alive_count, buggy_pos)
 
 
 func _active_mission_objective(alive_count: int, buggy_pos: Vector3) -> String:
+	if _mission_no == 5:
+		if not bool(_m5_generator.get("destroyed", false)):
+			var hp_pct := roundi((float(_m5_generator.get("hp", 0.0)) / maxf(float(_m5_generator.get("max_hp", MineRules.GENERATOR_HP)), 1.0)) * 100.0)
+			return "Уничтожь сейсмогенератор «ГеоТек» (%d%%)" % hp_pct
+		return "Добей оставшихся грабоидов (%d)" % alive_count
 	if _mission_no == 4:
 		if _m4_bomb_state_hud == BombRules.STATE_ARMED:
 			return "Уезжай из каньона! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
@@ -2416,9 +2781,14 @@ func _make_prop_node(
 			mi.mesh = _track.get_lore_mesh(mesh_name)
 		elif pack == "canyon":
 			mi.mesh = _track.get_canyon_mesh(mesh_name)
+		elif pack == "mine":
+			mi.mesh = _track.get_mine_mesh(mesh_name)
 		else:
 			mi.mesh = _track.get_prop_mesh(mesh_name)
-		mi.material_override = _track.get_vcol_material()
+		if mi.mesh != null and mi.mesh.get_surface_count() > 1:
+			mi.set_surface_override_material(0, _track.get_vcol_material())
+		else:
+			mi.material_override = _track.get_vcol_material()
 	mi.position = pos
 	mi.rotation.y = yaw
 	mi.scale = sc

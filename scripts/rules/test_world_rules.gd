@@ -63,8 +63,8 @@ func _test_rocky_zones_and_wave_arc() -> void:
 func _test_zone_table_and_sun_arc() -> void:
 	var zones := WorldRules.get_all_zones()
 	_check(zones.size() == WorldRules.TOTAL_ZONE_COUNT, "world defines all 6 campaign zones")
-	_check(bool(zones[0]["implemented"]) and bool(zones[2]["implemented"]) and bool(zones[3]["implemented"]), "zones 1-4 are implemented")
-	_check(not bool(zones[4]["implemented"]) and not bool(zones[5]["implemented"]), "zones 5-6 remain placeholders")
+	_check(bool(zones[0]["implemented"]) and bool(zones[3]["implemented"]) and bool(zones[4]["implemented"]), "zones 1-5 are implemented")
+	_check(not bool(zones[5]["implemented"]), "zone 6 remains final placeholder")
 	_check(WorldRules.is_point_on_rock_shelf(-54.0, 66.0) and WorldRules.is_rock_blocked_for_worm(-54.0, 66.0), "M4 rock shelf blocks worm burrowing")
 	_check(not WorldRules.is_rock_blocked_for_worm(WorldRules.M4_BOMB_A_XZ.x, WorldRules.M4_BOMB_A_XZ.y), "M4 bomb pocket stays burrowed sand")
 

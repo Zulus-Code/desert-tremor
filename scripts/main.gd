@@ -22,6 +22,7 @@ var turret: Turret
 var input := InputController.new()
 var campaign := CampaignRules.new()
 var _active_mission_no := 1
+var _boost_cd_mult := 1.0
 var _atmo_current: Dictionary = {}
 
 var _sky_material: ProceduralSkyMaterial
@@ -200,6 +201,8 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 		if reset_upgrades:
 			turret.damage_mult = 1.0
 		turret.reset()
+	if reset_upgrades:
+		_boost_cd_mult = 1.0
 	if rig != null and reset_upgrades:
 		rig.set_armor_plates(false)
 	if hud != null:
@@ -376,6 +379,7 @@ func _process(delta: float) -> void:
 	var boosting := _boost_active > 0.0
 	var buggy_fwd := -rig.global_transform.basis.z
 	var worms: Array[Dictionary] = []
+	var turret_targets: Array[Dictionary] = []
 	var bump_positions: Dictionary = {}
 	var mission_info: Dictionary = {}
 	if mission != null and campaign.mode != CampaignRules.MODE_MENU:
@@ -384,7 +388,9 @@ func _process(delta: float) -> void:
 		if game_menu != null:
 			game_menu.rules.active_mission_no = _active_mission_no
 		worms = mission_info["worms"]
+		turret_targets = mission_info.get("turret_targets", worms)
 		bump_positions = mission_info["bump_positions"]
+		_boost_cd_mult = minf(_boost_cd_mult, float(mission_info.get("boost_cooldown_mult", 1.0)))
 		if bool(mission_info.get("just_exploded", false)):
 			_cam_shake = 0.55
 		elif bool(mission_info.get("just_hit", false)):
@@ -396,7 +402,7 @@ func _process(delta: float) -> void:
 		if reward_mult > turret.damage_mult:
 			turret.damage_mult = reward_mult
 		if not mission_failed:
-			weapon_info = turret.step(dt, rig, track, input, worms, bump_positions)
+			weapon_info = turret.step(dt, rig, track, input, turret_targets, bump_positions)
 
 	if hud != null:
 		hud.set_drive_status(_speed, on_track, input.active_device, _boost_cd, boosting)
@@ -406,7 +412,12 @@ func _process(delta: float) -> void:
 			if rig != null and track != null:
 				var has_armor := bool(mission_info.get("armor_upgrade", false))
 				rig.set_armor_plates(has_armor, track.get_canyon_mesh("BuggyArmorPlates"), track.get_vcol_material())
-			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]), mission_info.get("waypoint", {}) as Dictionary)
+			hud.set_radar(
+				mission_info["pings"],
+				float(mission_info["max_range"]),
+				mission_info.get("waypoint", {}) as Dictionary,
+				float(mission_info.get("radar_jam", 0.0))
+			)
 			hud.set_compass_and_map(
 				mission_info.get("nav_markers", []) as Array,
 				float(mission_info.get("player_heading_deg", 0.0)),
@@ -434,7 +445,7 @@ func _update_boost(dt: float, disabled: bool) -> void:
 	_boost_cd = maxf(0.0, _boost_cd - dt)
 	_boost_active = maxf(0.0, _boost_active - dt)
 	if not disabled and input.boost_held and _boost_cd <= 0.0:
-		_boost_cd = BOOST_COOLDOWN
+		_boost_cd = BOOST_COOLDOWN * _boost_cd_mult
 		_boost_active = BOOST_DURATION
 		_speed = clampf(maxf(_speed, 0.0) + BOOST_IMPULSE, BOOST_MIN_SPEED, BOOST_MAX_SPEED)
 		input.rumble(0.32, 0.55, 0.16)

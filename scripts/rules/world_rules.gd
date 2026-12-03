@@ -3,7 +3,7 @@ extends RefCounted
 ## Pure spatial zone table, rocky terrain masks, unified sun-arc atmospheres, and bearing math.
 
 const HUB_ZONE_ID := 0
-const PLAYABLE_MISSION_COUNT := 4
+const PLAYABLE_MISSION_COUNT := 5
 const TOTAL_ZONE_COUNT := 6
 
 const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
@@ -168,13 +168,13 @@ static func get_zone_config(mission_no: int) -> Dictionary:
 		5:
 			return {
 				"zone_id": 5,
-				"implemented": false,
+				"implemented": true,
 				"title": "Шахта «ГеоТек»",
 				"sector": "Северо-западное плато",
 				"spawn_pos": Vector2(-46.0, -8.0),
 				"spawn_yaw": facing_yaw(Vector2(-46.0, -8.0), Vector2(-48.0, -42.0)),
 				"trigger_center": Vector2(-48.0, -42.0),
-				"trigger_radius": 32.0,
+				"trigger_radius": 35.0,
 				"build_radius": 120.0,
 				"waypoint_xz": Vector2(-48.0, -42.0),
 				"checkpoint_xz": Vector2(-46.0, -8.0),
@@ -237,7 +237,9 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": Vector2(-30.0, 62.0), "radius": 11.0},
 		{"pos": Vector2(-58.0, 60.0), "radius": 26.0},
 		{"pos": M4_BLOCKADE_XZ, "radius": 16.0},
-		{"pos": Vector2(-48.0, -42.0), "radius": 16.0},
+		{"pos": Vector2(-48.0, -42.0), "radius": 28.0},
+		{"pos": Vector2(-48.0, -64.0), "radius": 14.0},
+		{"pos": Vector2(-63.0, -46.0), "radius": 12.0},
 		{"pos": Vector2(-78.0, 10.0), "radius": 18.0},
 	]
 

@@ -156,6 +156,8 @@ static func _append_active_markers(out: Array[Dictionary], ctx: Dictionary) -> v
 		_append_m3_marker(out, ctx)
 	elif mission_no == 4:
 		_append_m4_markers(out, ctx)
+	elif mission_no == 5:
+		_append_m5_marker(out, ctx)
 
 
 static func _append_m1_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
@@ -263,6 +265,32 @@ static func _append_m4_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
 		item["priority"] = i
 		item.erase("dist_sort")
 		out.append(item)
+
+
+static func _append_m5_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
+	if not bool(ctx.get("m5_generator_destroyed", false)):
+		out.append({
+			"id": "m5_generator",
+			"label": "Генератор «ГеоТек»",
+			"short_label": "ГЕОТЕК",
+			"kind": KIND_URGENT,
+			"world_xz": MineRules.GENERATOR_XZ,
+			"priority": 0,
+		})
+		return
+	var alive := int(ctx.get("worms_alive", 0))
+	if alive > 0:
+		var target_xz := MineRules.GENERATOR_XZ
+		if bool(ctx.get("has_nearest_worm", false)):
+			target_xz = ctx.get("nearest_worm_xz", target_xz) as Vector2
+		out.append({
+			"id": "m5_patrol",
+			"label": "Патруль у шахты",
+			"short_label": "ЦЕЛЬ",
+			"kind": KIND_OBJECTIVE,
+			"world_xz": target_xz,
+			"priority": 0,
+		})
 
 
 static func _enrich_markers(

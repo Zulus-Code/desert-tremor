@@ -64,6 +64,10 @@ func has_armor_upgrade() -> bool:
 	return bool(completed_zones.get(4, false))
 
 
+func has_geotec_upgrade() -> bool:
+	return bool(completed_zones.get(5, false))
+
+
 func get_max_hp() -> float:
 	return 100.0 + (ARMOR_HP_BONUS if has_armor_upgrade() else 0.0)
 

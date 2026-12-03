@@ -13,6 +13,7 @@ const DESERT_PROPS_PATH := "res://assets/models/desert_props.glb"
 const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
 const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
 const CANYON_PROPS_PATH := "res://assets/models/canyon_props.glb"
+const GEOTEC_MINE_PATH := "res://assets/models/geotec_mine.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -25,6 +26,7 @@ var _prop_meshes: Dictionary = {}
 var _landmark_meshes: Dictionary = {}
 var _lore_meshes: Dictionary = {}
 var _canyon_meshes: Dictionary = {}
+var _mine_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
@@ -63,6 +65,10 @@ func get_lore_mesh(mesh_name: String) -> Mesh:
 
 func get_canyon_mesh(mesh_name: String) -> Mesh:
 	return _canyon_meshes.get(mesh_name, null) as Mesh
+
+
+func get_mine_mesh(mesh_name: String) -> Mesh:
+	return _mine_meshes.get(mesh_name, null) as Mesh
 
 
 func get_vcol_material() -> StandardMaterial3D:
@@ -623,6 +629,7 @@ func _load_mesh_packs() -> void:
 	_landmark_meshes = _extract_glb_meshes(LANDMARKS_PATH)
 	_lore_meshes = _extract_glb_meshes(LORE_PROPS_PATH)
 	_canyon_meshes = _extract_glb_meshes(CANYON_PROPS_PATH)
+	_mine_meshes = _extract_glb_meshes(GEOTEC_MINE_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:

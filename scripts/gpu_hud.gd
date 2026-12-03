@@ -12,6 +12,7 @@ const PORTRAIT_PATHS := {
 	"earl": "res://assets/portraits/earl.png",
 	"val": "res://assets/portraits/val.png",
 	"tech": "res://assets/portraits/tech.png",
+	"geotec_agent": "res://assets/portraits/geotec_agent.png",
 }
 
 var _label: Label
@@ -385,18 +386,27 @@ class _RadarWidget extends Control:
 	var max_range := 60.0
 	var pulse_time := 0.0
 	var upgrade_enabled := false
+	var jam_level := 0.0
 
 	func _draw() -> void:
 		var radius := minf(size.x, size.y) * 0.5 - 6.0
 		var center := size * 0.5
-		draw_circle(center, radius, Color(0.05, 0.07, 0.08, 0.70))
-		draw_arc(center, radius, 0.0, TAU, 48, Color(0.70, 0.76, 0.72, 0.38), 1.5)
+		var jammed := jam_level > 0.01
+		draw_circle(center, radius, Color(0.09, 0.05, 0.05, 0.74) if jammed else Color(0.05, 0.07, 0.08, 0.70))
+		var rim_col := Color(1.0, 0.34, 0.18, 0.65) if jammed else Color(0.70, 0.76, 0.72, 0.38)
+		draw_arc(center, radius, 0.0, TAU, 48, rim_col, 1.8 if jammed else 1.5)
 
 		for ring_m: float in [20.0, 40.0, 60.0]:
 			if ring_m <= max_range:
 				var rr := (ring_m / max_range) * radius
 				var alpha := 0.24 if ring_m < max_range else 0.40
 				draw_arc(center, rr, 0.0, TAU, 48, Color(0.58, 0.72, 0.62, alpha), 1.0)
+
+		if jammed:
+			for j_idx in 4:
+				var a0 := pulse_time * (2.6 if j_idx % 2 == 0 else -1.9) + float(j_idx) * 1.6
+				var j_r := radius * (0.42 + 0.16 * float(j_idx))
+				draw_arc(center, j_r, a0, a0 + 0.85, 16, Color(1.0, 0.36, 0.18, 0.42 * jam_level), 2.0)
 
 		draw_line(center + Vector2(-radius, 0.0), center + Vector2(radius, 0.0), Color(0.58, 0.72, 0.62, 0.14), 1.0)
 		draw_line(center + Vector2(0.0, -radius), center + Vector2(0.0, radius), Color(0.58, 0.72, 0.62, 0.14), 1.0)
@@ -417,6 +427,10 @@ class _RadarWidget extends Control:
 			var ang_rad := deg_to_rad(float(ping.get("angle_deg", 0.0)))
 			var dot_pos := center + Vector2(sin(ang_rad), -cos(ang_rad)) * (r_norm * radius)
 			var strength := clampf(float(ping.get("strength", 0.0)), 0.0, 1.0)
+			if bool(ping.get("phantom", false)):
+				var p_col := Color(1.0, 0.38, 0.22, 0.45 + 0.35 * sin(pulse_time * 16.0))
+				draw_arc(dot_pos, 4.2, 0.0, TAU, 14, p_col, 1.5)
+				continue
 			var col := Color(1.0, 0.88, 0.22).lerp(Color(1.0, 0.20, 0.14), strength)
 			var dot_r := lerpf(3.2, 7.2, strength)
 			var phase := String(ping.get("phase", WormRules.PHASE_DORMANT))
@@ -425,11 +439,18 @@ class _RadarWidget extends Control:
 				dot_r *= pulse
 				if phase == WormRules.PHASE_ATTACK:
 					draw_arc(dot_pos, dot_r + 3.5, 0.0, TAU, 20, Color(1.0, 0.25, 0.12, 0.75), 1.5)
-			if upgrade_enabled and ping.has("heading"):
+			if upgrade_enabled and not jammed and ping.has("heading"):
 				var h_rad := deg_to_rad(float(ping["heading"]))
 				var h_dir := Vector2(sin(h_rad), -cos(h_rad))
 				draw_line(dot_pos - h_dir * dot_r, dot_pos - h_dir * (dot_r + 6.0), col, 2.0)
 			draw_circle(dot_pos, dot_r, col)
+
+		if jammed:
+			var jfont := ThemeDB.fallback_font
+			if jfont != null:
+				var jtxt := "ПОМЕХИ"
+				var jsz := jfont.get_string_size(jtxt, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
+				draw_string(jfont, Vector2(center.x - jsz.x * 0.5, 16.0), jtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.22, 0.92))
 
 		if bool(waypoint.get("active", false)):
 			var wp_dist := float(waypoint.get("distance", 0.0))
@@ -474,7 +495,7 @@ func _load_portraits() -> void:
 func _process(delta: float) -> void:
 	if _radar != null and _radar.visible:
 		_radar.pulse_time += delta
-		if not _radar.pings.is_empty() or bool(_radar.waypoint.get("active", false)):
+		if not _radar.pings.is_empty() or bool(_radar.waypoint.get("active", false)) or _radar.jam_level > 0.01:
 			_radar.queue_redraw()
 	if _compass != null and _compass_panel != null and _compass_panel.visible:
 		_compass.pulse_time += delta
@@ -633,13 +654,14 @@ func _build_ui() -> void:
 	add_child(_radar)
 
 
-func set_radar(pings: Array, max_range: float, waypoint: Dictionary = {}) -> void:
+func set_radar(pings: Array, max_range: float, waypoint: Dictionary = {}, jam_level: float = 0.0) -> void:
 	if _radar == null:
 		return
 	_radar.visible = true
 	_radar.pings = pings
 	_radar.waypoint = waypoint
 	_radar.max_range = maxf(max_range, 1.0)
+	_radar.jam_level = clampf(jam_level, 0.0, 1.0)
 	_radar.queue_redraw()
 
 
@@ -1052,6 +1074,14 @@ func set_combat_status(
 		var wave_num := int(extra.get("wave_num", 1))
 		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
 		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
+	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 5:
+		if bool(extra.get("m5_generator_destroyed", false)):
+			station_line = "\nГенератор СНЕСЁН · Радар ЧИСТ"
+		else:
+			var g_hp := float(extra.get("m5_generator_hp", MineRules.GENERATOR_HP))
+			var g_max := maxf(float(extra.get("m5_generator_max_hp", MineRules.GENERATOR_HP)), 1.0)
+			var g_pct := clampi(roundi((g_hp / g_max) * 100.0), 0, 100)
+			station_line = "\nГенератор: %d%% · ПОМЕХИ" % g_pct
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
 	var decoy_active := bool(extra.get("decoy_active", false))
 	var decoy_btn := "D↓" if device == "gamepad" else "G"
@@ -1090,7 +1120,7 @@ func set_combat_status(
 	else:
 		_notice_label.text = ""
 
-	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device)
+	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device, float(extra.get("radar_jam", 0.0)))
 
 
 func _update_dialog_panel(
@@ -1099,7 +1129,8 @@ func _update_dialog_panel(
 	body: String,
 	progress: float,
 	queue_rem: int,
-	device: String
+	device: String,
+	jam_level: float = 0.0
 ) -> void:
 	if _dialog_panel == null:
 		return
@@ -1109,6 +1140,9 @@ func _update_dialog_panel(
 
 	_dialog_panel.visible = true
 	var col := _speaker_id_color(speaker_id)
+	if jam_level > 0.01 and _radar != null:
+		var flicker := 0.5 + 0.5 * sin(_radar.pulse_time * 18.0)
+		col = col.lerp(Color(1.0, 0.34, 0.16), flicker * 0.45 * jam_level)
 	if _dialog_style != null:
 		_dialog_style.border_color = Color(col.r, col.g, col.b, 0.88)
 	if _portrait_style != null:
@@ -1139,6 +1173,8 @@ func _speaker_id_color(speaker_id: String) -> Color:
 		return Color(1.0, 0.60, 0.30)
 	if speaker_id == "tech":
 		return Color(0.56, 0.84, 1.0)
+	if speaker_id == "geotec_agent":
+		return Color(1.0, 0.56, 0.16)
 	return Color(1.0, 0.76, 0.32)
 
 

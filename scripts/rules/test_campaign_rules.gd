@@ -60,10 +60,18 @@ func _test_seamless_campaign_progression() -> void:
 	_check(int(at_m4["activated_mission"]) == 4 and c.mode == CampaignRules.MODE_ACTIVE, "entering M4 canyon activates Mission 4")
 
 	var done4 := c.complete_active_mission()
-	_check(bool(done4["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M4 completion enters freeroam across the scarred valley")
+	_check(int(done4["next_mission_no"]) == 5 and not bool(done4["freeroam"]) and c.mode == CampaignRules.MODE_TRANSIT, "M4 completion transitions to transit M5")
 	_check(c.has_armor_upgrade() and is_equal_approx(c.get_max_hp(), 150.0) and c.get_damage_multiplier() < 0.7, "M4 completion unlocks Buggy Armor (+50 HP & damage reduction)")
-	var wp5 := c.get_transit_waypoint(Vector2(-56.0, 34.0), Vector2(0.0, -1.0))
-	_check(bool(wp5["active"]) and int(wp5["mission_no"]) == 5 and String(wp5["kind"]) == "sector_teaser", "freeroam points toward future M5 GeoTek Mine")
+	_check(not c.has_geotec_upgrade(), "GeoTek upgrade locked before M5 completion")
+
+	var at_m5 := c.step_position(Vector2(-46.0, -10.0), 150.0, 150.0)
+	_check(int(at_m5["activated_mission"]) == 5 and c.mode == CampaignRules.MODE_ACTIVE, "entering M5 plateau activates Mission 5")
+
+	var done5 := c.complete_active_mission()
+	_check(bool(done5["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M5 completion enters freeroam across the scarred valley")
+	_check(c.has_geotec_upgrade(), "M5 completion unlocks GeoTek trophy upgrade")
+	var wp6 := c.get_transit_waypoint(Vector2(-48.0, -42.0), Vector2(-1.0, 0.0))
+	_check(bool(wp6["active"]) and int(wp6["mission_no"]) == 6 and String(wp6["kind"]) == "sector_teaser", "freeroam points toward future M6 Western Quarry boss")
 
 
 func _test_out_of_order_zone_is_ignored() -> void:

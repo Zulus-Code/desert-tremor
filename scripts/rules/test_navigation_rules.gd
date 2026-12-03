@@ -122,3 +122,25 @@ func _test_contextual_nav_markers() -> void:
 	})
 	_check(m4_escape.size() == 1 and String(m4_escape[0]["kind"]) == NavigationRules.KIND_URGENT, "M4 synchronized timer points east exit out of canyon blast")
 	_check(int(m4_escape[0]["edge"]) == 1 or absf(float(m4_escape[0]["angle_deg"])) > 90.0, "facing West makes East escape sit behind player")
+
+	# 5. Active M5 targets GeoTek generator first, then shifts to remaining mine patrol once destroyed.
+	var m5_gen := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 5,
+		"pos_xz": Vector2(-46.0, -8.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+		"m5_generator_destroyed": false,
+		"worms_alive": 2,
+	})
+	_check(m5_gen.size() == 1 and String(m5_gen[0]["id"]) == "m5_generator", "M5 targets GeoTek generator while jammer active")
+	var m5_cleanup := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 5,
+		"pos_xz": MineRules.GENERATOR_XZ,
+		"fwd_xz": Vector2(0.0, -1.0),
+		"m5_generator_destroyed": true,
+		"worms_alive": 1,
+		"has_nearest_worm": true,
+		"nearest_worm_xz": Vector2(-60.0, -50.0),
+	})
+	_check(m5_cleanup.size() == 1 and String(m5_cleanup[0]["id"]) == "m5_patrol", "M5 targets remaining patrol worm once generator destroyed")
