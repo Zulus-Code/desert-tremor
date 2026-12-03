@@ -1,12 +1,9 @@
 class_name GpuHud
 extends CanvasLayer
-## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
+## Clean gameplay HUD: mission objective, driving telemetry, radar, compass and contextual prompts.
 
 signal dialog_skip_requested
 
-const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  G — приманка  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  M — карта  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  D↓ — приманка  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  LB — карта  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
 const PORTRAIT_PATHS := {
 	"rhonda": "res://assets/portraits/rhonda.png",
 	"earl": "res://assets/portraits/earl.png",
@@ -15,15 +12,18 @@ const PORTRAIT_PATHS := {
 	"geotec_agent": "res://assets/portraits/geotec_agent.png",
 }
 
-var _label: Label
+var _corner_hint_panel: PanelContainer
+var _corner_hint_label: Label
 var _mission_box: VBoxContainer
 var _mission_panel: PanelContainer
 var _mission_label: Label
 var _bomb_bar: ProgressBar
 var _notice_label: Label
+var _context_center: CenterContainer
+var _context_panel: PanelContainer
+var _context_label: Label
 var _drive_box: VBoxContainer
 var _drive_label: Label
-var _hint_label: Label
 var _reticle: _ReticleOverlay
 var _radar: _RadarWidget
 var _compass_panel: PanelContainer
@@ -46,14 +46,9 @@ var _dialog_timer_fill: StyleBoxFlat
 var _dialog_next_btn: Button
 var _portraits: Dictionary = {}
 
-var _busy_path := ""
-var _temp_path := ""
-var _gfx_fdinfo_path := ""
-var _prev_gfx_ns := -1
-var _prev_time_usec := 0
-var _accum := 0.0
-var _proc_gfx_pct := -1
 var _outro_hud_hidden := false
+var _last_drive_text := "N · 0 км/ч · ТРАССА\nРывок: ГОТОВ [Shift]"
+var _last_vehicle_line := "Броня: 100% · Шум: 0 м\nПриманка [G]: ГОТОВА"
 
 
 class _ReticleOverlay extends Control:
@@ -484,9 +479,6 @@ func _ready() -> void:
 	layer = 10
 	_load_portraits()
 	_build_ui()
-	_discover_sensors()
-	_sample_proc_gfx()
-	_refresh()
 
 
 func _load_portraits() -> void:
@@ -510,11 +502,6 @@ func _process(delta: float) -> void:
 	if _map_canvas != null and _map_panel != null and _map_panel.visible:
 		_map_canvas.pulse_time += delta
 		_map_canvas.queue_redraw()
-	_accum += delta
-	if _accum >= UPDATE_INTERVAL:
-		_accum = 0.0
-		_sample_proc_gfx()
-		_refresh()
 
 
 func _build_ui() -> void:
@@ -534,20 +521,28 @@ func _build_ui() -> void:
 	style.content_margin_top = 8
 	style.content_margin_bottom = 8
 
-	var gpu_panel := PanelContainer.new()
-	gpu_panel.name = "GpuPanel"
-	gpu_panel.add_theme_stylebox_override("panel", style)
-	gpu_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
-	gpu_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	gpu_panel.grow_vertical = Control.GROW_DIRECTION_END
-	add_child(gpu_panel)
+	_corner_hint_panel = PanelContainer.new()
+	_corner_hint_panel.name = "CornerHintPanel"
+	var corner_style := style.duplicate() as StyleBoxFlat
+	corner_style.bg_color = Color(0.07, 0.08, 0.09, 0.56)
+	corner_style.border_color = Color(1.0, 1.0, 1.0, 0.12)
+	corner_style.content_margin_left = 10
+	corner_style.content_margin_right = 10
+	corner_style.content_margin_top = 5
+	corner_style.content_margin_bottom = 5
+	_corner_hint_panel.add_theme_stylebox_override("panel", corner_style)
+	_corner_hint_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	_corner_hint_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_corner_hint_panel.grow_vertical = Control.GROW_DIRECTION_END
+	_corner_hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_corner_hint_panel)
 
-	_label = Label.new()
-	_label.name = "GpuLabel"
-	_label.add_theme_font_size_override("font_size", 18)
-	_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
-	_label.add_theme_constant_override("line_spacing", 2)
-	gpu_panel.add_child(_label)
+	_corner_hint_label = Label.new()
+	_corner_hint_label.name = "CornerHintLabel"
+	_corner_hint_label.add_theme_font_size_override("font_size", 13)
+	_corner_hint_label.add_theme_color_override("font_color", Color(0.84, 0.82, 0.76))
+	_corner_hint_label.text = "[M] Карта  ·  [Esc] Меню"
+	_corner_hint_panel.add_child(_corner_hint_label)
 
 	_mission_box = VBoxContainer.new()
 	_mission_box.name = "MissionBox"
@@ -618,26 +613,44 @@ func _build_ui() -> void:
 
 	_drive_label = Label.new()
 	_drive_label.name = "DriveLabel"
-	_drive_label.add_theme_font_size_override("font_size", 18)
+	_drive_label.add_theme_font_size_override("font_size", 17)
 	_drive_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
-	_drive_label.text = "0 км/ч · ТРАССА"
+	_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
 	drive_panel.add_child(_drive_label)
 
-	var hint_panel := PanelContainer.new()
-	hint_panel.name = "HintPanel"
-	var hint_style := style.duplicate() as StyleBoxFlat
-	hint_style.bg_color = Color(0.07, 0.08, 0.09, 0.65)
-	hint_style.content_margin_top = 5
-	hint_style.content_margin_bottom = 5
-	hint_panel.add_theme_stylebox_override("panel", hint_style)
-	_drive_box.add_child(hint_panel)
+	_context_center = CenterContainer.new()
+	_context_center.name = "ContextPromptCenter"
+	_context_center.anchor_left = 0.0
+	_context_center.anchor_right = 1.0
+	_context_center.anchor_top = 1.0
+	_context_center.anchor_bottom = 1.0
+	_context_center.offset_top = -84.0
+	_context_center.offset_bottom = -28.0
+	_context_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_context_center)
 
-	_hint_label = Label.new()
-	_hint_label.name = "HintLabel"
-	_hint_label.add_theme_font_size_override("font_size", 13)
-	_hint_label.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
-	_hint_label.text = HINTS_KBM
-	hint_panel.add_child(_hint_label)
+	_context_panel = PanelContainer.new()
+	_context_panel.name = "ContextPromptPanel"
+	_context_panel.visible = false
+	_context_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var ctx_style := StyleBoxFlat.new()
+	ctx_style.bg_color = Color(0.07, 0.08, 0.10, 0.86)
+	ctx_style.border_color = Color(1.0, 0.78, 0.32, 0.75)
+	ctx_style.set_border_width_all(1)
+	ctx_style.set_corner_radius_all(8)
+	ctx_style.content_margin_left = 16
+	ctx_style.content_margin_right = 16
+	ctx_style.content_margin_top = 7
+	ctx_style.content_margin_bottom = 7
+	_context_panel.add_theme_stylebox_override("panel", ctx_style)
+	_context_center.add_child(_context_panel)
+
+	_context_label = Label.new()
+	_context_label.name = "ContextPromptLabel"
+	_context_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_context_label.add_theme_font_size_override("font_size", 16)
+	_context_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	_context_panel.add_child(_context_label)
 
 	_build_dialog_box()
 	_build_compass_bar(style)
@@ -683,6 +696,8 @@ func set_radar_upgrade(enabled: bool) -> void:
 
 
 func set_menu_mode(menu_open: bool) -> void:
+	if _corner_hint_panel != null:
+		_corner_hint_panel.visible = not menu_open and not _outro_hud_hidden
 	if _mission_box != null:
 		_mission_box.visible = not menu_open
 	if _drive_box != null:
@@ -690,6 +705,8 @@ func set_menu_mode(menu_open: bool) -> void:
 	if _compass_panel != null:
 		_compass_panel.visible = not menu_open
 	if menu_open:
+		if _context_panel != null:
+			_context_panel.visible = false
 		if _dialog_panel != null:
 			_dialog_panel.visible = false
 		if _map_panel != null:
@@ -1020,19 +1037,104 @@ func set_drive_status(
 	boost_cd: float = 0.0,
 	boosting: bool = false
 ) -> void:
+	if _corner_hint_label != null:
+		_corner_hint_label.text = "[LB] Карта  ·  [Start] Меню" if device == "gamepad" else "[M] Карта  ·  [Esc] Меню"
+	var kmh := roundi(absf(speed_mps) * 3.6)
+	var gear := "R" if speed_mps < -0.3 else ("D" if speed_mps > 0.3 else "N")
+	var surface := "ТРАССА" if on_track else "ПЕСОК"
+	var boost_key := "[RB]" if device == "gamepad" else "[Shift]"
+	var boost_line := "Рывок: ГОТОВ %s" % boost_key
+	if boosting:
+		boost_line = "Рывок: АКТИВЕН (шум++)"
+	elif boost_cd > 0.05:
+		boost_line = "Рывок: %.1f с" % boost_cd
+	_last_drive_text = "%s · %d км/ч · %s\n%s" % [gear, kmh, surface, boost_line]
 	if _drive_label != null:
-		var kmh := roundi(absf(speed_mps) * 3.6)
-		var gear := "R" if speed_mps < -0.3 else ("D" if speed_mps > 0.3 else "N")
-		var surface := "ТРАССА" if on_track else "ПЕСОК"
-		var boost_key := "[RB]" if device == "gamepad" else "[Shift]"
-		var boost_line := "\nРывок: ГОТОВ %s" % boost_key
-		if boosting:
-			boost_line = "\nРывок: АКТИВЕН (шум++)"
-		elif boost_cd > 0.05:
-			boost_line = "\nРывок: %.1f с" % boost_cd
-		_drive_label.text = "%s · %d км/ч · %s%s" % [gear, kmh, surface, boost_line]
-	if _hint_label != null:
-		_hint_label.text = HINTS_PAD if device == "gamepad" else HINTS_KBM
+		_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
+
+
+func _format_context_prompt(code: String, device: String) -> String:
+	var use_btn := "[X]" if device == "gamepad" else "[E]"
+	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
+	var menu_btn := "[Start]" if device == "gamepad" else "[Esc]"
+	if code == "place_bomb":
+		return "Удерживайте %s — установить заряд" % use_btn
+	if code == "placing_bomb":
+		return "Идёт установка заряда (%s)..." % use_btn
+	if code == "stop_to_plant":
+		return "Остановите багги в зоне, чтобы установить заряд %s" % use_btn
+	if code == "transit_route":
+		return "[Enter] Отметить цель на радаре" if device != "gamepad" else ""
+	if code == "skip_outro":
+		return "[Enter] К экрану победы" if device != "gamepad" else ""
+	if code == "restart":
+		return "%s — рестарт этапа  ·  %s — меню" % [restart_btn, menu_btn]
+	return ""
+
+
+func _mission_progress_detail(
+	campaign_mode: String,
+	mission_no: int,
+	worms_alive: int,
+	worms_total: int,
+	extra: Dictionary
+) -> String:
+	var bomb_state := String(extra.get("bomb_state", ""))
+	if campaign_mode == CampaignRules.MODE_CLEANUP:
+		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
+		return "Осталось особей: %d/%d" % [worms_alive, c_tot]
+	if campaign_mode == CampaignRules.MODE_FREEROAM:
+		return "Секторы: 6/6 · Долина чиста на 100%"
+	if campaign_mode != CampaignRules.MODE_ACTIVE:
+		return ""
+
+	var parts: Array[String] = []
+	if worms_total > 0 and mission_no != 3 and mission_no != 6:
+		parts.append("Черви: %d/%d" % [worms_alive, worms_total])
+	if bomb_state == BombRules.STATE_ARMED:
+		var fuse := float(extra.get("bomb_fuse_remaining", 0.0))
+		parts.append("Бомбы: 2/2 · %.1f с" % fuse if mission_no == 4 else "Бомба: %.1f с" % fuse)
+	elif mission_no == 4:
+		parts.append("Заряды: %d/%d" % [int(extra.get("m4_bombs_placed", 0)), int(extra.get("m4_bombs_total", 2))])
+
+	if mission_no == 3:
+		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
+		var st_max := maxf(float(extra.get("station_max_hp", StationRules.STATION_HP)), 1.0)
+		var st_pct := clampi(roundi((st_hp / st_max) * 100.0), 0, 100)
+		var wave_num := int(extra.get("wave_num", 1))
+		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
+		parts.append("Волна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct])
+	elif mission_no == 5:
+		if bool(extra.get("m5_generator_destroyed", false)):
+			parts.append("Генератор СНЕСЁН · Радар ЧИСТ")
+		else:
+			var g_hp := float(extra.get("m5_generator_hp", MineRules.GENERATOR_HP))
+			var g_max := maxf(float(extra.get("m5_generator_max_hp", MineRules.GENERATOR_HP)), 1.0)
+			parts.append("Генератор: %d%% · ПОМЕХИ" % clampi(roundi((g_hp / g_max) * 100.0), 0, 100))
+	elif mission_no == 6:
+		var m6_st := String(extra.get("m6_stage", BossRules.STAGE_GUARDS))
+		if m6_st == BossRules.STAGE_GUARDS:
+			parts.append("Стража логова: волна %d/%d" % [
+				int(extra.get("m6_guard_wave", 1)),
+				int(extra.get("m6_guard_waves_total", BossRules.GUARD_WAVE_SIZES.size())),
+			])
+		elif m6_st == BossRules.STAGE_BOSS:
+			var b_hp := float(extra.get("m6_boss_hp", BossRules.BOSS_HP))
+			var b_max := maxf(float(extra.get("m6_boss_max_hp", BossRules.BOSS_HP)), 1.0)
+			var b_pct := clampi(roundi((b_hp / b_max) * 100.0), 0, 100)
+			var alert := String(extra.get("m6_boss_alert", "listening"))
+			var alert_ru := "ТИШИНА"
+			if alert == "exposed":
+				alert_ru = "ПАСТЬ ОТКРЫТА — БЕЙ!"
+			elif alert == "hunting_decoy":
+				alert_ru = "ИДЁТ НА ПРИМАНКУ"
+			elif alert == "hunting_noise":
+				alert_ru = "ОХОТИТСЯ НА ШУМ"
+			parts.append("Слепой роющий: %d%% · %s" % [b_pct, alert_ru])
+		else:
+			parts.append("Логово: ЗАРЯД ВЗВЕДЁН" if bomb_state == BombRules.STATE_ARMED else "Логово открыто · [E] Заряд")
+
+	return " · ".join(parts)
 
 
 func set_combat_status(
@@ -1051,6 +1153,8 @@ func set_combat_status(
 		return
 	var is_outro := bool(extra.get("outro_active", false))
 	_outro_hud_hidden = is_outro
+	if _corner_hint_panel != null:
+		_corner_hint_panel.visible = not is_outro
 	if _compass_panel != null:
 		_compass_panel.visible = not is_outro
 	if _drive_box != null:
@@ -1059,92 +1163,40 @@ func set_combat_status(
 		_radar.visible = false
 	if _mission_panel != null:
 		_mission_panel.visible = true
+
 	var max_hp := maxf(float(extra.get("player_max_hp", 100.0)), 1.0)
 	var hp_cur := clampi(roundi(player_hp), 0, roundi(max_hp))
 	var max_hp_i := roundi(max_hp)
 	var has_armor := bool(extra.get("armor_upgrade", false))
 	var armor_tag := " [+БРОНЯ]" if has_armor else ""
 	var armor_str := "%d/%d%s" % [hp_cur, max_hp_i, armor_tag] if max_hp_i > 100 else "%d%%%s" % [clampi(roundi(player_hp), 0, 100), armor_tag]
-	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
-	var mission_no := int(extra.get("mission_no", 1))
 	var campaign_mode := String(extra.get("campaign_mode", CampaignRules.MODE_ACTIVE))
-	var bomb_state := String(extra.get("bomb_state", ""))
-	var bomb_line := ""
-	if campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_ARMED:
-		if mission_no == 4:
-			bomb_line = "\nБомбы: 2/2 · %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
-		else:
-			bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
-	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 4:
-		var m4_placed := int(extra.get("m4_bombs_placed", 0))
-		var m4_total := int(extra.get("m4_bombs_total", 2))
-		bomb_line = "\nЗаряды: %d/%d" % [m4_placed, m4_total]
-	var rock_tag := " · НА СКАЛЕ" if (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false))) else ""
-	var station_line := ""
-	if campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 3:
-		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
-		var st_max := maxf(float(extra.get("station_max_hp", StationRules.STATION_HP)), 1.0)
-		var st_pct := clampi(roundi((st_hp / st_max) * 100.0), 0, 100)
-		var wave_num := int(extra.get("wave_num", 1))
-		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
-		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
-	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 5:
-		if bool(extra.get("m5_generator_destroyed", false)):
-			station_line = "\nГенератор СНЕСЁН · Радар ЧИСТ"
-		else:
-			var g_hp := float(extra.get("m5_generator_hp", MineRules.GENERATOR_HP))
-			var g_max := maxf(float(extra.get("m5_generator_max_hp", MineRules.GENERATOR_HP)), 1.0)
-			var g_pct := clampi(roundi((g_hp / g_max) * 100.0), 0, 100)
-			station_line = "\nГенератор: %d%% · ПОМЕХИ" % g_pct
-	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 6:
-		var m6_st := String(extra.get("m6_stage", BossRules.STAGE_GUARDS))
-		if m6_st == BossRules.STAGE_GUARDS:
-			station_line = "\nСтража логова: волна %d/%d" % [
-				int(extra.get("m6_guard_wave", 1)),
-				int(extra.get("m6_guard_waves_total", BossRules.GUARD_WAVE_SIZES.size())),
-			]
-		elif m6_st == BossRules.STAGE_BOSS:
-			var b_hp := float(extra.get("m6_boss_hp", BossRules.BOSS_HP))
-			var b_max := maxf(float(extra.get("m6_boss_max_hp", BossRules.BOSS_HP)), 1.0)
-			var b_pct := clampi(roundi((b_hp / b_max) * 100.0), 0, 100)
-			var alert := String(extra.get("m6_boss_alert", "listening"))
-			var alert_ru := "ТИШИНА (НЕ СЛЫШИТ)"
-			if alert == "exposed":
-				alert_ru = "ПАСТЬ ОТКРЫТА — БЕЙ!"
-			elif alert == "hunting_decoy":
-				alert_ru = "ИДЁТ НА ПРИМАНКУ!"
-			elif alert == "hunting_noise":
-				alert_ru = "ОХОТИТСЯ НА ШУМ"
-			station_line = "\nСлепой роющий: %d%% · %s" % [b_pct, alert_ru]
-		else:
-			station_line = "\nЛогово открыто · %s" % ("ЗАРЯД ВЗВЕДЁН" if bomb_state == BombRules.STATE_ARMED else "ЗАЛОЖИ ЗАРЯД [E]")
+	var rock_tag := " · СКАЛА" if (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false))) else ""
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
 	var decoy_active := bool(extra.get("decoy_active", false))
 	var decoy_btn := "D↓" if device == "gamepad" else "G"
-	var decoy_line := "\nПриманка: АКТИВНА" if decoy_active else ("\nПриманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "\nПриманка [%s]: ГОТОВА" % decoy_btn)
-	var status_row := ""
+	var decoy_txt := "Приманка: АКТИВНА" if decoy_active else ("Приманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "Приманка [%s]: ГОТОВА" % decoy_btn)
+	_last_vehicle_line = "Броня: %s · Шум: %d м%s\n%s" % [armor_str, roundi(noise_m), rock_tag, decoy_txt]
+	if _drive_label != null:
+		_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
+
+	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
+	var mission_no := int(extra.get("mission_no", 1))
+	var bomb_state := String(extra.get("bomb_state", ""))
 	if is_outro:
-		status_row = "Кампания пройдена (100%) · [Enter] — к экрану победы"
-	elif campaign_mode == CampaignRules.MODE_ACTIVE:
-		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s%s" % [
-			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, decoy_line, bomb_line, station_line
-		]
-	elif campaign_mode == CampaignRules.MODE_CLEANUP:
-		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
-		status_row = "Осталось особей: %d/%d · Броня: %s · Шум: %d м%s" % [
-			worms_alive, c_tot, armor_str, roundi(noise_m), decoy_line
-		]
-	elif campaign_mode == CampaignRules.MODE_FREEROAM:
-		status_row = "Секторы: 6/6 · Долина чиста 100%% · Броня: %s" % armor_str
+		_mission_label.text = "%s\nКампания пройдена (100%%)" % title
 	else:
-		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]
-	_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, status_row]
+		var detail := _mission_progress_detail(campaign_mode, mission_no, worms_alive, worms_total, extra)
+		if detail.is_empty():
+			_mission_label.text = "%s\nЦель: %s" % [title, objective]
+		else:
+			_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, detail]
+
 	if _bomb_bar != null:
 		var placing := campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_PLACING
 		_bomb_bar.visible = placing
 		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
 
-	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
 	var radio_body := String(extra.get("radio_body", ""))
 	var speaker_id := String(extra.get("radio_speaker", ""))
 	var speaker_title := String(extra.get("radio_speaker_title", ""))
@@ -1154,11 +1206,10 @@ func set_combat_status(
 	if defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
 		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
-		var defeat_title := "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
-		_notice_label.text = "%s — %s для рестарта зоны · [Esc] — меню" % [defeat_title, restart_btn]
+		_notice_label.text = "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
 	elif victory and campaign_mode == CampaignRules.MODE_ACTIVE:
 		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! [Enter] — цель на радаре · [Esc] — меню"
+		_notice_label.text = "МИССИЯ ВЫПОЛНЕНА!"
 	elif radio_body.is_empty() and not notice.is_empty():
 		_notice_label.add_theme_color_override("font_color", _speaker_id_color(speaker_id))
 		_notice_label.text = notice
@@ -1166,6 +1217,17 @@ func set_combat_status(
 		_notice_label.text = ""
 
 	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device, float(extra.get("radar_jam", 0.0)))
+
+	var ctx_code := String(extra.get("context_prompt", ""))
+	var ctx_msg := _format_context_prompt(ctx_code, device)
+	if _context_panel != null and _context_label != null:
+		var dialog_up := _dialog_panel != null and _dialog_panel.visible
+		if _context_center != null:
+			_context_center.offset_top = -236.0 if dialog_up else -84.0
+			_context_center.offset_bottom = -194.0 if dialog_up else -28.0
+		var show_ctx := not ctx_msg.is_empty() and (not dialog_up or ctx_code != "transit_route")
+		_context_label.text = ctx_msg
+		_context_panel.visible = show_ctx
 
 
 func _update_dialog_panel(
@@ -1288,88 +1350,3 @@ func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -
 			_reticle.marker_text = "ПОДЪЕДЬ (<= %d м)" % int(LockRules.ACQUIRE_RANGE)
 
 	_reticle.queue_redraw()
-
-
-func _discover_sensors() -> void:
-	if DirAccess.dir_exists_absolute("/sys/class/drm"):
-		for d in DirAccess.get_directories_at("/sys/class/drm"):
-			if not d.begins_with("card") or d.contains("-"):
-				continue
-			var busy := "/sys/class/drm/%s/device/gpu_busy_percent" % d
-			if not FileAccess.file_exists(busy):
-				continue
-			_busy_path = busy
-			var hwmon_dir := "/sys/class/drm/%s/device/hwmon" % d
-			if DirAccess.dir_exists_absolute(hwmon_dir):
-				for h in DirAccess.get_directories_at(hwmon_dir):
-					var tp := "%s/%s/temp1_input" % [hwmon_dir, h]
-					if FileAccess.file_exists(tp):
-						_temp_path = tp
-						break
-			break
-
-	if DirAccess.dir_exists_absolute("/proc/self/fdinfo"):
-		for fn in DirAccess.get_files_at("/proc/self/fdinfo"):
-			var p := "/proc/self/fdinfo/" + fn
-			if _read_fdinfo_gfx_ns(p) >= 0:
-				_gfx_fdinfo_path = p
-				break
-
-
-func _sample_proc_gfx() -> void:
-	if _gfx_fdinfo_path.is_empty():
-		return
-	var cur_ns := _read_fdinfo_gfx_ns(_gfx_fdinfo_path)
-	var cur_usec := Time.get_ticks_usec()
-	if cur_ns >= 0 and _prev_gfx_ns >= 0 and cur_usec > _prev_time_usec:
-		var dt_ns := float(cur_usec - _prev_time_usec) * 1000.0
-		_proc_gfx_pct = clampi(roundi(float(cur_ns - _prev_gfx_ns) * 100.0 / dt_ns), 0, 100)
-	_prev_gfx_ns = cur_ns
-	_prev_time_usec = cur_usec
-
-
-func _refresh() -> void:
-	var fps := roundi(Engine.get_frames_per_second())
-
-	var gpu_str := "—"
-	if not _busy_path.is_empty():
-		var raw_busy := _read_sysfs_line(_busy_path)
-		if raw_busy.is_valid_int():
-			gpu_str = "%d%%" % raw_busy.to_int()
-			if _proc_gfx_pct >= 0:
-				gpu_str += " (игра %d%%)" % _proc_gfx_pct
-
-	var temp_str := "—"
-	if not _temp_path.is_empty():
-		var raw_temp := _read_sysfs_line(_temp_path)
-		if raw_temp.is_valid_int():
-			temp_str = "%d °C" % roundi(float(raw_temp.to_int()) / 1000.0)
-
-	_label.text = "FPS: %d\nGPU: %s\nТемп: %s" % [fps, gpu_str, temp_str]
-
-
-func _read_sysfs_line(path: String) -> String:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return ""
-	var line := f.get_line().strip_edges()
-	f.close()
-	return line
-
-
-func _read_fdinfo_gfx_ns(path: String) -> int:
-	var f := FileAccess.open(path, FileAccess.READ)
-	if f == null:
-		return -1
-	var res := -1
-	while not f.eof_reached():
-		var line := f.get_line()
-		if line.begins_with("drm-engine-gfx:"):
-			var parts := line.split(":", false)
-			if parts.size() >= 2:
-				var num_str := parts[1].strip_edges().split(" ")[0]
-				if num_str.is_valid_int():
-					res = num_str.to_int()
-			break
-	f.close()
-	return res

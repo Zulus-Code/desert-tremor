@@ -688,7 +688,44 @@ func update(
 		"cleanup_remaining": campaign.cleanup_remaining if campaign != null else 0,
 		"cleanup_total": CampaignRules.CLEANUP_TOTAL,
 		"campaign_won": campaign != null and campaign.campaign_won,
+		"context_prompt": _context_prompt_code(buggy_pos, speed, bomb_st, campaign),
 	}
+
+
+func _context_prompt_code(
+	buggy_pos: Vector3,
+	speed: float,
+	bomb_st: String,
+	campaign: CampaignRules
+) -> String:
+	if _outro_active:
+		return "skip_outro"
+	if failed:
+		return "restart"
+	if bomb_st == BombRules.STATE_PLACING:
+		return "placing_bomb"
+	if _is_in_unplanted_bomb_zone(buggy_pos):
+		return "stop_to_plant" if absf(speed) > BombRules.SAFE_SPEED else "place_bomb"
+	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
+		return "transit_route"
+	return ""
+
+
+func _is_in_unplanted_bomb_zone(buggy_pos: Vector3) -> bool:
+	if not active or completed or failed:
+		return false
+	if _mission_no == 2:
+		return String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _cave_zone_pos) <= BombRules.ZONE_RADIUS
+	if _mission_no == 4:
+		for i in _m4_bombs.size():
+			if i >= _m4_bomb_positions.size():
+				continue
+			if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _m4_bomb_positions[i]) <= BombRules.ZONE_RADIUS:
+				return true
+		return false
+	if _mission_no == 6 and _m6_stage == BossRules.STAGE_BOMB:
+		return String(_m6_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _m6_bomb_pos) <= BombRules.ZONE_RADIUS
+	return false
 
 
 func get_bump_positions() -> Dictionary:
