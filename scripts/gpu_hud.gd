@@ -5,8 +5,8 @@ extends CanvasLayer
 signal dialog_skip_requested
 
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  M — карта  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  LB — карта  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  G — приманка  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  M — карта  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  D↓ — приманка  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  LB — карта  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
 const PORTRAIT_PATHS := {
 	"rhonda": "res://assets/portraits/rhonda.png",
 	"earl": "res://assets/portraits/earl.png",
@@ -337,6 +337,20 @@ class _WorldMapCanvas extends Control:
 			draw_line(pm, tm, Color(col.r, col.g, col.b, 0.45), 1.6)
 			if int(m.get("priority", 0)) == 0:
 				draw_arc(tm, 8.0, 0.0, TAU, 20, col, 1.8)
+
+		var decoys: Array = map_state.get("decoys", [])
+		for d_item in decoys:
+			if not (d_item is Dictionary):
+				continue
+			var dd := d_item as Dictionary
+			var d_pos := dd.get("pos", Vector3.ZERO) as Vector3
+			var dm := _to_canvas(Vector2(d_pos.x, d_pos.z), origin, map_size, half_w)
+			var d_col := Color(0.24, 0.96, 0.90, 0.95)
+			var d_pulse := 6.0 + 4.0 * fposmod(pulse_time * 1.4, 1.0)
+			draw_arc(dm, d_pulse, 0.0, TAU, 20, Color(d_col.r, d_col.g, d_col.b, 0.72), 1.5)
+			draw_circle(dm, 3.8, d_col)
+			if font != null:
+				draw_string(font, dm + Vector2(7.0, 4.0), "ПРИМАНКА", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, d_col)
 
 		var hdg_rad := deg_to_rad(float(map_state.get("player_heading_deg", 0.0)))
 		var fwd := Vector2(sin(hdg_rad), -cos(hdg_rad))
@@ -1038,10 +1052,14 @@ func set_combat_status(
 		var wave_num := int(extra.get("wave_num", 1))
 		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
 		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
+	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
+	var decoy_active := bool(extra.get("decoy_active", false))
+	var decoy_btn := "D↓" if device == "gamepad" else "G"
+	var decoy_line := "\nПриманка: АКТИВНА" if decoy_active else ("\nПриманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "\nПриманка [%s]: ГОТОВА" % decoy_btn)
 	var status_row := ""
 	if campaign_mode == CampaignRules.MODE_ACTIVE:
-		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s" % [
-			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, bomb_line, station_line
+		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s%s" % [
+			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, decoy_line, bomb_line, station_line
 		]
 	else:
 		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]

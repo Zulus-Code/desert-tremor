@@ -56,6 +56,8 @@ const M4_WALL_PILLARS: Array[Array] = [
 ]
 const MAX_ACID_SPIT_FX := 6
 const MAX_ACID_POOL_FX := 8
+const DECOY_MODEL_PATH := "res://assets/models/vibro_decoy.glb"
+const MAX_ACTIVE_DECOYS := 2
 
 const SPEAKER_PROFILES := {
 	"rhonda": {"name": "РОНДА", "role": "Сейсмолог PSS"},
@@ -65,12 +67,12 @@ const SPEAKER_PROFILES := {
 }
 
 const DIALOG_CAMPAIGN_DISPATCH: Array[Array] = [
-	["earl", "Прогрел турбину и протянул турель, Барсук. Старик ещё побегает — только в песках зря газ не топи, сам знаешь, что там под дюнами."],
+	["earl", "Прогрел турбину, протянул турель и поставил кассету вибро-приманок [G], Барсук. Старик ещё побегает — в песках зря газ не топи, сам знаешь, кто там под дюнами."],
 	["rhonda", "Без шуток: с ранчо Вэла только что сорвался звонок. За ночь пропала половина стада, а наш сейсмограф зашкаливает. Выезжай к северным воротам!"],
 ]
 const DIALOG_M1_START: Array[Array] = [
 	["val", "Наконец-то PSS! Глянь на забор — дубовые столбы будто перекусили. А в пастбище севернее зияет чёртова воронка!"],
-	["rhonda", "Под песком три крупных сигнала — это грабоиды. Выманивай их шумом, уходи рывком [Shift] от атаки и бей турелью в раскрытую пасть!"],
+	["rhonda", "Под песком три крупных сигнала — это грабоиды. Сбрасывай вибро-колышек [G], чтобы отвлечь тварь на сторону, или выманивай на рывке [Shift] под турель!"],
 	["val", "И ещё… прямо у края воронки торчит какая-то жёлтая тренога с мигалкой. Я такой дряни на своей земле не ставил!"],
 ]
 const DIALOG_M1_TO_M2: Array[Array] = [
@@ -198,6 +200,10 @@ var _acid_pools: Array[Dictionary] = []
 var _acid_spit_fx: Array[MeshInstance3D] = []
 var _acid_pool_fx: Array[MeshInstance3D] = []
 var _acid_pool_sfx_timer := 0.0
+var _decoys: Array[Dictionary] = []
+var _decoy_cooldown := 0.0
+var _decoy_seq := 0
+var _decoy_nodes: Array[Dictionary] = []
 
 
 func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
@@ -333,6 +339,10 @@ func cleanup() -> void:
 	_acid_spit_fx.clear()
 	_acid_pool_fx.clear()
 	_acid_pool_sfx_timer = 0.0
+	_decoys.clear()
+	_decoy_cooldown = 0.0
+	_decoy_seq = 0
+	_decoy_nodes.clear()
 	_radio_queue.clear()
 	_radio_text = ""
 	_radio_speaker = ""
@@ -412,11 +422,13 @@ func update(
 			activate_zone(act_no, campaign)
 		if bool(step_events.get("garage_repaired", false)):
 			player_hp = _max_hp(campaign)
+			_decoy_cooldown = 0.0
 			_queue_dialog_beat(DIALOG_GARAGE_REPAIR, RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.20, 0.35, 0.16)
 
 	_update_hub_and_scars_visuals(campaign)
+	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
 
 	var noise := WormRules.noise_radius(speed, boosting)
 	var bump_positions: Dictionary = {}
@@ -437,6 +449,7 @@ func update(
 	_update_worm_headings()
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
 	_sync_m4_acid_fx()
+	_sync_decoy_fx()
 
 	var alive_count := _count_alive_worms()
 	if active:
@@ -515,6 +528,10 @@ func update(
 		"wave_total": StationRules.WAVE_SIZES.size(),
 		"radar_upgrade": m3_done,
 		"armor_upgrade": m4_done,
+		"decoys": _decoys,
+		"decoy_cooldown": _decoy_cooldown,
+		"decoy_max_cooldown": WormRules.DECOY_COOLDOWN,
+		"decoy_active": not _decoys.is_empty(),
 		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
 	}
 
@@ -611,6 +628,7 @@ func _make_map_state(
 		"m4_blockade_open": m4_done,
 		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
 		"m4_bombs": nav_payload["m4_list"],
+		"decoys": _decoys,
 		"nav_markers": nav_payload["nav_markers"],
 		"sector_title": _hud_title(campaign),
 		"objective": objective_str,
@@ -639,6 +657,7 @@ func _init_shared_roots(track: DesertTrack, world_parent: Node3D) -> void:
 
 	_build_worm_visuals()
 	_build_acid_fx()
+	_build_decoy_fx()
 	_build_garage_repair_ring()
 
 
@@ -694,6 +713,9 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_elapsed = 0.0
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
+	_decoys.clear()
+	_decoy_cooldown = 0.0
+	_sync_decoy_fx()
 	if not is_retry:
 		_radio_queue.clear()
 
@@ -787,7 +809,10 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	worms.clear()
 	_acid_spits.clear()
 	_acid_pools.clear()
+	_decoys.clear()
+	_decoy_cooldown = 0.0
 	_sync_m4_acid_fx()
+	_sync_decoy_fx()
 
 	if finished_no == 4 and campaign.has_armor_upgrade():
 		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
@@ -815,7 +840,10 @@ func _hide_all_worms() -> void:
 		vis.visible = false
 	_acid_spits.clear()
 	_acid_pools.clear()
+	_decoys.clear()
+	_decoy_cooldown = 0.0
 	_sync_m4_acid_fx()
+	_sync_decoy_fx()
 
 
 func _step_standard_worms(
@@ -834,9 +862,11 @@ func _step_standard_worms(
 		"speed": speed,
 		"boosting": boosting,
 		"noise_radius": noise,
+		"on_rock": _mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
+		"decoys": _decoys,
 	}
 	for i in worms.size():
-		var next_w := WormRules.step_worm(worms[i], player_state, delta, rock_check)
+		var next_w := WormRules.step_worm(worms[i], player_state, delta, rock_check, _decoys)
 		if not completed and bool(next_w.get("just_attacked", false)):
 			var atk: Dictionary = next_w.get("last_attack", {})
 			if String(atk.get("kind", "bite")) == "acid_spit":
@@ -847,6 +877,7 @@ func _step_standard_worms(
 			elif bool(atk.get("hit", false)):
 				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
 				just_hit = true
+			_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
 		worms[i] = next_w
 	return just_hit
 
@@ -858,7 +889,7 @@ func _sync_worm_visuals(delta: float, buggy_pos: Vector3, bump_positions: Dictio
 			var w_cur: Dictionary = worms[i]
 			var wid := String(w_cur.get("id", ""))
 			var w_pos := w_cur.get("pos", Vector3.ZERO) as Vector3
-			var face_dir := _worm_face_dir(wid, w_pos, buggy_pos)
+			var face_dir := (w_cur.get("target_pos", buggy_pos) as Vector3 - w_pos) if bool(w_cur.get("targeting_decoy", false)) else _worm_face_dir(wid, w_pos, buggy_pos)
 			_visuals[i].update(w_cur, delta, face_dir)
 			bump_positions[wid] = _visuals[i].get_bump_world_position()
 		else:
@@ -1400,8 +1431,8 @@ func _sync_m4_acid_fx() -> void:
 			var pool := _acid_pools[i]
 			var pc := pool.get("pos", Vector3.ZERO) as Vector3
 			var pr := float(pool.get("radius", WormRules.ACID_SPLASH_RADIUS))
-			var dur := maxf(float(pool.get("duration", WormRules.ACID_POOL_DURATION)), 0.1)
-			var frac := clampf(float(pool.get("remaining", dur)) / dur, 0.0, 1.0)
+			var dur := maxf(float(pool.get("max_life", pool.get("duration", WormRules.ACID_POOL_DURATION))), 0.1)
+			var frac := clampf(float(pool.get("life", pool.get("remaining", dur))) / dur, 0.0, 1.0)
 			pfx.visible = true
 			pfx.global_position = Vector3(pc.x, _sample_y(pc.x, pc.z) + 0.06, pc.z)
 			pfx.scale = Vector3(pr, 1.0, pr)
@@ -1412,6 +1443,121 @@ func _sync_m4_acid_fx() -> void:
 				pmat.emission_energy_multiplier = 1.8 * fade
 		else:
 			pfx.visible = false
+
+
+func _step_decoys_logic(
+	delta: float,
+	buggy_pos: Vector3,
+	buggy_fwd: Vector3,
+	input: InputController
+) -> void:
+	_decoy_cooldown = maxf(0.0, _decoy_cooldown - delta)
+	if active and not failed and not completed and input != null and input.decoy_pressed and _decoy_cooldown <= 0.0:
+		var fwd2 := Vector2(buggy_fwd.x, buggy_fwd.z)
+		var land_raw := WormRules.compute_decoy_throw_pos(buggy_pos, fwd2)
+		var landing := Vector3(land_raw.x, _sample_y(land_raw.x, land_raw.z), land_raw.z)
+		var launch := buggy_pos + Vector3(0.0, 1.15, 0.0)
+		_decoy_seq += 1
+		if _decoys.size() >= MAX_ACTIVE_DECOYS:
+			_decoys.pop_front()
+		_decoys.append(WormRules.make_decoy("decoy_%d" % _decoy_seq, landing, launch))
+		_decoy_cooldown = WormRules.DECOY_COOLDOWN
+		input.rumble(0.25, 0.45, 0.16)
+	_decoys = WormRules.step_decoys(_decoys, delta)
+
+
+func _consume_decoy_ids(consumed_ids: Array) -> void:
+	if consumed_ids.is_empty():
+		return
+	for did_var: Variant in consumed_ids:
+		var did := String(did_var)
+		for i in _decoys.size():
+			if String(_decoys[i].get("id", "")) == did:
+				_decoys[i]["destroyed"] = true
+	_decoys = WormRules.step_decoys(_decoys, 0.0)
+
+
+func _build_decoy_fx() -> void:
+	var packed := load(DECOY_MODEL_PATH) as PackedScene
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.85
+	ring_mesh.outer_radius = 1.0
+	ring_mesh.rings = 24
+	ring_mesh.ring_segments = 6
+
+	for i in MAX_ACTIVE_DECOYS:
+		var slot := Node3D.new()
+		slot.name = "VibroDecoySlot_%d" % i
+		slot.visible = false
+		_worms_root.add_child(slot)
+
+		var body: Node3D = null
+		if packed != null:
+			body = packed.instantiate() as Node3D
+			body.scale = Vector3.ONE * 1.35
+			for node in body.find_children("*", "MeshInstance3D", true, false):
+				var mi := node as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+				if mi.mesh != null:
+					for s in mi.mesh.get_surface_count():
+						var mat := mi.get_active_material(s)
+						if mat is BaseMaterial3D:
+							(mat as BaseMaterial3D).vertex_color_use_as_albedo = true
+			slot.add_child(body)
+
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.24, 0.96, 0.90, 0.78)
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.24, 0.96, 0.90)
+		rmat.emission_energy_multiplier = 2.0
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+		var ring := MeshInstance3D.new()
+		ring.name = "DecoyPulseRing"
+		ring.mesh = ring_mesh
+		ring.material_override = rmat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.position = Vector3(0.0, 0.10, 0.0)
+		slot.add_child(ring)
+
+		_decoy_nodes.append({
+			"slot": slot,
+			"body": body,
+			"ring": ring,
+			"ring_mat": rmat,
+		})
+
+
+func _sync_decoy_fx() -> void:
+	for i in _decoy_nodes.size():
+		var entry := _decoy_nodes[i]
+		var slot := entry.get("slot", null) as Node3D
+		if slot == null:
+			continue
+		if i < _decoys.size():
+			var d := _decoys[i]
+			var pos := d.get("pos", Vector3.ZERO) as Vector3
+			var landed := float(d.get("flight_t", 0.0)) <= 0.0
+			slot.visible = true
+			slot.global_position = pos
+			var body := entry.get("body", null) as Node3D
+			if body != null:
+				body.position.y = 0.06 * absf(sin(_elapsed * 14.0)) if landed else 0.0
+			var ring := entry.get("ring", null) as MeshInstance3D
+			var rmat := entry.get("ring_mat", null) as StandardMaterial3D
+			if ring != null:
+				ring.visible = landed
+				if landed:
+					var cyc := fposmod(_elapsed * 1.25 + float(i) * 0.4, 1.0)
+					var r_sc := lerpf(0.8, 6.2, cyc)
+					ring.scale = Vector3(r_sc, 0.16, r_sc)
+					if rmat != null:
+						rmat.albedo_color.a = (1.0 - cyc) * 0.78
+						rmat.emission_energy_multiplier = (1.0 - cyc) * 2.2
+		else:
+			slot.visible = false
 
 
 func _apply_player_damage(
@@ -1492,7 +1638,7 @@ func _step_mission3(
 		var target_kind := StationRules.pick_target(w_pos, buggy_pos, _station_door_pos)
 		if String(w.get("phase", "")) == WormRules.PHASE_DORMANT:
 			w["phase"] = WormRules.PHASE_APPROACH
-		if target_kind == StationRules.TARGET_STATION and String(w.get("phase", "")) == WormRules.PHASE_APPROACH:
+		if target_kind == StationRules.TARGET_STATION and not bool(w.get("targeting_decoy", false)) and String(w.get("phase", "")) == WormRules.PHASE_APPROACH:
 			w["target_pos"] = _station_door_pos
 
 		var target_pos := _station_door_pos if target_kind == StationRules.TARGET_STATION else buggy_pos
@@ -1500,13 +1646,15 @@ func _step_mission3(
 			"pos": target_pos,
 			"speed": 0.0,
 			"noise_radius": 30.0,
+			"decoys": _decoys,
 		}
-		var next_w := WormRules.step_worm(w, target_state, delta)
-		if target_kind == StationRules.TARGET_PLAYER and bool(next_w.get("just_attacked", false)):
+		var next_w := WormRules.step_worm(w, target_state, delta, Callable(), _decoys)
+		if bool(next_w.get("just_attacked", false)):
 			var atk: Dictionary = next_w.get("last_attack", {})
-			if bool(atk.get("hit", false)):
+			if target_kind == StationRules.TARGET_PLAYER and bool(atk.get("hit", false)):
 				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
 				player_hit = true
+			_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
 		worms[i] = next_w
 		if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
 			alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)

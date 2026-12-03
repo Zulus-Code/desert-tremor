@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_retreat_and_cycle_back()
 	_test_radar_angles_and_filtering()
 	_test_rock_impassable_and_spitter_acid()
+	_test_decoy_diverts_worm_and_opens_window()
 
 	if _failures == 0:
 		print("ALL WORM RULE TESTS PASSED")
@@ -259,3 +260,34 @@ func _test_rock_impassable_and_spitter_acid() -> void:
 	_check(float(tick["pool_damage"]) > 0.0, "standing in acid pool deals DPS")
 	var expired := WormRules.step_acid_pools(tick["pools"] as Array[Dictionary], Vector3.ZERO, WormRules.ACID_POOL_DURATION)
 	_check((expired["pools"] as Array).is_empty(), "acid pool clears after duration")
+
+
+func _test_decoy_diverts_worm_and_opens_window() -> void:
+	# Throw decoy forward from buggy -> lands after flight arc and expires cleanly.
+	var throw_pos := WormRules.compute_decoy_throw_pos(Vector3.ZERO, Vector2(1.0, 0.0), 12.0)
+	_check(is_equal_approx(throw_pos.x, 12.0) and is_equal_approx(throw_pos.z, 0.0), "decoy throw target projects along buggy forward XZ")
+
+	var decoys: Array[Dictionary] = [WormRules.make_decoy("d0", Vector3(22.0, 0.0, 0.0), Vector3.ZERO)]
+	_check(float(decoys[0]["flight_t"]) > 0.0, "launched decoy begins in flight arc")
+	decoys = WormRules.step_decoys(decoys, WormRules.DECOY_FLIGHT_SEC + 0.05)
+	_check(decoys.size() == 1 and float(decoys[0]["flight_t"]) <= 0.0, "decoy lands cleanly after flight duration")
+
+	# Quiet or cruising buggy near West (-15, 0) while landed decoy thumps at East (22, 0): worm near (25, 0) chooses decoy over buggy.
+	var quiet_buggy := {"pos": Vector3(-18.0, 0.0, 0.0), "speed": 2.0, "boosting": false}
+	var w := {"id": "w_decoy", "pos": Vector3(26.0, 0.0, 0.0), "phase": WormRules.PHASE_DORMANT, "hp": 100.0}
+	w = WormRules.step_worm(w, quiet_buggy, 0.1, Callable(), decoys)
+	_check(w["phase"] == WormRules.PHASE_APPROACH or w["phase"] == WormRules.PHASE_ATTACK, "worm wakes up to landed decoy vibration")
+	_check(bool(w.get("targeting_decoy", false)), "worm prioritizes louder decoy thumper over distant buggy")
+
+	# Worm reaches decoy, telegraphs bite on decoy, does NOT hurt distant quiet buggy, consumes decoy, and stays vulnerable!
+	var step_count := 0
+	while w["phase"] != WormRules.PHASE_VULNERABLE and step_count < 30:
+		w = WormRules.step_worm(w, quiet_buggy, 0.2, Callable(), decoys)
+		step_count += 1
+	_check(w["phase"] == WormRules.PHASE_VULNERABLE and bool(w["just_attacked"]), "worm erupts at decoy and opens vulnerable window")
+	var atk: Dictionary = w["last_attack"]
+	_check(not bool(atk["hit"]), "decoy bite deals zero damage to distant quiet buggy")
+	_check((atk.get("consumed_decoy_ids", []) as Array).has("d0"), "bite on decoy marks decoy consumed")
+
+	decoys = WormRules.step_decoys(decoys, WormRules.DECOY_DURATION + 0.1)
+	_check(decoys.is_empty(), "decoy despawns after duration expires")

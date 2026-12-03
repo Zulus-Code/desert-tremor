@@ -23,6 +23,7 @@ var menu_confirm_pressed := false
 var menu_move_y := 0
 var next_mission_pressed := false
 var map_toggle_pressed := false
+var decoy_pressed := false
 
 var camera_stick := Vector2.ZERO
 var mouse_orbit_delta := Vector2.ZERO
@@ -133,6 +134,7 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 	var k_q := _key_just(KEY_Q)
 	var k_tab := _key_just(KEY_TAB)
 	var k_m := _key_just(KEY_M)
+	var k_g := _key_just(KEY_G)
 
 	var j_start := use_pad and _joy_just(_pad_id, JOY_BUTTON_START)
 	var j_a := use_pad and _joy_just(_pad_id, JOY_BUTTON_A)
@@ -192,12 +194,14 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 		lock_pressed = false
 		confirm_pressed = false
 		use_pressed = false
+		decoy_pressed = false
 	else:
 		fire_held = raw_fire
 		use_held = raw_use_held
 		lock_pressed = k_f or rmb_just or j_a
 		confirm_pressed = lock_pressed or k_enter or k_space or j_start
 		use_pressed = k_e or j_x
+		decoy_pressed = k_g or j_down
 
 	boost_held = (
 		Input.is_key_pressed(KEY_SHIFT)
@@ -216,6 +220,7 @@ func suppress_combat_until_release() -> void:
 	lock_pressed = false
 	confirm_pressed = false
 	use_pressed = false
+	decoy_pressed = false
 
 
 func rumble(weak: float, strong: float, duration: float) -> void:
