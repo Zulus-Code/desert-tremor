@@ -2,9 +2,17 @@ class_name GpuHud
 extends CanvasLayer
 ## Minimalist HUD: top-right GPU metrics and bottom-left driving telemetry/control hints.
 
+signal dialog_skip_requested
+
 const UPDATE_INTERVAL := 0.5
-const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F / ПКМ — захват  ·  ЛКМ / Пробел — огонь  ·  E — заряд  ·  Backspace — рестарт  ·  Esc — меню"
-const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  Back — рестарт  ·  Start — меню"
+const HINTS_KBM := "WASD — езда  ·  Shift — рывок  ·  F/ПКМ — захват  ·  ЛКМ/Пробел — огонь  ·  E — заряд  ·  Q/Tab — далее  ·  Backspace — рестарт  ·  Esc — меню"
+const HINTS_PAD := "LS — руль  ·  RT/LT — газ/тормоз  ·  RB — рывок  ·  A — захват  ·  Y — огонь  ·  X — заряд  ·  B — далее  ·  Back — рестарт  ·  Start — меню"
+const PORTRAIT_PATHS := {
+	"rhonda": "res://assets/portraits/rhonda.png",
+	"earl": "res://assets/portraits/earl.png",
+	"val": "res://assets/portraits/val.png",
+	"tech": "res://assets/portraits/tech.png",
+}
 
 var _label: Label
 var _mission_box: VBoxContainer
@@ -17,6 +25,19 @@ var _drive_label: Label
 var _hint_label: Label
 var _reticle: _ReticleOverlay
 var _radar: _RadarWidget
+
+var _dialog_panel: PanelContainer
+var _dialog_style: StyleBoxFlat
+var _portrait_frame: PanelContainer
+var _portrait_style: StyleBoxFlat
+var _portrait_rect: TextureRect
+var _dialog_speaker_lbl: Label
+var _dialog_queue_lbl: Label
+var _dialog_body_lbl: Label
+var _dialog_timer_bar: ProgressBar
+var _dialog_timer_fill: StyleBoxFlat
+var _dialog_next_btn: Button
+var _portraits: Dictionary = {}
 
 var _busy_path := ""
 var _temp_path := ""
@@ -145,10 +166,20 @@ class _RadarWidget extends Control:
 
 func _ready() -> void:
 	layer = 10
+	_load_portraits()
 	_build_ui()
 	_discover_sensors()
 	_sample_proc_gfx()
 	_refresh()
+
+
+func _load_portraits() -> void:
+	for sp_id: String in PORTRAIT_PATHS.keys():
+		var path := String(PORTRAIT_PATHS[sp_id])
+		if ResourceLoader.exists(path):
+			var tex := load(path) as Texture2D
+			if tex != null:
+				_portraits[sp_id] = tex
 
 
 func _process(delta: float) -> void:
@@ -280,10 +311,12 @@ func _build_ui() -> void:
 
 	_hint_label = Label.new()
 	_hint_label.name = "HintLabel"
-	_hint_label.add_theme_font_size_override("font_size", 15)
+	_hint_label.add_theme_font_size_override("font_size", 13)
 	_hint_label.add_theme_color_override("font_color", Color(0.88, 0.86, 0.80))
 	_hint_label.text = HINTS_KBM
 	hint_panel.add_child(_hint_label)
+
+	_build_dialog_box()
 
 	_radar = _RadarWidget.new()
 	_radar.name = "SeismicRadar"
@@ -329,10 +362,161 @@ func set_menu_mode(menu_open: bool) -> void:
 	if _drive_box != null:
 		_drive_box.visible = not menu_open
 	if menu_open:
+		if _dialog_panel != null:
+			_dialog_panel.visible = false
 		set_radar_visible(false)
 		if _reticle != null:
 			_reticle.has_marker = false
 			_reticle.queue_redraw()
+
+
+func is_dialog_pointer_blocked() -> bool:
+	if _dialog_panel == null or not _dialog_panel.visible:
+		return false
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	return _dialog_panel.get_global_rect().has_point(vp.get_mouse_position())
+
+
+func _build_dialog_box() -> void:
+	_dialog_style = StyleBoxFlat.new()
+	_dialog_style.bg_color = Color(0.05, 0.06, 0.09, 0.92)
+	_dialog_style.border_color = Color(0.48, 0.92, 0.90, 0.88)
+	_dialog_style.set_border_width_all(2)
+	_dialog_style.set_corner_radius_all(8)
+	_dialog_style.content_margin_left = 12
+	_dialog_style.content_margin_right = 12
+	_dialog_style.content_margin_top = 10
+	_dialog_style.content_margin_bottom = 10
+
+	_dialog_panel = PanelContainer.new()
+	_dialog_panel.name = "DialogPanel"
+	_dialog_panel.anchor_left = 0.5
+	_dialog_panel.anchor_right = 0.5
+	_dialog_panel.anchor_top = 1.0
+	_dialog_panel.anchor_bottom = 1.0
+	_dialog_panel.offset_left = -340.0
+	_dialog_panel.offset_right = 340.0
+	_dialog_panel.offset_top = -186.0
+	_dialog_panel.offset_bottom = -64.0
+	_dialog_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_dialog_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_dialog_panel.custom_minimum_size = Vector2(680.0, 114.0)
+	_dialog_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_dialog_panel.visible = false
+	_dialog_panel.add_theme_stylebox_override("panel", _dialog_style)
+	add_child(_dialog_panel)
+
+	var hbox := HBoxContainer.new()
+	hbox.name = "DialogRow"
+	hbox.add_theme_constant_override("separation", 12)
+	_dialog_panel.add_child(hbox)
+
+	_portrait_style = StyleBoxFlat.new()
+	_portrait_style.bg_color = Color(0.09, 0.12, 0.16, 1.0)
+	_portrait_style.border_color = Color(0.48, 0.92, 0.90, 0.85)
+	_portrait_style.set_border_width_all(2)
+	_portrait_style.set_corner_radius_all(6)
+	_portrait_style.content_margin_left = 2
+	_portrait_style.content_margin_right = 2
+	_portrait_style.content_margin_top = 2
+	_portrait_style.content_margin_bottom = 2
+
+	_portrait_frame = PanelContainer.new()
+	_portrait_frame.name = "PortraitFrame"
+	_portrait_frame.custom_minimum_size = Vector2(88.0, 88.0)
+	_portrait_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_portrait_frame.add_theme_stylebox_override("panel", _portrait_style)
+	hbox.add_child(_portrait_frame)
+
+	_portrait_rect = TextureRect.new()
+	_portrait_rect.name = "PortraitTexture"
+	_portrait_rect.custom_minimum_size = Vector2(82.0, 82.0)
+	_portrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_portrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_portrait_frame.add_child(_portrait_rect)
+
+	var mid := VBoxContainer.new()
+	mid.name = "DialogTextCol"
+	mid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mid.add_theme_constant_override("separation", 5)
+	hbox.add_child(mid)
+
+	var hdr := HBoxContainer.new()
+	hdr.name = "DialogHeader"
+	mid.add_child(hdr)
+
+	_dialog_speaker_lbl = Label.new()
+	_dialog_speaker_lbl.name = "SpeakerLabel"
+	_dialog_speaker_lbl.add_theme_font_size_override("font_size", 15)
+	_dialog_speaker_lbl.add_theme_color_override("font_color", Color(0.48, 0.92, 0.90))
+	hdr.add_child(_dialog_speaker_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(spacer)
+
+	_dialog_queue_lbl = Label.new()
+	_dialog_queue_lbl.name = "QueueLabel"
+	_dialog_queue_lbl.add_theme_font_size_override("font_size", 12)
+	_dialog_queue_lbl.add_theme_color_override("font_color", Color(0.76, 0.78, 0.82))
+	hdr.add_child(_dialog_queue_lbl)
+
+	_dialog_body_lbl = Label.new()
+	_dialog_body_lbl.name = "DialogBody"
+	_dialog_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dialog_body_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dialog_body_lbl.add_theme_font_size_override("font_size", 16)
+	_dialog_body_lbl.add_theme_color_override("font_color", Color(0.96, 0.95, 0.91))
+	_dialog_body_lbl.add_theme_constant_override("line_spacing", 2)
+	mid.add_child(_dialog_body_lbl)
+
+	_dialog_timer_bar = ProgressBar.new()
+	_dialog_timer_bar.name = "DialogTimerBar"
+	_dialog_timer_bar.min_value = 0.0
+	_dialog_timer_bar.max_value = 1.0
+	_dialog_timer_bar.value = 1.0
+	_dialog_timer_bar.show_percentage = false
+	_dialog_timer_bar.custom_minimum_size = Vector2(0.0, 3.0)
+	var t_bg := StyleBoxFlat.new()
+	t_bg.bg_color = Color(0.14, 0.16, 0.20, 0.90)
+	_dialog_timer_fill = StyleBoxFlat.new()
+	_dialog_timer_fill.bg_color = Color(0.48, 0.92, 0.90, 0.92)
+	_dialog_timer_bar.add_theme_stylebox_override("background", t_bg)
+	_dialog_timer_bar.add_theme_stylebox_override("fill", _dialog_timer_fill)
+	mid.add_child(_dialog_timer_bar)
+
+	var btn_box := VBoxContainer.new()
+	btn_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_child(btn_box)
+
+	var btn_normal := StyleBoxFlat.new()
+	btn_normal.bg_color = Color(0.12, 0.15, 0.20, 0.95)
+	btn_normal.border_color = Color(1.0, 0.80, 0.34, 0.65)
+	btn_normal.set_border_width_all(1)
+	btn_normal.set_corner_radius_all(6)
+	btn_normal.content_margin_left = 10
+	btn_normal.content_margin_right = 10
+	btn_normal.content_margin_top = 8
+	btn_normal.content_margin_bottom = 8
+	var btn_hover := btn_normal.duplicate() as StyleBoxFlat
+	btn_hover.bg_color = Color(0.22, 0.24, 0.28, 0.98)
+	btn_hover.border_color = Color(1.0, 0.84, 0.38, 1.0)
+
+	_dialog_next_btn = Button.new()
+	_dialog_next_btn.name = "DialogNextButton"
+	_dialog_next_btn.text = "Далее →\n[Q / Tab]"
+	_dialog_next_btn.focus_mode = Control.FOCUS_NONE
+	_dialog_next_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_dialog_next_btn.custom_minimum_size = Vector2(96.0, 62.0)
+	_dialog_next_btn.add_theme_font_size_override("font_size", 14)
+	_dialog_next_btn.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	_dialog_next_btn.add_theme_stylebox_override("normal", btn_normal)
+	_dialog_next_btn.add_theme_stylebox_override("hover", btn_hover)
+	_dialog_next_btn.add_theme_stylebox_override("pressed", btn_hover)
+	_dialog_next_btn.pressed.connect(func() -> void: dialog_skip_requested.emit())
+	btn_box.add_child(_dialog_next_btn)
 
 
 func set_drive_status(
@@ -403,6 +587,12 @@ func set_combat_status(
 		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
 
 	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
+	var radio_body := String(extra.get("radio_body", ""))
+	var speaker_id := String(extra.get("radio_speaker", ""))
+	var speaker_title := String(extra.get("radio_speaker_title", ""))
+	var radio_progress := float(extra.get("radio_progress", 0.0))
+	var queue_rem := int(extra.get("radio_queue_remaining", 0))
+
 	if defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
 		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
@@ -410,21 +600,62 @@ func set_combat_status(
 		_notice_label.text = "%s — %s для рестарта зоны · [Esc] — меню" % [defeat_title, restart_btn]
 	elif victory and campaign_mode == CampaignRules.MODE_ACTIVE:
 		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		_notice_label.text = notice if not notice.is_empty() else "МИССИЯ ВЫПОЛНЕНА! [Enter] — цель на радаре · [Esc] — меню"
-	else:
-		_notice_label.add_theme_color_override("font_color", _radio_speaker_color(notice))
+		_notice_label.text = "МИССИЯ ВЫПОЛНЕНА! [Enter] — цель на радаре · [Esc] — меню"
+	elif radio_body.is_empty() and not notice.is_empty():
+		_notice_label.add_theme_color_override("font_color", _speaker_id_color(speaker_id))
 		_notice_label.text = notice
+	else:
+		_notice_label.text = ""
+
+	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device)
 
 
-func _radio_speaker_color(notice: String) -> Color:
-	if notice.begins_with("Ронда:"):
-		return Color(0.48, 0.92, 0.90)
-	if notice.begins_with("Вэл:"):
+func _update_dialog_panel(
+	speaker_id: String,
+	speaker_title: String,
+	body: String,
+	progress: float,
+	queue_rem: int,
+	device: String
+) -> void:
+	if _dialog_panel == null:
+		return
+	if body.is_empty():
+		_dialog_panel.visible = false
+		return
+
+	_dialog_panel.visible = true
+	var col := _speaker_id_color(speaker_id)
+	if _dialog_style != null:
+		_dialog_style.border_color = Color(col.r, col.g, col.b, 0.88)
+	if _portrait_style != null:
+		_portrait_style.border_color = Color(col.r, col.g, col.b, 0.85)
+	if _dialog_timer_fill != null:
+		_dialog_timer_fill.bg_color = Color(col.r, col.g, col.b, 0.92)
+	if _dialog_speaker_lbl != null:
+		_dialog_speaker_lbl.text = speaker_title if not speaker_title.is_empty() else "РАЦИЯ PSS"
+		_dialog_speaker_lbl.add_theme_color_override("font_color", col)
+	if _dialog_queue_lbl != null:
+		_dialog_queue_lbl.text = "Ещё %d репл." % queue_rem if queue_rem > 0 else "РАЦИЯ PSS"
+	if _dialog_body_lbl != null:
+		_dialog_body_lbl.text = body
+	if _dialog_timer_bar != null:
+		_dialog_timer_bar.value = clampf(progress, 0.0, 1.0)
+	if _portrait_rect != null:
+		_portrait_rect.texture = _portraits.get(speaker_id, null) as Texture2D
+	if _dialog_next_btn != null:
+		_dialog_next_btn.text = "Далее →\n[B]" if device == "gamepad" else "Далее →\n[Q / Tab]"
+
+
+func _speaker_id_color(speaker_id: String) -> Color:
+	if speaker_id == "rhonda":
+		return Color(0.45, 0.92, 0.90)
+	if speaker_id == "val":
 		return Color(1.0, 0.80, 0.36)
-	if notice.begins_with("Эрл:"):
+	if speaker_id == "earl":
 		return Color(1.0, 0.60, 0.30)
-	if notice.begins_with("Техник:"):
-		return Color(0.62, 0.86, 1.0)
+	if speaker_id == "tech":
+		return Color(0.56, 0.84, 1.0)
 	return Color(1.0, 0.76, 0.32)
 
 

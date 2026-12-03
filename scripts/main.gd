@@ -6,7 +6,6 @@ const TRACK_BOUNDARY := 172.0
 const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
 const MAX_REVERSE := -10.0
-const MAX_STEER_DEG := 25.0
 const BOOST_COOLDOWN := 2.5
 const BOOST_DURATION := 0.7
 const BOOST_IMPULSE := 16.0
@@ -31,8 +30,10 @@ var _sun: DirectionalLight3D
 
 var _pos := Vector3.ZERO
 var _yaw := 0.0
+var _yaw_vel := 0.0
 var _speed := 0.0
 var _steer_deg := 0.0
+var _collided_last := false
 var _wheel_spin_angle := 0.0
 var _boost_cd := 0.0
 var _boost_active := 0.0
@@ -150,7 +151,14 @@ func _build_camera() -> void:
 func _build_hud() -> void:
 	hud = GpuHud.new()
 	hud.name = "GpuHud"
+	hud.dialog_skip_requested.connect(_on_dialog_skip_requested)
 	add_child(hud)
+
+
+func _on_dialog_skip_requested() -> void:
+	if mission != null:
+		mission.advance_radio()
+	input.suppress_combat_until_release()
 
 
 func _build_combat_and_mission() -> void:
@@ -242,8 +250,10 @@ func _reset_buggy() -> void:
 func _place_buggy_at(sp: Vector2, yaw: float) -> void:
 	_pos = Vector3(sp.x, track.sample_height(sp.x, sp.y), sp.y)
 	_yaw = yaw
+	_yaw_vel = 0.0
 	_speed = 0.0
 	_steer_deg = 0.0
+	_collided_last = false
 	_boost_cd = 0.0
 	_boost_active = 0.0
 	_cam_shake = 0.0
@@ -289,6 +299,12 @@ func _process(delta: float) -> void:
 		_update_menu_backdrop(dt)
 		return
 
+	if hud != null and hud.is_dialog_pointer_blocked() and input.fire_held:
+		input.suppress_combat_until_release()
+
+	if input.skip_dialog_pressed and mission != null:
+		mission.advance_radio()
+
 	if input.next_mission_pressed and mission != null:
 		mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
 
@@ -319,10 +335,21 @@ func _process(delta: float) -> void:
 		_update_driving(dt, on_track)
 
 	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
-	var col_res := CollisionRules.resolve_buggy_collisions(_pos, _speed, fwd_xz, track.get_driving_colliders())
+	var col_res := CollisionRules.resolve_buggy_collisions(
+		_pos,
+		_speed,
+		fwd_xz,
+		track.get_driving_colliders(),
+		CollisionRules.BUGGY_RADIUS,
+		input.steer
+	)
 	_pos = col_res["pos"] as Vector3
 	_speed = float(col_res["speed"])
-	if bool(col_res["hit"]):
+	_collided_last = bool(col_res["hit"])
+	if _collided_last:
+		_yaw = wrapf(_yaw + float(col_res.get("yaw_deflect", 0.0)), -PI, PI)
+		if absf(input.steer) > 0.05 and absf(_speed) < 3.0:
+			_yaw_vel = lerpf(_yaw_vel, input.steer * 0.9, 0.30)
 		var imp := float(col_res["impact"])
 		if imp > 2.4:
 			_cam_shake = maxf(_cam_shake, clampf(imp * 0.025, 0.08, 0.28))
@@ -398,11 +425,7 @@ func _update_driving(dt: float, on_track: bool) -> void:
 	var throttle := input.throttle
 	var steer_input := input.steer
 
-	var speed_ratio := clampf(absf(_speed) / MAX_SPEED_TRACK, 0.0, 1.0)
-	var max_steer := lerpf(MAX_STEER_DEG, 15.0, speed_ratio * 0.72)
-	var target_steer := steer_input * max_steer
-	var steer_rate := 140.0 if absf(steer_input) > 0.01 else 185.0
-	_steer_deg = move_toward(_steer_deg, target_steer, steer_rate * dt)
+	_steer_deg = DrivingRules.step_steer_angle(_steer_deg, steer_input, _speed, dt)
 
 	var max_fwd := MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND
 	var boosting := _boost_active > 0.0
@@ -422,7 +445,7 @@ func _update_driving(dt: float, on_track: bool) -> void:
 		if _speed > 0.4:
 			_speed = move_toward(_speed, 0.0, 26.0 * rev * dt)
 		else:
-			_speed = maxf(_speed - 9.0 * rev * dt, MAX_REVERSE * rev)
+			_speed = maxf(_speed - 13.5 * rev * dt, MAX_REVERSE * rev)
 	else:
 		var drag := (3.2 if on_track else 5.5) * (0.3 if boosting else 1.0)
 		_speed = move_toward(_speed, 0.0, drag * dt)
@@ -431,9 +454,18 @@ func _update_driving(dt: float, on_track: bool) -> void:
 		_speed = move_toward(_speed, max_fwd, 8.0 * dt)
 
 	var steer_rad := deg_to_rad(_steer_deg)
-	var grip := 1.0 if on_track else 0.88
-	var yaw_rate := (_speed / maxf(rig.wheelbase, 0.5)) * tan(steer_rad) * grip
-	_yaw = wrapf(_yaw + yaw_rate * dt, -PI, PI)
+	_yaw_vel = DrivingRules.step_yaw_rate(
+		_yaw_vel,
+		_speed,
+		_steer_deg,
+		throttle,
+		steer_input,
+		rig.wheelbase,
+		on_track,
+		dt,
+		_collided_last
+	)
+	_yaw = wrapf(_yaw + _yaw_vel * dt, -PI, PI)
 
 	var forward := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	_pos += forward * (_speed * dt)

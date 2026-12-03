@@ -15,6 +15,7 @@ var lock_pressed := false
 var restart_pressed := false
 var confirm_pressed := false
 var use_pressed := false
+var skip_dialog_pressed := false
 
 var menu_pressed := false
 var menu_back_pressed := false
@@ -128,6 +129,8 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 	var k_f := _key_just(KEY_F)
 	var k_back := _key_just(KEY_BACKSPACE)
 	var k_e := _key_just(KEY_E)
+	var k_q := _key_just(KEY_Q)
+	var k_tab := _key_just(KEY_TAB)
 
 	var j_start := use_pad and _joy_just(_pad_id, JOY_BUTTON_START)
 	var j_a := use_pad and _joy_just(_pad_id, JOY_BUTTON_A)
@@ -141,6 +144,7 @@ func poll(dt: float = 1.0 / 60.0) -> void:
 	menu_back_pressed = k_esc or j_b
 	menu_confirm_pressed = k_enter or k_space or j_a or j_start
 	next_mission_pressed = k_enter
+	skip_dialog_pressed = k_q or k_tab or j_b
 
 	var stick_dir := 0
 	if use_pad:

@@ -3,6 +3,8 @@ extends RefCounted
 ## Pure 2D XZ solid prop colliders (circles + oriented boxes) and buggy bump/slide resolution.
 
 const BUGGY_RADIUS := 1.15
+const CLEARANCE_EPS := 0.025
+const MAX_YAW_DEFLECT_RAD := 0.14
 
 
 static func make_circle(cx: float, cz: float, radius: float, is_mission: bool = false, zone_id: int = 0) -> Dictionary:
@@ -51,14 +53,18 @@ static func resolve_buggy_collisions(
 	speed: float,
 	fwd_xz: Vector2,
 	colliders: Array[Dictionary],
-	buggy_radius: float = BUGGY_RADIUS
+	buggy_radius: float = BUGGY_RADIUS,
+	steer_input: float = 0.0
 ) -> Dictionary:
 	var px := pos.x
 	var pz := pos.z
 	var hit := false
 	var max_into_speed := 0.0
-	var vel_xz := fwd_xz.normalized() * speed if fwd_xz.length_squared() > 1e-6 else Vector2.ZERO
+	var norm_fwd := fwd_xz.normalized() if fwd_xz.length_squared() > 1e-6 else Vector2(0.0, -1.0)
+	var vel_xz := norm_fwd * speed
 	var cur_speed := speed
+	var total_yaw_deflect := 0.0
+	var last_normal := Vector2.ZERO
 
 	for _pass in 2:
 		var any_pass := false
@@ -68,19 +74,43 @@ static func resolve_buggy_collisions(
 				continue
 			hit = true
 			any_pass = true
-			px += float(push["px"])
-			pz += float(push["pz"])
 			var n := Vector2(float(push["nx"]), float(push["nz"]))
+			last_normal = n
+			px += float(push["px"]) + n.x * CLEARANCE_EPS
+			pz += float(push["pz"]) + n.y * CLEARANCE_EPS
+
 			var into := -vel_xz.dot(n)
 			if into > 0.0:
 				max_into_speed = maxf(max_into_speed, into)
-				# Remove velocity component pushing into wall, preserve tangential speed for smooth wall slide.
-				vel_xz += n * into
-				var fwd_dot := vel_xz.dot(fwd_xz)
-				# Damp residual speed smoothly on hard head-on impact, keep momentum on grazing slide.
+				var tangent := vel_xz + n * into
 				var head_on := clampf(into / maxf(absf(cur_speed), 0.1), 0.0, 1.0)
-				cur_speed = fwd_dot * lerpf(0.95, 0.25, head_on)
-				vel_xz = fwd_xz * cur_speed
+
+				# Glancing hits preserve speed and gently deflect nose along the obstacle tangent so the buggy glides free.
+				var t_dir := _pick_tangent_dir(tangent, n, norm_fwd, steer_input)
+				if t_dir.length_squared() > 1e-6:
+					var fwd_angle := atan2(-norm_fwd.x, -norm_fwd.y)
+					var tang_angle := atan2(-t_dir.x, -t_dir.y)
+					var angle_diff := wrapf(tang_angle - fwd_angle, -PI, PI)
+					if absf(angle_diff) < PI * 0.46 or absf(steer_input) > 0.05:
+						var align_strength := (1.0 - head_on * 0.55) * 0.32 if absf(angle_diff) < PI * 0.46 else 0.16
+						var step_deflect := clampf(angle_diff * align_strength, -MAX_YAW_DEFLECT_RAD, MAX_YAW_DEFLECT_RAD)
+						total_yaw_deflect += step_deflect
+
+					# Add mild tangential slide step when grazing or steering off an obstacle.
+					var slide_dist := clampf(tangent.length() * 0.012, 0.0, 0.18)
+					if head_on > 0.75 and absf(steer_input) > 0.05:
+						slide_dist = maxf(slide_dist, 0.06)
+					px += t_dir.x * slide_dist
+					pz += t_dir.y * slide_dist
+
+				var tang_speed := tangent.length()
+				if head_on >= 0.94:
+					cur_speed = tangent.dot(norm_fwd) * 0.16
+				else:
+					var wall_keep := lerpf(0.98, 0.72, head_on)
+					var spd_sign := -1.0 if cur_speed < 0.0 else 1.0
+					cur_speed = spd_sign * tang_speed * wall_keep
+				vel_xz = norm_fwd * cur_speed
 		if not any_pass:
 			break
 
@@ -89,7 +119,26 @@ static func resolve_buggy_collisions(
 		"speed": cur_speed,
 		"hit": hit,
 		"impact": max_into_speed,
+		"yaw_deflect": clampf(total_yaw_deflect, -MAX_YAW_DEFLECT_RAD, MAX_YAW_DEFLECT_RAD),
+		"normal": last_normal,
 	}
+
+
+static func _pick_tangent_dir(
+	tangent_vel: Vector2,
+	normal: Vector2,
+	fwd_xz: Vector2,
+	steer_input: float
+) -> Vector2:
+	if tangent_vel.length_squared() > 0.25:
+		return tangent_vel.normalized()
+	var tang_a := Vector2(-normal.y, normal.x)
+	var tang_b := -tang_a
+	if absf(steer_input) > 0.05:
+		var left_xz := Vector2(-fwd_xz.y, fwd_xz.x) * -1.0
+		var desired := left_xz * signf(steer_input)
+		return tang_a if tang_a.dot(desired) >= tang_b.dot(desired) else tang_b
+	return tang_a if tang_a.dot(fwd_xz) >= tang_b.dot(fwd_xz) else tang_b
 
 
 static func _push_out_xz(px: float, pz: float, r: float, col: Dictionary) -> Dictionary:

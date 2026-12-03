@@ -14,6 +14,7 @@ func _init() -> void:
 	_test_obb_rotation_and_sliding()
 	_test_corner_multi_pass_separation()
 	_test_zone_collider_filtering()
+	_test_angled_deflection_and_unstick_slide()
 	if _fails == 0:
 		print("ALL COLLISION RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -71,3 +72,20 @@ func _test_zone_collider_filtering() -> void:
 	var kept := CollisionRules.filter_out_zone(cols, 2)
 	_check(kept.size() == 2, "filter_out_zone removes only target zone colliders")
 	_check(int(kept[0]["zone_id"]) == 0 and int(kept[1]["zone_id"]) == 1, "filter_out_zone preserves base and other zone colliders")
+
+
+func _test_angled_deflection_and_unstick_slide() -> void:
+	# Approach circular boulder at ~35 deg offset -> should deflect yaw smoothly along tangent and preserve speed.
+	var cols: Array[Dictionary] = [CollisionRules.make_circle(1.3, -10.0, 1.5)]
+	var pos := Vector3(0.0, 0.0, -8.2)
+	var res := CollisionRules.resolve_buggy_collisions(pos, 14.0, Vector2(0.0, -1.0), cols)
+	_check(bool(res["hit"]), "angled boulder impact detected")
+	_check(float(res["yaw_deflect"]) > 0.02, "angled impact deflects nose left away from boulder center")
+	_check(float(res["speed"]) > 4.0, "angled glance preserves rolling speed for slide-out")
+
+	# Head-on contact with active left steering slides left along tangent instead of gluing in place.
+	var head_cols: Array[Dictionary] = [CollisionRules.make_circle(0.0, -10.0, 1.5)]
+	var head_res := CollisionRules.resolve_buggy_collisions(Vector3(0.0, 0.0, -8.0), 4.0, Vector2(0.0, -1.0), head_cols, CollisionRules.BUGGY_RADIUS, 1.0)
+	_check(bool(head_res["hit"]), "head-on contact registered")
+	var slid := head_res["pos"] as Vector3
+	_check(absf(slid.x) > 0.02 and absf(float(head_res["yaw_deflect"])) > 0.01, "steering at head-on obstacle slides and turns free")
