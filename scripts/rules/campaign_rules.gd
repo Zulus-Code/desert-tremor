@@ -15,6 +15,9 @@ var is_debug_teleport := false
 var completed_zones: Dictionary = {}
 var built_zones: Dictionary = {}
 var garage_repair_ready := false
+var freeroam_contract: Dictionary = {}
+var freeroam_contracts_done := 0
+var freeroam_contract_active := false
 
 
 func start_campaign() -> Dictionary:
@@ -23,6 +26,9 @@ func start_campaign() -> Dictionary:
 	is_debug_teleport = false
 	completed_zones.clear()
 	garage_repair_ready = false
+	freeroam_contract.clear()
+	freeroam_contracts_done = 0
+	freeroam_contract_active = false
 	var cfg := WorldRules.get_zone_config(1)
 	return {
 		"mode": mode,
@@ -42,6 +48,9 @@ func start_debug_mission(mission_no: int) -> Dictionary:
 	for prev_no in range(1, target):
 		completed_zones[prev_no] = true
 	garage_repair_ready = false
+	freeroam_contract.clear()
+	freeroam_contracts_done = 0
+	freeroam_contract_active = false
 	var cfg := WorldRules.get_zone_config(target)
 	return {
 		"mode": mode,
@@ -94,11 +103,21 @@ func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> 
 	var preload_list := zones_to_preload(pos_xz)
 	var activated_no := 0
 	var repaired := false
+	var activated_contract: Dictionary = {}
 
 	if mode == MODE_TRANSIT and WorldRules.is_in_zone_trigger(target_mission_no, pos_xz):
 		mode = MODE_ACTIVE
 		activated_no = target_mission_no
-	elif (mode == MODE_TRANSIT or mode == MODE_FREEROAM) and garage_repair_ready:
+	elif mode == MODE_FREEROAM and not freeroam_contract_active:
+		if freeroam_contract.is_empty():
+			freeroam_contract = generate_freeroam_contract(freeroam_contracts_done)
+		var c_xz := freeroam_contract.get("center_xz", Vector2.ZERO) as Vector2
+		var c_rad := float(freeroam_contract.get("trigger_radius", 26.0))
+		if pos_xz.distance_to(c_xz) <= c_rad:
+			freeroam_contract_active = true
+			activated_contract = freeroam_contract.duplicate()
+
+	if (mode == MODE_TRANSIT or mode == MODE_FREEROAM) and garage_repair_ready:
 		if player_hp < max_hp - 0.1 and WorldRules.is_in_garage_pad(pos_xz):
 			garage_repair_ready = false
 			repaired = true
@@ -106,6 +125,7 @@ func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> 
 	return {
 		"preload_zones": preload_list,
 		"activated_mission": activated_no,
+		"activated_contract": activated_contract,
 		"garage_repaired": repaired,
 		"mode": mode,
 		"target_mission_no": target_mission_no,
@@ -127,11 +147,38 @@ func complete_active_mission() -> Dictionary:
 			"freeroam": false,
 		}
 	mode = MODE_FREEROAM
+	freeroam_contract_active = false
+	freeroam_contract = generate_freeroam_contract(freeroam_contracts_done)
 	return {
 		"completed_mission_no": finished,
 		"next_mission_no": 0,
 		"freeroam": true,
 	}
+
+
+static func generate_freeroam_contract(index: int) -> Dictionary:
+	var sector_no := (index % 5) + 1
+	var cfg := WorldRules.get_zone_config(sector_no)
+	var is_acid := (sector_no == 4) or (index % 3 == 2)
+	var count := 2 if is_acid else 3
+	return {
+		"index": index,
+		"sector_no": sector_no,
+		"sector": String(cfg["sector"]),
+		"kind": "acid" if is_acid else "pack",
+		"worm_count": count,
+		"title": "Контракт #%d: %s" % [index + 1, String(cfg["sector"])],
+		"center_xz": cfg["waypoint_xz"] as Vector2,
+		"trigger_radius": 26.0,
+	}
+
+
+func complete_freeroam_contract() -> Dictionary:
+	freeroam_contracts_done += 1
+	freeroam_contract_active = false
+	garage_repair_ready = true
+	freeroam_contract = generate_freeroam_contract(freeroam_contracts_done)
+	return freeroam_contract
 
 
 func restart_checkpoint() -> Dictionary:
@@ -163,18 +210,19 @@ func get_transit_waypoint(pos_xz: Vector2, fwd_xz: Vector2) -> Dictionary:
 			"kind": "zone",
 		}
 	if mode == MODE_FREEROAM:
-		var next_no := mini(WorldRules.PLAYABLE_MISSION_COUNT + 1, WorldRules.TOTAL_ZONE_COUNT)
-		var next_cfg := WorldRules.get_zone_config(next_no)
-		var next_wp := next_cfg["waypoint_xz"] as Vector2
-		var bd_next := WorldRules.bearing_and_distance(pos_xz, fwd_xz, next_wp)
+		if freeroam_contract.is_empty():
+			freeroam_contract = generate_freeroam_contract(freeroam_contracts_done)
+		var c_wp := freeroam_contract["center_xz"] as Vector2
+		var c_bd := WorldRules.bearing_and_distance(pos_xz, fwd_xz, c_wp)
 		return {
 			"active": true,
-			"mission_no": next_no,
-			"title": String(next_cfg["title"]),
-			"sector": String(next_cfg["sector"]),
-			"world_xz": next_wp,
-			"angle_deg": float(bd_next["angle_deg"]),
-			"distance": float(bd_next["distance"]),
-			"kind": "sector_teaser",
+			"mission_no": int(freeroam_contract["sector_no"]),
+			"title": String(freeroam_contract["title"]),
+			"sector": String(freeroam_contract["sector"]),
+			"world_xz": c_wp,
+			"angle_deg": float(c_bd["angle_deg"]),
+			"distance": float(c_bd["distance"]),
+			"kind": "contract",
+			"contract_active": freeroam_contract_active,
 		}
 	return {"active": false}

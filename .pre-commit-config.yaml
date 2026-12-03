@@ -151,6 +151,17 @@ repos:
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
+      - id: boss-rule-tests
+        name: Headless boss rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_boss_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
       - id: gdlint
         name: GDScript lint (gdtoolkit)
         language: system
@@ -308,5 +319,16 @@ repos:
         pass_filenames: false
         entry: >-
           bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_mine_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: boss-rule-tests-push
+        name: Headless boss rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_boss_rules.gd 2>&1);
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'

@@ -53,6 +53,7 @@ var _prev_gfx_ns := -1
 var _prev_time_usec := 0
 var _accum := 0.0
 var _proc_gfx_pct := -1
+var _outro_hud_hidden := false
 
 
 class _ReticleOverlay extends Control:
@@ -270,6 +271,11 @@ class _WorldMapCanvas extends Control:
 			draw_line(b_center + Vector2(b_half_w * 0.45, 0.0), b_center + Vector2(b_half_w, 0.0), b_col, 2.5)
 		else:
 			draw_line(b_center + Vector2(-b_half_w, 0.0), b_center + Vector2(b_half_w, 0.0), b_col, 4.0)
+
+		var q_pos := _to_canvas(BossRules.QUARRY_CENTER_XZ, origin, map_size, half_w)
+		var q_done := bool((map_state.get("completed_zones", {}) as Dictionary).get(6, false))
+		var q_col := Color(0.45, 0.72, 0.50, 0.72) if q_done else Color(0.95, 0.28, 0.18, 0.88)
+		draw_arc(q_pos, 10.0, 0.0, TAU, 16, q_col, 1.6)
 
 		var target_no := int(map_state.get("target_mission_no", 1))
 		if target_no == 4 and String(map_state.get("campaign_mode", "")) == CampaignRules.MODE_ACTIVE:
@@ -657,7 +663,7 @@ func _build_ui() -> void:
 func set_radar(pings: Array, max_range: float, waypoint: Dictionary = {}, jam_level: float = 0.0) -> void:
 	if _radar == null:
 		return
-	_radar.visible = true
+	_radar.visible = not _outro_hud_hidden
 	_radar.pings = pings
 	_radar.waypoint = waypoint
 	_radar.max_range = maxf(max_range, 1.0)
@@ -721,7 +727,7 @@ func set_compass_and_map(
 	backdrop: Dictionary
 ) -> void:
 	if _compass != null and _compass_panel != null:
-		_compass_panel.visible = true
+		_compass_panel.visible = not _outro_hud_hidden
 		_compass.heading_deg = heading_deg
 		_compass.markers = nav_markers
 		_compass.queue_redraw()
@@ -1043,6 +1049,14 @@ func set_combat_status(
 ) -> void:
 	if _mission_label == null:
 		return
+	var is_outro := bool(extra.get("outro_active", false))
+	_outro_hud_hidden = is_outro
+	if _compass_panel != null:
+		_compass_panel.visible = not is_outro
+	if _drive_box != null:
+		_drive_box.visible = not is_outro
+	if _radar != null and is_outro:
+		_radar.visible = false
 	if _mission_panel != null:
 		_mission_panel.visible = true
 	var max_hp := maxf(float(extra.get("player_max_hp", 100.0)), 1.0)
@@ -1082,14 +1096,45 @@ func set_combat_status(
 			var g_max := maxf(float(extra.get("m5_generator_max_hp", MineRules.GENERATOR_HP)), 1.0)
 			var g_pct := clampi(roundi((g_hp / g_max) * 100.0), 0, 100)
 			station_line = "\nГенератор: %d%% · ПОМЕХИ" % g_pct
+	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 6:
+		var m6_st := String(extra.get("m6_stage", BossRules.STAGE_GUARDS))
+		if m6_st == BossRules.STAGE_GUARDS:
+			station_line = "\nСтража логова: волна %d/%d" % [
+				int(extra.get("m6_guard_wave", 1)),
+				int(extra.get("m6_guard_waves_total", BossRules.GUARD_WAVE_SIZES.size())),
+			]
+		elif m6_st == BossRules.STAGE_BOSS:
+			var b_hp := float(extra.get("m6_boss_hp", BossRules.BOSS_HP))
+			var b_max := maxf(float(extra.get("m6_boss_max_hp", BossRules.BOSS_HP)), 1.0)
+			var b_pct := clampi(roundi((b_hp / b_max) * 100.0), 0, 100)
+			var alert := String(extra.get("m6_boss_alert", "listening"))
+			var alert_ru := "ТИШИНА (НЕ СЛЫШИТ)"
+			if alert == "exposed":
+				alert_ru = "ПАСТЬ ОТКРЫТА — БЕЙ!"
+			elif alert == "hunting_decoy":
+				alert_ru = "ИДЁТ НА ПРИМАНКУ!"
+			elif alert == "hunting_noise":
+				alert_ru = "ОХОТИТСЯ НА ШУМ"
+			station_line = "\nСлепой роющий: %d%% · %s" % [b_pct, alert_ru]
+		else:
+			station_line = "\nЛогово открыто · %s" % ("ЗАРЯД ВЗВЕДЁН" if bomb_state == BombRules.STATE_ARMED else "ЗАЛОЖИ ЗАРЯД [E]")
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
 	var decoy_active := bool(extra.get("decoy_active", false))
 	var decoy_btn := "D↓" if device == "gamepad" else "G"
 	var decoy_line := "\nПриманка: АКТИВНА" if decoy_active else ("\nПриманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "\nПриманка [%s]: ГОТОВА" % decoy_btn)
 	var status_row := ""
-	if campaign_mode == CampaignRules.MODE_ACTIVE:
+	if is_outro:
+		status_row = "Кампания пройдена · [Enter] — пропустить облёт"
+	elif campaign_mode == CampaignRules.MODE_ACTIVE:
 		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s%s" % [
 			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, decoy_line, bomb_line, station_line
+		]
+	elif campaign_mode == CampaignRules.MODE_FREEROAM:
+		var c_done := int(extra.get("freeroam_contracts_done", 0))
+		var c_act := bool(extra.get("freeroam_contract_active", false))
+		var pat_st := "В БОЮ (%d)" % worms_alive if c_act else "В ПУТИ"
+		status_row = "Контракты: %d · %s · Броня: %s · Шум: %d м%s" % [
+			c_done, pat_st, armor_str, roundi(noise_m), decoy_line
 		]
 	else:
 		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]
@@ -1180,6 +1225,10 @@ func _speaker_id_color(speaker_id: String) -> Color:
 
 func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -> void:
 	if _reticle == null or camera == null:
+		return
+	if _outro_hud_hidden:
+		_reticle.has_marker = false
+		_reticle.queue_redraw()
 		return
 	var locked: Dictionary = weapon_info.get("locked_target", {})
 	var hover: Dictionary = weapon_info.get("hover_target", {})

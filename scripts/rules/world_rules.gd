@@ -3,7 +3,7 @@ extends RefCounted
 ## Pure spatial zone table, rocky terrain masks, unified sun-arc atmospheres, and bearing math.
 
 const HUB_ZONE_ID := 0
-const PLAYABLE_MISSION_COUNT := 5
+const PLAYABLE_MISSION_COUNT := 6
 const TOTAL_ZONE_COUNT := 6
 
 const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
@@ -57,8 +57,9 @@ static func terrain_zone_rockiness(x: float, z: float) -> float:
 	var sw_corridor := _point_segment_dist(Vector2(x, z), Vector2(-44.0, 62.0), Vector2(-56.0, 34.0))
 	var sw_basin := Vector2(x + 62.0, z - 60.0).length()
 	var sw_ridge := 1.0 - smoothstep(10.0, 32.0, minf(sw_corridor, sw_basin))
+	var quarry := 1.0 - smoothstep(14.0, 34.0, Vector2(x + 78.0, z - 10.0).length())
 	var rim := smoothstep(124.0, 165.0, Vector2(x, z).length())
-	return clampf(maxf(maxf(canyon * 0.92, nw_mesa * 0.78), maxf(sw_ridge * 0.62, rim)), 0.0, 1.0)
+	return clampf(maxf(maxf(canyon * 0.92, nw_mesa * 0.78), maxf(maxf(sw_ridge * 0.62, quarry * 0.68), rim)), 0.0, 1.0)
 
 
 static func get_m4_rock_shelves() -> Array[Dictionary]:
@@ -183,13 +184,13 @@ static func get_zone_config(mission_no: int) -> Dictionary:
 		6:
 			return {
 				"zone_id": 6,
-				"implemented": false,
+				"implemented": true,
 				"title": "Охота на матку",
 				"sector": "Западный карьер",
 				"spawn_pos": Vector2(-40.0, 12.0),
 				"spawn_yaw": facing_yaw(Vector2(-40.0, 12.0), Vector2(-78.0, 10.0)),
 				"trigger_center": Vector2(-78.0, 10.0),
-				"trigger_radius": 34.0,
+				"trigger_radius": 40.0,
 				"build_radius": 120.0,
 				"waypoint_xz": Vector2(-78.0, 10.0),
 				"checkpoint_xz": Vector2(-40.0, 12.0),
@@ -240,7 +241,8 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": Vector2(-48.0, -42.0), "radius": 28.0},
 		{"pos": Vector2(-48.0, -64.0), "radius": 14.0},
 		{"pos": Vector2(-63.0, -46.0), "radius": 12.0},
-		{"pos": Vector2(-78.0, 10.0), "radius": 18.0},
+		{"pos": Vector2(-40.0, 12.0), "radius": 14.0},
+		{"pos": Vector2(-78.0, 10.0), "radius": 28.0},
 	]
 
 

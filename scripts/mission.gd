@@ -140,6 +140,22 @@ const DIALOG_M5_VICTORY: Array[Array] = [
 	["rhonda", "Эфир полностью чист! Глубинный сонар поймал чудовищный инфразвуковой сигнал на западе — там Матка всего выводка в старом карьере."],
 	["earl", "С обломков генератора я снял бронебойные заряды и форсажный клапан: урон турели x2.0, а рывок [Shift] откатывается на 25% быстрее! Выдвигайся на финал!"],
 ]
+const DIALOG_M6_START: Array[Array] = [
+	["rhonda", "Западный карьер. Перед логовом кружит стража — три волны грабоидов и плюющихся тварей. Сначала зачисти периметр!"],
+	["earl", "Матка под землёй слепа, но чует каждый оборот двигателя. Как вылезет — береги броню и держи под рукой вибро-приманку [G]!"],
+]
+const DIALOG_M6_BOSS: Array[Array] = [
+	["rhonda", "Вся стража легла — сонар гудит, на поверхность идёт Слепой роющий! Сбрось газ до тишины, и она потеряет тебя!"],
+	["earl", "Приманить её проще всего вибро-колышком [G]: пока грызёт ловушку, пасть раскрыта три секунды — бей всем стволом!"],
+]
+const DIALOG_M6_BOMB: Array[Array] = [
+	["rhonda", "Матка добита! Ставь термобарический заряд [E] прямо у входа в логово и рви на восток к выходу из карьера!"],
+]
+const DIALOG_M6_FINALE: Array[Array] = [
+	["val", "Матка под обвалами, долина Перфекшн наконец может вздохнуть спокойно. Спасибо вам, ребята!"],
+	["rhonda", "Все шесть секторов зачищены, сонар чист впервые за месяцы. Запись «ГеоТек» уже у федерального маршала."],
+	["earl", "Багги остаётся на ходу — свободный патруль открыт, на карте и компасе будут всплывать новые контракты зачистки. ([Enter] — пропуск облёта)"],
+]
 const DIALOG_GARAGE_REPAIR: Array[Array] = [
 	["earl", "Заскочил вовремя: протянул подвеску, заварил пробоины и долил масла. Броня 100% — удачной охоты!"],
 ]
@@ -246,6 +262,27 @@ var _m5_blast_dust: GPUParticles3D
 var _m5_flash_tween: Tween
 var _m5_turret_targets: Array[Dictionary] = []
 
+var _m6_root: Node3D
+var _m6_stage := BossRules.STAGE_GUARDS
+var _m6_guard_state: Dictionary = BossRules.make_guard_state()
+var _m6_boss_alert := "listening"
+var _m6_boss_hp := BossRules.BOSS_HP
+var _m6_nest_pos := Vector3.ZERO
+var _m6_bomb_pos := Vector3.ZERO
+var _m6_nest_mesh: MeshInstance3D
+var _m6_nest_collapsed: MeshInstance3D
+var _m6_nest_light: OmniLight3D
+var _m6_bomb_zone_ring: MeshInstance3D
+var _m6_bomb_mesh: MeshInstance3D
+var _m6_bomb_mat: StandardMaterial3D
+var _m6_bomb: Dictionary = BombRules.make_bomb()
+var _m6_crater_ring: MeshInstance3D
+var _m6_blast_light: OmniLight3D
+var _m6_blast_dust: GPUParticles3D
+var _m6_flash_tween: Tween
+var _outro_active := false
+var _outro_timer := 0.0
+
 
 func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
 	cleanup()
@@ -284,7 +321,9 @@ func ensure_zone_built(zone_no: int, campaign: CampaignRules) -> void:
 	_zones_container.add_child(zroot)
 	_zone_roots[zone_no] = zroot
 
-	if zone_no == 5:
+	if zone_no == 6:
+		_build_mission6(zroot)
+	elif zone_no == 5:
 		_build_mission5(zroot)
 	elif zone_no == 4:
 		_build_mission4(zroot)
@@ -314,6 +353,8 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	player_hp = _max_hp(campaign)
 	failed = false
 	completed = false
+	_outro_active = false
+	_outro_timer = 0.0
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
 	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
 	_radio_queue.clear()
@@ -322,11 +363,27 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_radio_body = ""
 	_radio_timer = 0.0
 	_radio_duration = RADIO_LINE_DURATION
+	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
+		campaign.freeroam_contract_active = false
+		_hide_all_worms()
+		worms.clear()
+		return
 	if active:
 		ensure_zone_built(_mission_no, campaign)
 		_reset_zone_gameplay(_mission_no, true)
 	else:
 		_hide_all_worms()
+
+
+func is_outro_active() -> bool:
+	return _outro_active
+
+
+func skip_outro() -> void:
+	if not _outro_active:
+		return
+	_outro_active = false
+	_outro_timer = BossRules.OUTRO_DURATION
 
 
 func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd: Vector3) -> void:
@@ -343,6 +400,8 @@ func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd
 	var body := ""
 	if String(wp.get("kind", "zone")) == "sector_teaser":
 		body = "Сектор «%s» (%d м) откроется в финальном выезде — глушилка снята, дорога на карьер открыта!" % [sector, dist]
+	elif String(wp.get("kind", "zone")) == "contract":
+		body = "Новый контракт патруля: %s (%s, %d м)." % [title, sector, dist]
 	else:
 		body = "Следующая цель уже на ободке радара: %s (%s, %d м)." % [title, sector, dist]
 	_radio_queue.clear()
@@ -364,7 +423,7 @@ func advance_radio() -> bool:
 
 
 func cleanup() -> void:
-	for tw: Tween in [_slab_tween, _flash_tween, _m4_barricade_tween, _m4_flash_tween, _m5_flash_tween]:
+	for tw: Tween in [_slab_tween, _flash_tween, _m4_barricade_tween, _m4_flash_tween, _m5_flash_tween, _m6_flash_tween]:
 		if tw != null and tw.is_valid():
 			tw.kill()
 	_slab_tween = null
@@ -372,6 +431,7 @@ func cleanup() -> void:
 	_m4_barricade_tween = null
 	_m4_flash_tween = null
 	_m5_flash_tween = null
+	_m6_flash_tween = null
 
 	worms.clear()
 	_visuals.clear()
@@ -438,6 +498,23 @@ func cleanup() -> void:
 	_m5_blast_light = null
 	_m5_blast_dust = null
 	_m5_turret_targets.clear()
+	_m6_root = null
+	_m6_stage = BossRules.STAGE_GUARDS
+	_m6_guard_state = BossRules.make_guard_state()
+	_m6_boss_alert = "listening"
+	_m6_boss_hp = BossRules.BOSS_HP
+	_m6_nest_mesh = null
+	_m6_nest_collapsed = null
+	_m6_nest_light = null
+	_m6_bomb_zone_ring = null
+	_m6_bomb_mesh = null
+	_m6_bomb_mat = null
+	_m6_bomb = BombRules.make_bomb()
+	_m6_crater_ring = null
+	_m6_blast_light = null
+	_m6_blast_dust = null
+	_outro_active = false
+	_outro_timer = 0.0
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -467,7 +544,7 @@ func update(
 
 	var max_hp := _max_hp(campaign)
 	var step_events := {}
-	if campaign != null:
+	if campaign != null and not _outro_active:
 		var pos2 := Vector2(buggy_pos.x, buggy_pos.z)
 		step_events = campaign.step_position(pos2, player_hp, max_hp)
 		for zno: int in step_events.get("preload_zones", []):
@@ -475,12 +552,20 @@ func update(
 		var act_no := int(step_events.get("activated_mission", 0))
 		if act_no > 0:
 			activate_zone(act_no, campaign)
+		var act_contract := step_events.get("activated_contract", {}) as Dictionary
+		if not act_contract.is_empty():
+			_spawn_freeroam_contract_worms(act_contract)
 		if bool(step_events.get("garage_repaired", false)):
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
 			_queue_dialog_beat(DIALOG_GARAGE_REPAIR, RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.20, 0.35, 0.16)
+
+	if _outro_active:
+		_outro_timer += delta
+		if _outro_timer >= BossRules.OUTRO_DURATION:
+			_outro_active = false
 
 	_update_hub_and_scars_visuals(campaign)
 	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
@@ -493,12 +578,20 @@ func update(
 	var just_completed_no := 0
 	_snapshot_worm_positions()
 
+	var freeroam_combat := not _outro_active and campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM and campaign.freeroam_contract_active
 	if active and not failed:
-		if _mission_no == 3:
+		if _mission_no == 6:
+			just_hit = _step_mission6_combat(delta, buggy_pos, speed, boosting, noise, input, campaign)
+		elif _mission_no == 3:
 			just_hit = _step_mission3(delta, buggy_pos, input, campaign)
 		else:
 			just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
-		if _mission_no == 4:
+		if _mission_no == 4 or _mission_no == 6 or not _acid_spits.is_empty() or not _acid_pools.is_empty():
+			if _step_m4_acid(delta, buggy_pos, input, campaign):
+				just_hit = true
+	elif freeroam_combat and not failed:
+		just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
+		if not _acid_spits.is_empty() or not _acid_pools.is_empty():
 			if _step_m4_acid(delta, buggy_pos, input, campaign):
 				just_hit = true
 
@@ -509,8 +602,15 @@ func update(
 	_step_sand_trails(delta)
 
 	var alive_count := _count_alive_worms()
-	if active:
-		if _mission_no == 5:
+	if freeroam_combat and not failed:
+		_step_freeroam_contract(alive_count, campaign, input)
+	elif active:
+		if _mission_no == 6:
+			var m6_res := _step_mission6_bomb(delta, buggy_pos, speed, input, campaign)
+			just_exploded = bool(m6_res["exploded"])
+			if bool(m6_res["blast_hit"]):
+				just_hit = true
+		elif _mission_no == 5:
 			var m5_res := _step_mission5(buggy_pos, alive_count, input, campaign)
 			just_exploded = bool(m5_res["exploded"])
 			if bool(m5_res["blast_hit"]):
@@ -545,7 +645,7 @@ func update(
 	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
 	var m5_done := (campaign != null and campaign.has_geotec_upgrade()) or (_mission_no == 5 and completed)
 	max_hp = _max_hp(campaign)
-	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String(_bomb.get("state", BombRules.STATE_IDLE))
+	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String((_m6_bomb if _mission_no == 6 else _bomb).get("state", BombRules.STATE_IDLE))
 	var nav_payload := _build_navigation_payload(buggy_pos2, buggy_fwd2, alive_count, bomb_st, max_hp, m4_done, waypoint, campaign)
 	var objective_str := _current_objective(alive_count, buggy_pos, campaign, waypoint)
 	var turret_targets := _build_turret_targets(bump_positions)
@@ -555,6 +655,7 @@ func update(
 	var sp_info: Dictionary = SPEAKER_PROFILES.get(_radio_speaker, {})
 	var sp_title := "%s · %s" % [String(sp_info.get("name", "")), String(sp_info.get("role", ""))] if not sp_info.is_empty() else ""
 	sp_title = MineRules.glitch_speaker_title(sp_title, jam, _elapsed)
+	var outro_cam := BossRules.sample_outro_camera(_outro_timer) if _outro_active else {}
 
 	return {
 		"mission_no": _mission_no,
@@ -610,6 +711,17 @@ func update(
 		"decoy_max_cooldown": WormRules.DECOY_COOLDOWN,
 		"decoy_active": not _decoys.is_empty(),
 		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
+		"m6_stage": _m6_stage,
+		"m6_guard_wave": mini(int(_m6_guard_state.get("wave", 1)), BossRules.GUARD_WAVE_SIZES.size()),
+		"m6_guard_waves_total": BossRules.GUARD_WAVE_SIZES.size(),
+		"m6_boss_hp": _m6_boss_hp,
+		"m6_boss_max_hp": BossRules.BOSS_HP,
+		"m6_boss_alert": _m6_boss_alert,
+		"outro_active": _outro_active,
+		"outro_camera": outro_cam,
+		"freeroam_contract_active": campaign != null and campaign.freeroam_contract_active,
+		"freeroam_contracts_done": campaign.freeroam_contracts_done if campaign != null else 0,
+		"freeroam_contract_title": String(campaign.freeroam_contract.get("title", "")) if campaign != null else "",
 	}
 
 
@@ -679,6 +791,7 @@ func _build_navigation_payload(
 		"max_hp": max_hp,
 		"m4_done": m4_done,
 		"m5_generator_destroyed": bool(_m5_generator.get("destroyed", false)),
+		"m6_stage": _m6_stage,
 		"waypoint": waypoint,
 	})
 	return {
@@ -801,6 +914,10 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	if not is_retry:
 		_radio_queue.clear()
 
+	if mission_no == 6:
+		_reset_mission6()
+		return
+
 	if mission_no == 3:
 		_reset_mission3()
 		return
@@ -892,6 +1009,19 @@ func _apply_zone_scar(zone_no: int) -> void:
 			_m5_gen_light.visible = false
 		if _m5_crater_ring != null:
 			_m5_crater_ring.visible = true
+	elif zone_no == 6:
+		if _m6_nest_mesh != null:
+			_m6_nest_mesh.visible = false
+		if _m6_nest_collapsed != null:
+			_m6_nest_collapsed.visible = true
+		if _m6_nest_light != null:
+			_m6_nest_light.visible = false
+		if _m6_bomb_zone_ring != null:
+			_m6_bomb_zone_ring.visible = false
+		if _m6_bomb_mesh != null:
+			_m6_bomb_mesh.visible = false
+		if _m6_crater_ring != null:
+			_m6_crater_ring.visible = true
 
 
 func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) -> void:
@@ -913,8 +1043,10 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
 
 	if bool(trans.get("freeroam", false)):
+		_outro_active = true
+		_outro_timer = 0.0
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M5_VICTORY, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat(DIALOG_M6_FINALE, 4.2)
 		return
 
 	var next_no := int(trans.get("next_mission_no", 0))
@@ -929,6 +1061,8 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 		_queue_dialog_beat(DIALOG_M3_TO_M4, RADIO_COMPLETE_DURATION)
 	elif finished_no == 4:
 		_queue_dialog_beat(DIALOG_M4_VICTORY, RADIO_COMPLETE_DURATION)
+	elif finished_no == 5:
+		_queue_dialog_beat(DIALOG_M5_VICTORY, RADIO_COMPLETE_DURATION)
 
 
 func _hide_all_worms() -> void:
@@ -967,18 +1101,30 @@ func _step_standard_worms(
 	for i in worms.size():
 		var next_w := WormRules.step_worm(worms[i], player_state, delta, rock_check, _decoys)
 		if not completed and bool(next_w.get("just_attacked", false)):
-			var atk: Dictionary = next_w.get("last_attack", {})
-			if String(atk.get("kind", "bite")) == "acid_spit":
-				var origin := atk.get("origin_pos", next_w.get("pos", Vector3.ZERO)) as Vector3
-				var tgt := atk.get("target_pos", buggy_pos) as Vector3
-				var dmg := float(atk.get("damage", WormRules.ACID_SPIT_DAMAGE))
-				_acid_spits.append(WormRules.make_acid_spit(origin, tgt, dmg))
-			elif bool(atk.get("hit", false)):
-				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
+			if _apply_worm_attack(next_w.get("last_attack", {}) as Dictionary, next_w, buggy_pos, input, campaign):
 				just_hit = true
-			_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
 		worms[i] = next_w
 	return just_hit
+
+
+func _apply_worm_attack(
+	atk: Dictionary,
+	next_w: Dictionary,
+	buggy_pos: Vector3,
+	input: InputController,
+	campaign: CampaignRules
+) -> bool:
+	var hit := false
+	if String(atk.get("kind", "bite")) == "acid_spit":
+		var origin := atk.get("origin_pos", next_w.get("pos", Vector3.ZERO)) as Vector3
+		var tgt := atk.get("target_pos", buggy_pos) as Vector3
+		var dmg := float(atk.get("damage", WormRules.ACID_SPIT_DAMAGE))
+		_acid_spits.append(WormRules.make_acid_spit(origin, tgt, dmg))
+	elif bool(atk.get("hit", false)):
+		_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
+		hit = true
+	_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
+	return hit
 
 
 func _sync_worm_visuals(delta: float, buggy_pos: Vector3, bump_positions: Dictionary) -> void:
@@ -1237,6 +1383,383 @@ func _trigger_m5_explosion() -> void:
 	if _m5_blast_dust != null:
 		_m5_blast_dust.restart()
 		_m5_blast_dust.emitting = true
+
+
+func _build_mission6(parent_root: Node3D) -> void:
+	_m6_root = Node3D.new()
+	_m6_root.name = "WesternQuarryNestZone"
+	parent_root.add_child(_m6_root)
+
+	var bx := BossRules.QUARRY_CENTER_XZ.x
+	var bz := BossRules.QUARRY_CENTER_XZ.y
+	var by := _sample_footprint_min(bx, bz, 2.2) - 0.02
+	_m6_bomb_pos = Vector3(bx, by, bz)
+
+	var nx := -85.5
+	var nz := 10.0
+	var ny := _sample_footprint_min(nx, nz, 4.2, 4.2) - 0.12
+	_m6_nest_pos = Vector3(nx, ny, nz)
+	_m6_nest_mesh = _make_prop_node("MatriarchNest", "quarry", _m6_nest_pos, PI * 0.5, Vector3.ONE, _m6_root, true)
+	_m6_nest_collapsed = _make_prop_node("MatriarchNestCollapsed", "quarry", _m6_nest_pos, PI * 0.5, Vector3.ONE, _m6_root, true)
+	_m6_nest_collapsed.visible = false
+	if _track != null:
+		_track.register_mission_circle(nx, nz, 4.4, 6)
+		_track.register_mission_obstacle(Vector3(nx, ny + 2.8, nz), 4.0, 6)
+
+	for cocoon_cfg: Array in [
+		[Vector2(-81.5, 3.2), 0.35],
+		[Vector2(-81.0, 16.8), -0.45],
+		[Vector2(-87.8, 4.6), 1.05],
+	]:
+		var cp := cocoon_cfg[0] as Vector2
+		var cy := _sample_footprint_min(cp.x, cp.y, 1.1) - 0.05
+		_make_prop_node("NestCocoon", "quarry", Vector3(cp.x, cy, cp.y), float(cocoon_cfg[1]), Vector3.ONE, _m6_root, true)
+		if _track != null:
+			_track.register_mission_circle(cp.x, cp.y, 1.2, 6)
+
+	for wall_cfg: Array in [
+		[Vector2(-94.0, 2.0), 0.35],
+		[Vector2(-94.0, 18.0), -0.35],
+		[Vector2(-82.0, -9.0), 1.45],
+		[Vector2(-82.0, 29.0), -1.45],
+	]:
+		var wp := wall_cfg[0] as Vector2
+		var wy := _sample_footprint_min(wp.x, wp.y, 3.6) - 0.25
+		_make_prop_node("QuarryRockWall", "quarry", Vector3(wp.x, wy, wp.y), float(wall_cfg[1]), Vector3.ONE * 1.15, _m6_root, true)
+		if _track != null:
+			_track.register_mission_circle(wp.x, wp.y, 3.5, 6)
+
+	_m6_nest_light = OmniLight3D.new()
+	_m6_nest_light.name = "QuarryNestGlow"
+	_m6_nest_light.light_color = Color(1.0, 0.30, 0.14)
+	_m6_nest_light.omni_range = 24.0
+	_m6_nest_light.light_energy = 2.6
+	_m6_nest_light.shadow_enabled = false
+	_m6_nest_light.position = _m6_nest_pos + Vector3(1.8, 2.6, 0.0)
+	_m6_root.add_child(_m6_nest_light)
+
+	_m6_bomb_zone_ring = _make_ground_ring(
+		"M6ThermoBombRing",
+		BombRules.ZONE_RADIUS - 0.35,
+		BombRules.ZONE_RADIUS,
+		Color(1.0, 0.42, 0.12, 0.78),
+		_m6_bomb_pos + Vector3(0.0, 0.10, 0.0),
+		false,
+		_m6_root
+	)
+
+	var bnode := _make_bomb_mesh_node("M6ThermoBombMesh", _m6_bomb_pos + Vector3(0.0, 0.44, 0.0), _m6_root)
+	_m6_bomb_mesh = bnode["mesh"] as MeshInstance3D
+	_m6_bomb_mat = bnode["mat"] as StandardMaterial3D
+
+	var fx := _make_blast_fx_bundle("M6", _m6_bomb_pos, _m6_root, 4.8, 8.8)
+	_m6_blast_light = fx["light"] as OmniLight3D
+	_m6_blast_dust = fx["dust"] as GPUParticles3D
+	_m6_crater_ring = fx["crater"] as MeshInstance3D
+
+
+func _reset_mission6() -> void:
+	if _m6_flash_tween != null and _m6_flash_tween.is_valid():
+		_m6_flash_tween.kill()
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_acid_pool_sfx_timer = 0.0
+	_sync_m4_acid_fx()
+	_m6_stage = BossRules.STAGE_GUARDS
+	_m6_guard_state = BossRules.make_guard_state()
+	_m6_boss_alert = "listening"
+	_m6_boss_hp = BossRules.BOSS_HP
+	_m6_bomb = BombRules.make_bomb()
+	_bomb_progress = 0.0
+	_bomb_fuse_remaining = 0.0
+	_outro_active = false
+	_outro_timer = 0.0
+
+	if _m6_nest_mesh != null:
+		_m6_nest_mesh.visible = true
+	if _m6_nest_collapsed != null:
+		_m6_nest_collapsed.visible = false
+	if _m6_nest_light != null:
+		_m6_nest_light.visible = true
+		_m6_nest_light.light_energy = 2.6
+	if _m6_bomb_zone_ring != null:
+		_m6_bomb_zone_ring.visible = false
+	if _m6_bomb_mesh != null:
+		_m6_bomb_mesh.visible = false
+	if _m6_crater_ring != null:
+		_m6_crater_ring.visible = false
+	if _m6_blast_light != null:
+		_m6_blast_light.visible = false
+		_m6_blast_light.light_energy = 0.0
+	if _m6_blast_dust != null:
+		_m6_blast_dust.restart()
+		_m6_blast_dust.emitting = false
+
+	var init_wave := BossRules.step_guard_waves(_m6_guard_state, 0, 0.0)
+	_spawn_quarry_wave(int(init_wave.get("wave_index", 0)), int(init_wave.get("spawn", 2)))
+	_queue_dialog_beat(DIALOG_M6_START, RADIO_LINE_DURATION)
+
+
+func _spawn_worm_batch(list: Array[Dictionary]) -> void:
+	worms.clear()
+	_prev_worm_positions.clear()
+	_worm_headings.clear()
+	for i in list.size():
+		var w := list[i]
+		worms.append(w)
+		if i < _visuals.size():
+			_visuals[i].visible = true
+			_visuals[i].set_variant(String(w.get("variant", WormRules.VARIANT_NORMAL)))
+			_visuals[i].reset()
+			_visuals[i].update(w, 0.0)
+	for j in range(worms.size(), _visuals.size()):
+		_visuals[j].visible = false
+
+
+func _make_patrol_worm_dict(
+	wid: String,
+	label: String,
+	variant: String,
+	sp_xz: Vector2,
+	spit_delay: float = 0.0
+) -> Dictionary:
+	var is_spitter := variant == WormRules.VARIANT_SPITTER
+	var hp := WormRules.SPITTER_HP if is_spitter else WormRules.WORM_HP
+	var w := {
+		"id": wid,
+		"label": label,
+		"variant": variant,
+		"pos": Vector3(sp_xz.x, _sample_y(sp_xz.x, sp_xz.y), sp_xz.y),
+		"phase": WormRules.PHASE_DORMANT,
+		"hp": hp,
+		"max_hp": hp,
+		"dead": false,
+		"just_attacked": false,
+	}
+	if is_spitter:
+		w["spit_cd"] = spit_delay
+	return w
+
+
+func _spawn_quarry_wave(wave_idx: int, count: int) -> void:
+	var list: Array[Dictionary] = []
+	var c_xz := BossRules.QUARRY_CENTER_XZ
+	for i in count:
+		var ang := lerpf(-1.05, 1.05, float(i) / float(maxi(count - 1, 1)))
+		var r := 15.0 + 3.5 * float((wave_idx + i) % 2)
+		var sp_xz := Vector2(
+			clampf(c_xz.x + cos(ang) * r, -110.0, -52.0),
+			clampf(c_xz.y + sin(ang) * r, -14.0, 34.0)
+		)
+		var is_spitter := wave_idx >= 1 and i == 0
+		var variant := WormRules.VARIANT_SPITTER if is_spitter else WormRules.VARIANT_NORMAL
+		var label := ("Кислотный страж %d" % (i + 1)) if is_spitter else ("Страж карьера %d" % (i + 1))
+		list.append(_make_patrol_worm_dict("m6_w%d_%d" % [wave_idx, i], label, variant, sp_xz, 0.5 + float(i) * 0.7))
+	_spawn_worm_batch(list)
+
+
+func _step_mission6_combat(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	boosting: bool,
+	noise: float,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> bool:
+	if _m6_stage == BossRules.STAGE_GUARDS:
+		var hit := _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
+		var g_res := BossRules.step_guard_waves(_m6_guard_state, _count_alive_worms(), delta)
+		if int(g_res.get("spawn", 0)) > 0:
+			_spawn_quarry_wave(int(g_res["wave_index"]), int(g_res["spawn"]))
+		elif bool(g_res.get("done", false)) and _count_alive_worms() == 0:
+			_m6_stage = BossRules.STAGE_BOSS
+			var bx := BossRules.QUARRY_CENTER_XZ.x - 4.0
+			var bz := BossRules.QUARRY_CENTER_XZ.y
+			var boss_dict := BossRules.make_boss(Vector3(bx, _sample_y(bx, bz), bz))
+			_m6_boss_hp = BossRules.BOSS_HP
+			_m6_boss_alert = "listening"
+			_spawn_worm_batch([boss_dict])
+			_radio_queue.clear()
+			_queue_dialog_beat(DIALOG_M6_BOSS, RADIO_LINE_DURATION)
+		return hit
+
+	if _m6_stage == BossRules.STAGE_BOSS:
+		if worms.is_empty():
+			_m6_stage = BossRules.STAGE_BOMB
+			return false
+		var pstate := {
+			"pos": buggy_pos,
+			"speed": speed,
+			"boosting": boosting,
+			"noise_radius": noise,
+			"decoys": _decoys,
+		}
+		var next_boss := BossRules.step_boss_worm(worms[0], pstate, delta, Callable(), _decoys)
+		var hit_b := false
+		if not completed and bool(next_boss.get("just_attacked", false)):
+			if _apply_worm_attack(next_boss.get("last_attack", {}) as Dictionary, next_boss, buggy_pos, input, campaign):
+				hit_b = true
+		worms[0] = next_boss
+		_m6_boss_hp = maxf(0.0, float(next_boss.get("hp", 0.0)))
+		_m6_boss_alert = String(next_boss.get("alert_state", "listening"))
+		if bool(next_boss.get("dead", false)) or _m6_boss_hp <= 0.0:
+			_m6_stage = BossRules.STAGE_BOMB
+			_hide_all_worms()
+			worms.clear()
+			_m6_bomb = BombRules.make_bomb()
+			_bomb_progress = 0.0
+			_bomb_fuse_remaining = 0.0
+			if _m6_bomb_zone_ring != null:
+				_m6_bomb_zone_ring.visible = true
+			_radio_queue.clear()
+			_queue_dialog_beat(DIALOG_M6_BOMB, RADIO_LINE_DURATION)
+		return hit_b
+
+	return false
+
+
+func _step_mission6_bomb(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> Dictionary:
+	if _m6_nest_light != null and _m6_nest_light.visible:
+		_m6_nest_light.light_energy = lerpf(1.6, 3.8, 0.5 + 0.5 * sin(_elapsed * 4.5))
+	if _m6_bomb_zone_ring != null and _m6_bomb_zone_ring.visible:
+		var pulse := 0.96 + 0.04 * sin(_elapsed * 4.2)
+		_m6_bomb_zone_ring.scale = Vector3(pulse, 1.0, pulse)
+
+	if not active or failed or completed or _m6_stage != BossRules.STAGE_BOMB:
+		return {"exploded": false, "blast_hit": false}
+
+	var st := String(_m6_bomb.get("state", BombRules.STATE_IDLE))
+	if st == BombRules.STATE_IDLE:
+		_bomb_progress = 0.0
+		_bomb_fuse_remaining = 0.0
+		if input != null and input.use_held:
+			if BombRules.start_place(_m6_bomb, buggy_pos, _m6_bomb_pos, absf(speed)):
+				input.rumble(0.18, 0.28, 0.08)
+		return {"exploded": false, "blast_hit": false}
+
+	if st == BombRules.STATE_PLACING:
+		if input == null or not input.use_held:
+			BombRules.cancel_place(_m6_bomb)
+			_bomb_progress = 0.0
+			return {"exploded": false, "blast_hit": false}
+		var place_res := BombRules.step_place(_m6_bomb, buggy_pos, _m6_bomb_pos, delta, absf(speed))
+		var p_status := String(place_res.get("status", BombRules.STATUS_CANCELLED))
+		if p_status == BombRules.STATUS_ARMED:
+			_m6_bomb["timer"] = BossRules.THERMO_FUSE_SEC
+			_bomb_progress = 1.0
+			_bomb_fuse_remaining = BossRules.THERMO_FUSE_SEC
+			if _m6_bomb_zone_ring != null:
+				_m6_bomb_zone_ring.visible = false
+			if _m6_bomb_mesh != null:
+				_m6_bomb_mesh.visible = true
+			if input != null:
+				input.rumble(0.38, 0.65, 0.22)
+		elif p_status == BombRules.STATUS_CANCELLED:
+			_bomb_progress = 0.0
+		else:
+			_bomb_progress = float(place_res.get("progress", 0.0))
+		return {"exploded": false, "blast_hit": false}
+
+	if st == BombRules.STATE_ARMED:
+		var fuse_res := BombRules.step_fuse(_m6_bomb, delta)
+		_bomb_fuse_remaining = float(fuse_res.get("remaining", 0.0))
+		if _m6_bomb_mat != null:
+			var blink := 0.5 + 0.5 * sin(_elapsed * 16.0)
+			_m6_bomb_mat.emission_energy_multiplier = lerpf(1.4, 4.8, blink)
+		if bool(fuse_res.get("exploded", false)):
+			_trigger_m6_explosion()
+			var dist := _xz_distance(buggy_pos, _m6_bomb_pos)
+			var blast_hit := dist < BossRules.THERMO_BLAST_RADIUS
+			if blast_hit:
+				var dmg := lerpf(85.0, 25.0, clampf(dist / BossRules.THERMO_BLAST_RADIUS, 0.0, 1.0))
+				_apply_player_damage(dmg, campaign, input)
+				if input != null:
+					input.rumble(0.95, 1.0, 0.5)
+			if not failed:
+				completed = true
+				if input != null and not blast_hit:
+					input.rumble(0.42, 0.72, 0.35)
+			return {"exploded": true, "blast_hit": blast_hit}
+
+	return {"exploded": false, "blast_hit": false}
+
+
+func _trigger_m6_explosion() -> void:
+	if _m6_nest_mesh != null:
+		_m6_nest_mesh.visible = false
+	if _m6_nest_collapsed != null:
+		_m6_nest_collapsed.visible = true
+	if _m6_nest_light != null:
+		_m6_nest_light.visible = false
+	if _m6_bomb_zone_ring != null:
+		_m6_bomb_zone_ring.visible = false
+	if _m6_bomb_mesh != null:
+		_m6_bomb_mesh.visible = false
+	if _m6_crater_ring != null:
+		_m6_crater_ring.visible = true
+
+	if _m6_blast_light != null:
+		_m6_blast_light.visible = true
+		_m6_blast_light.light_energy = 20.0
+		if _m6_flash_tween != null and _m6_flash_tween.is_valid():
+			_m6_flash_tween.kill()
+		_m6_flash_tween = create_tween()
+		_m6_flash_tween.tween_property(_m6_blast_light, "light_energy", 0.0, 0.36)
+		_m6_flash_tween.tween_callback(func() -> void:
+			if _m6_blast_light != null:
+				_m6_blast_light.visible = false
+		)
+
+	if _m6_blast_dust != null:
+		_m6_blast_dust.restart()
+		_m6_blast_dust.emitting = true
+
+
+func _spawn_freeroam_contract_worms(contract: Dictionary) -> void:
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_sync_m4_acid_fx()
+	var center := contract.get("center_xz", Vector2.ZERO) as Vector2
+	var is_acid := String(contract.get("kind", "pack")) == "acid"
+	var count := int(contract.get("worm_count", 3))
+	var list: Array[Dictionary] = []
+	for i in count:
+		var ang := (TAU / float(maxi(count, 1))) * float(i) + 0.35
+		var sp_xz := Vector2(
+			clampf(center.x + cos(ang) * 13.0, -165.0, 165.0),
+			clampf(center.y + sin(ang) * 13.0, -165.0, 165.0)
+		)
+		var variant := WormRules.VARIANT_SPITTER if is_acid else WormRules.VARIANT_NORMAL
+		var label := ("Кислотный отступник %d" % (i + 1)) if is_acid else ("Дикий грабоид %d" % (i + 1))
+		list.append(_make_patrol_worm_dict("fr_%d_%d" % [int(contract.get("index", 0)), i], label, variant, sp_xz, 0.5 + float(i) * 0.8))
+	_spawn_worm_batch(list)
+	_queue_radio_entry("rhonda", "Контракт активирован: %s — добей стаю в этом секторе!" % String(contract.get("title", "")), RADIO_LINE_DURATION)
+
+
+func _step_freeroam_contract(alive_count: int, campaign: CampaignRules, input: InputController) -> void:
+	if alive_count > 0 or campaign == null or not campaign.freeroam_contract_active:
+		return
+	var nxt := campaign.complete_freeroam_contract()
+	_hide_all_worms()
+	worms.clear()
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_sync_m4_acid_fx()
+	if input != null:
+		input.rumble(0.28, 0.50, 0.22)
+	_radio_queue.clear()
+	_queue_radio_entry(
+		"rhonda",
+		"Сектор зачищен! Следующий патрульный контракт: %s." % String(nxt.get("title", "")),
+		RADIO_LINE_DURATION
+	)
 
 
 func _sync_turret_targets_in() -> void:
@@ -2159,31 +2682,56 @@ func _current_objective(
 		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < _max_hp(campaign) - 0.1) else ""
 		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
-		var m6_dist := roundi(float(waypoint.get("distance", 0.0)))
-		var next_title := String(waypoint.get("title", "Охота на матку"))
-		return "Плато зачищено · %s (%d м)" % [next_title, m6_dist]
+		if _outro_active:
+			return "Долина свободна · Финальный облёт ([Enter] пропуск)"
+		var done_n := campaign.freeroam_contracts_done
+		var title := String(waypoint.get("title", "Контракт патруля"))
+		if campaign.freeroam_contract_active:
+			return "%s · Осталось грабоидов: %d" % [title, alive_count]
+		var f_dist := roundi(float(waypoint.get("distance", 0.0)))
+		var f_sector := String(waypoint.get("sector", ""))
+		return "Патруль (зачищено %d) · %s (%s, %d м)" % [done_n, title, f_sector, f_dist]
 	if completed:
 		return "Миссия выполнена"
 	return _active_mission_objective(alive_count, buggy_pos)
 
 
+func _m6_objective(alive_count: int) -> String:
+	var msg := ""
+	if _m6_stage == BossRules.STAGE_GUARDS:
+		var wv := mini(int(_m6_guard_state.get("wave", 1)), BossRules.GUARD_WAVE_SIZES.size())
+		msg = "Волна стражи %d/%d (%d) · держи вибро-колышки [G]" % [wv, BossRules.GUARD_WAVE_SIZES.size(), alive_count]
+	elif _m6_stage == BossRules.STAGE_BOSS:
+		var pct := roundi((_m6_boss_hp / maxf(BossRules.BOSS_HP, 1.0)) * 100.0)
+		msg = "Слепой роющий (%d%%) · замани [G] и бей в пасть!" % pct
+	else:
+		var b_armed := String(_m6_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
+		msg = "Уезжай из карьера! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0) if b_armed else "Установи термобарический заряд [E] у логова"
+	return msg
+
+
 func _active_mission_objective(alive_count: int, buggy_pos: Vector3) -> String:
-	if _mission_no == 5:
+	var msg := "Вернись к воротам ранчо" if alive_count == 0 else "Уничтожь грабоидов у воронки"
+	if _mission_no == 6:
+		msg = _m6_objective(alive_count)
+	elif _mission_no == 5:
 		if not bool(_m5_generator.get("destroyed", false)):
 			var hp_pct := roundi((float(_m5_generator.get("hp", 0.0)) / maxf(float(_m5_generator.get("max_hp", MineRules.GENERATOR_HP)), 1.0)) * 100.0)
-			return "Уничтожь сейсмогенератор «ГеоТек» (%d%%)" % hp_pct
-		return "Добей оставшихся грабоидов (%d)" % alive_count
-	if _mission_no == 4:
+			msg = "Уничтожь сейсмогенератор «ГеоТек» (%d%%)" % hp_pct
+		else:
+			msg = "Добей оставшихся грабоидов (%d)" % alive_count
+	elif _mission_no == 4:
 		if _m4_bomb_state_hud == BombRules.STATE_ARMED:
-			return "Уезжай из каньона! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
-		return "Заложи 2 заряда [E] в каньоне (%d/2)" % _m4_bombs_placed_count
-	if _mission_no == 3:
+			msg = "Уезжай из каньона! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
+		else:
+			msg = "Заложи 2 заряда [E] в каньоне (%d/2)" % _m4_bombs_placed_count
+	elif _mission_no == 3:
 		var outside_leash := active and _xz_distance(buggy_pos, _station_door_pos) > StationRules.LEASH_RADIUS
-		return "Вернись к станции!" if outside_leash else "Защити станцию от волн грабоидов"
-	if _mission_no == 2:
+		msg = "Вернись к станции!" if outside_leash else "Защити станцию от волн грабоидов"
+	elif _mission_no == 2:
 		var armed := String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
-		return "Уезжай! Бомба %.0f с" % maxf(_bomb_fuse_remaining, 0.0) if armed else "Поставь бомбу у кладки [E]"
-	return "Вернись к воротам ранчо" if alive_count == 0 else "Уничтожь грабоидов у воронки"
+		msg = "Уезжай! Бомба %.0f с" % maxf(_bomb_fuse_remaining, 0.0) if armed else "Поставь бомбу у кладки [E]"
+	return msg
 
 
 func _worm_face_dir(wid: String, w_pos: Vector3, buggy_pos: Vector3) -> Vector3:
@@ -2779,10 +3327,8 @@ func _make_prop_node(
 			mi.mesh = _track.get_landmark_mesh(mesh_name)
 		elif pack == "lore":
 			mi.mesh = _track.get_lore_mesh(mesh_name)
-		elif pack == "canyon":
-			mi.mesh = _track.get_canyon_mesh(mesh_name)
-		elif pack == "mine":
-			mi.mesh = _track.get_mine_mesh(mesh_name)
+		elif pack in ["canyon", "mine", "quarry"]:
+			mi.mesh = _track.get_world_pack_mesh(pack, mesh_name)
 		else:
 			mi.mesh = _track.get_prop_mesh(mesh_name)
 		if mi.mesh != null and mi.mesh.get_surface_count() > 1:

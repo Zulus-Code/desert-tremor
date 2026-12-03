@@ -14,6 +14,7 @@ const DAMAGE_PER_HIT := 25.0
 
 const VARIANT_NORMAL := "normal"
 const VARIANT_SPITTER := "spitter"
+const VARIANT_BOSS := "boss"
 const SPITTER_RANGE := 24.0
 const SPITTER_MIN_RANGE := 6.5
 const SPITTER_COOLDOWN_SEC := 2.4

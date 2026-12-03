@@ -4,9 +4,13 @@ extends Node3D
 
 const WORM_MODEL_PATH := "res://assets/models/worm.glb"
 const SPITTER_MODEL_PATH := "res://assets/models/worm_spitter.glb"
+const BOSS_MODEL_PATH := "res://assets/models/blind_burrower.glb"
 const MODEL_SCALE := 0.85
+const BOSS_MODEL_SCALE := 1.18
 const BURROW_DEPTH := -3.45
+const BOSS_BURROW_DEPTH := -4.05
 const EMERGED_Y_OFFSET := -0.18
+const BOSS_BUMP_SCALE_MULT := 1.38
 
 const BUMP_BASE_SCALE := Vector3(1.7, 0.6, 1.7)
 const BUMP_HEIGHT_OFFSET := 0.05
@@ -19,6 +23,9 @@ const COLOR_VULNERABLE := Color(0.80, 0.30, 0.22)
 const COLOR_SPITTER_SAND := Color(0.68, 0.65, 0.40)
 const COLOR_SPITTER_TELEGRAPH := Color(0.45, 0.78, 0.26)
 const COLOR_SPITTER_VULNERABLE := Color(0.35, 0.88, 0.24)
+const COLOR_BOSS_SAND := Color(0.44, 0.22, 0.20)
+const COLOR_BOSS_TELEGRAPH := Color(0.95, 0.22, 0.16)
+const COLOR_BOSS_VULNERABLE := Color(1.0, 0.40, 0.18)
 const TELEGRAPH_COLOR_BITE := Color(1.0, 0.32, 0.14, 0.72)
 const TELEGRAPH_EMISSION_BITE := Color(1.0, 0.28, 0.10)
 const TELEGRAPH_COLOR_ACID := Color(0.32, 0.96, 0.22, 0.78)
@@ -72,7 +79,9 @@ func set_terrain(track: DesertTrack) -> void:
 
 
 func set_variant(variant: String) -> void:
-	var normalized := variant if variant == WormRules.VARIANT_SPITTER else WormRules.VARIANT_NORMAL
+	var normalized := WormRules.VARIANT_NORMAL
+	if variant == WormRules.VARIANT_SPITTER or variant == WormRules.VARIANT_BOSS:
+		normalized = variant
 	if normalized == _variant:
 		return
 	_variant = normalized
@@ -96,8 +105,8 @@ func reset() -> void:
 	_jaw_open = 0.0
 	_facing_yaw = 0.0
 	_bump.visible = true
-	_bump.scale = BUMP_BASE_SCALE
-	_bump_mat.albedo_color = COLOR_SPITTER_SAND if _variant == WormRules.VARIANT_SPITTER else COLOR_SAND
+	_bump.scale = _base_bump_scale()
+	_bump_mat.albedo_color = _sand_color()
 	_particles.emitting = false
 	_particles.restart()
 	_telegraph_ring.visible = false
@@ -143,10 +152,10 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 	var telegraphing := phase == WormRules.PHASE_ATTACK
 	var vulnerable := phase == WormRules.PHASE_VULNERABLE
 
-	var is_spitter := _variant == WormRules.VARIANT_SPITTER
 	var extra_y := 0.0
-	var target_scale := BUMP_BASE_SCALE
-	var target_color := COLOR_SPITTER_SAND if is_spitter else COLOR_SAND
+	var bump_mult := BOSS_BUMP_SCALE_MULT if _variant == WormRules.VARIANT_BOSS else 1.0
+	var target_scale := _base_bump_scale()
+	var target_color := _sand_color()
 	var wobble_x := 0.0
 	var wobble_z := 0.0
 
@@ -158,10 +167,10 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 		extra_y = 0.08 + sin(_wobble_t) * 0.10
 		wobble_x = cos(_wobble_t * 1.3) * 0.14
 		wobble_z = sin(_wobble_t * 1.1) * 0.14
-		target_scale = Vector3(1.9, 0.85, 1.9)
-		target_color = COLOR_SPITTER_TELEGRAPH if is_spitter else COLOR_TELEGRAPH
+		target_scale = Vector3(1.9, 0.85, 1.9) * bump_mult
+		target_color = _telegraph_color()
 	elif vulnerable:
-		target_color = COLOR_SPITTER_VULNERABLE if is_spitter else COLOR_VULNERABLE
+		target_color = _vulnerable_color()
 
 	_update_worm_rig(raw_pos, ground_y, phase, timer, delta, face_dir)
 
@@ -172,7 +181,8 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 	_bump_mat.albedo_color = _bump_mat.albedo_color.lerp(target_color, clampf(delta * 12.0, 0.0, 1.0))
 
 	var fwd_xz := Vector3(-sin(_facing_yaw), 0.0, -cos(_facing_yaw))
-	var aim_h := lerpf(0.35, 1.65, _emerge)
+	var aim_scale := 1.28 if _variant == WormRules.VARIANT_BOSS else 1.0
+	var aim_h := lerpf(0.35, 1.65 * aim_scale, _emerge)
 	_bump_world_pos = Vector3(raw_pos.x, ground_y + aim_h, raw_pos.z) + fwd_xz * (0.45 * _emerge)
 
 	_particles.emitting = moving or (telegraphing and _emerge > 0.05)
@@ -183,7 +193,7 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 		if _telegraph_mat != null:
 			_telegraph_mat.albedo_color = TELEGRAPH_COLOR_ACID if is_acid else TELEGRAPH_COLOR_BITE
 			_telegraph_mat.emission = TELEGRAPH_EMISSION_ACID if is_acid else TELEGRAPH_EMISSION_BITE
-		var pulse := 0.88 + 0.12 * sin(timer * 18.0)
+		var pulse := (0.88 + 0.12 * sin(timer * 18.0)) * bump_mult
 		if is_acid:
 			var tgt: Vector3 = worm.get("spit_target", raw_pos)
 			var tgt_y := _sample_y(tgt.x, tgt.z)
@@ -224,8 +234,9 @@ func _update_worm_rig(
 		target_jaw = smoothstep(0.0, 1.0, jaw_p)
 	elif phase == WormRules.PHASE_VULNERABLE:
 		target_emerge = 1.0
-		if timer > WormRules.VULNERABLE_SEC - 0.30:
-			var bite_t := (WormRules.VULNERABLE_SEC - timer) / 0.30
+		var vuln_total := BossRules.BOSS_VULNERABLE_SEC if _variant == WormRules.VARIANT_BOSS else WormRules.VULNERABLE_SEC
+		if timer > vuln_total - 0.30:
+			var bite_t := (vuln_total - timer) / 0.30
 			# Snap tightly shut at bite peak (t ~ 0.45), then flare open into roar
 			target_jaw = absf(bite_t * 2.0 - 1.0)
 		elif timer < 0.50:
@@ -242,9 +253,11 @@ func _update_worm_rig(
 
 	_roar_t += delta
 	var sway := sin(_roar_t * 3.8) * 0.045 * _emerge
+	var model_scale := _model_scale()
+	var burrow_depth := _burrow_depth()
 
 	_model_pivot.visible = _emerge > 0.01
-	var y_pos := ground_y + lerpf(BURROW_DEPTH, EMERGED_Y_OFFSET, _emerge)
+	var y_pos := ground_y + lerpf(burrow_depth, EMERGED_Y_OFFSET, _emerge)
 	_model_pivot.global_position = Vector3(raw_pos.x, y_pos, raw_pos.z)
 	_model_pivot.rotation = Vector3(sway * 0.6, _facing_yaw + sway, 0.0)
 
@@ -253,8 +266,8 @@ func _update_worm_rig(
 		var back_xz := Vector3(sin(_facing_yaw), 0.0, cos(_facing_yaw))
 		_sand_collar.global_position = Vector3(raw_pos.x, ground_y - 0.24, raw_pos.z) + back_xz * 0.45
 		_sand_collar.rotation.y = _facing_yaw + PI
-		var mound_xz := MODEL_SCALE * 0.64
-		var mound_h := clampf(_emerge * 1.25, 0.25, 0.90) * MODEL_SCALE
+		var mound_xz := model_scale * 0.64
+		var mound_h := clampf(_emerge * 1.25, 0.25, 0.90) * model_scale
 		_sand_collar.scale = Vector3(mound_xz, mound_h, mound_xz)
 
 	_apply_jaw_pose()
@@ -291,8 +304,52 @@ func _place_crater(x: float, z: float, ground_y: float) -> void:
 		_crater.global_transform = Transform3D(Basis(x_axis, n, z_axis), Vector3(x, ground_y + 0.04, z))
 
 
+func _model_path() -> String:
+	if _variant == WormRules.VARIANT_BOSS:
+		return BOSS_MODEL_PATH
+	if _variant == WormRules.VARIANT_SPITTER:
+		return SPITTER_MODEL_PATH
+	return WORM_MODEL_PATH
+
+
+func _model_scale() -> float:
+	return BOSS_MODEL_SCALE if _variant == WormRules.VARIANT_BOSS else MODEL_SCALE
+
+
+func _burrow_depth() -> float:
+	return BOSS_BURROW_DEPTH if _variant == WormRules.VARIANT_BOSS else BURROW_DEPTH
+
+
+func _base_bump_scale() -> Vector3:
+	return BUMP_BASE_SCALE * (BOSS_BUMP_SCALE_MULT if _variant == WormRules.VARIANT_BOSS else 1.0)
+
+
+func _sand_color() -> Color:
+	if _variant == WormRules.VARIANT_BOSS:
+		return COLOR_BOSS_SAND
+	if _variant == WormRules.VARIANT_SPITTER:
+		return COLOR_SPITTER_SAND
+	return COLOR_SAND
+
+
+func _telegraph_color() -> Color:
+	if _variant == WormRules.VARIANT_BOSS:
+		return COLOR_BOSS_TELEGRAPH
+	if _variant == WormRules.VARIANT_SPITTER:
+		return COLOR_SPITTER_TELEGRAPH
+	return COLOR_TELEGRAPH
+
+
+func _vulnerable_color() -> Color:
+	if _variant == WormRules.VARIANT_BOSS:
+		return COLOR_BOSS_VULNERABLE
+	if _variant == WormRules.VARIANT_SPITTER:
+		return COLOR_SPITTER_VULNERABLE
+	return COLOR_VULNERABLE
+
+
 func _build_worm_model() -> void:
-	var model_path := SPITTER_MODEL_PATH if _variant == WormRules.VARIANT_SPITTER else WORM_MODEL_PATH
+	var model_path := _model_path()
 	var packed := load(model_path) as PackedScene
 	if packed == null:
 		push_error("WormVisual: cannot load %s" % model_path)
@@ -306,7 +363,7 @@ func _build_worm_model() -> void:
 	_model_scene = packed.instantiate() as Node3D
 	_model_scene.name = "ShaiHulud"
 	_model_scene.rotation.y = PI
-	_model_scene.scale = Vector3.ONE * MODEL_SCALE
+	_model_scene.scale = Vector3.ONE * _model_scale()
 	_model_pivot.add_child(_model_scene)
 
 	for node in _model_scene.find_children("*", "MeshInstance3D", true, false):

@@ -68,10 +68,22 @@ func _test_seamless_campaign_progression() -> void:
 	_check(int(at_m5["activated_mission"]) == 5 and c.mode == CampaignRules.MODE_ACTIVE, "entering M5 plateau activates Mission 5")
 
 	var done5 := c.complete_active_mission()
-	_check(bool(done5["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M5 completion enters freeroam across the scarred valley")
+	_check(int(done5["next_mission_no"]) == 6 and not bool(done5["freeroam"]) and c.mode == CampaignRules.MODE_TRANSIT, "M5 completion transitions to transit M6")
 	_check(c.has_geotec_upgrade(), "M5 completion unlocks GeoTek trophy upgrade")
-	var wp6 := c.get_transit_waypoint(Vector2(-48.0, -42.0), Vector2(-1.0, 0.0))
-	_check(bool(wp6["active"]) and int(wp6["mission_no"]) == 6 and String(wp6["kind"]) == "sector_teaser", "freeroam points toward future M6 Western Quarry boss")
+
+	var at_m6 := c.step_position(Vector2(-40.0, 12.0), 150.0, 150.0)
+	_check(int(at_m6["activated_mission"]) == 6 and c.mode == CampaignRules.MODE_ACTIVE, "entering M6 quarry activates final Mission 6")
+
+	var done6 := c.complete_active_mission()
+	_check(bool(done6["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M6 completion enters infinite contract freeroam")
+	var wp_contract := c.get_transit_waypoint(Vector2(-78.0, 10.0), Vector2(1.0, 0.0))
+	_check(bool(wp_contract["active"]) and String(wp_contract["kind"]) == "contract", "post-finale freeroam generates hunting contract waypoint")
+
+	var c_loc := wp_contract["world_xz"] as Vector2
+	var act_c := c.step_position(c_loc, 150.0, 150.0)
+	_check(not (act_c["activated_contract"] as Dictionary).is_empty() and c.freeroam_contract_active, "arriving at contract sector activates contract")
+	var next_c := c.complete_freeroam_contract()
+	_check(c.freeroam_contracts_done == 1 and int(next_c["index"]) == 1 and not c.freeroam_contract_active, "completing contract rolls next hunting contract")
 
 
 func _test_out_of_order_zone_is_ignored() -> void:

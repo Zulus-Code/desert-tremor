@@ -113,12 +113,14 @@ static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
 	elif mode == CampaignRules.MODE_FREEROAM:
 		var fwp := ctx.get("waypoint", {}) as Dictionary
 		if bool(fwp.get("active", false)):
-			var nxt := int(fwp.get("mission_no", 5))
+			var wp_kind := String(fwp.get("kind", "sector_teaser"))
+			var is_contract := wp_kind == "contract"
+			var nxt := int(fwp.get("mission_no", 6))
 			raw_markers.append({
-				"id": "teaser_zone",
-				"label": "М%d · %s" % [nxt, String(fwp.get("title", ""))],
-				"short_label": "М%d" % nxt,
-				"kind": KIND_TEASER,
+				"id": "freeroam_contract" if is_contract else "teaser_zone",
+				"label": String(fwp.get("title", "")) if is_contract else ("М%d · %s" % [nxt, String(fwp.get("title", ""))]),
+				"short_label": "ОХОТА" if is_contract else ("М%d" % nxt),
+				"kind": KIND_OBJECTIVE if is_contract else KIND_TEASER,
 				"world_xz": fwp.get("world_xz", Vector2.ZERO) as Vector2,
 				"priority": 0,
 			})
@@ -158,6 +160,8 @@ static func _append_active_markers(out: Array[Dictionary], ctx: Dictionary) -> v
 		_append_m4_markers(out, ctx)
 	elif mission_no == 5:
 		_append_m5_marker(out, ctx)
+	elif mission_no == 6:
+		_append_m6_marker(out, ctx)
 
 
 static func _append_m1_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
@@ -291,6 +295,42 @@ static func _append_m5_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 			"world_xz": target_xz,
 			"priority": 0,
 		})
+
+
+static func _append_m6_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var stage := String(ctx.get("m6_stage", BossRules.STAGE_GUARDS))
+	if stage == BossRules.STAGE_BOMB:
+		if String(ctx.get("bomb_state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+			out.append({
+				"id": "m6_escape",
+				"label": "ОТХОД ИЗ КАРЬЕРА",
+				"short_label": "БЕГИ!",
+				"kind": KIND_URGENT,
+				"world_xz": BossRules.NEST_ESCAPE_XZ,
+				"priority": 0,
+			})
+		else:
+			out.append({
+				"id": "m6_bomb",
+				"label": "Логово Матки [E]",
+				"short_label": "ЗАРЯД",
+				"kind": KIND_OBJECTIVE,
+				"world_xz": BossRules.QUARRY_CENTER_XZ,
+				"priority": 0,
+			})
+		return
+	var target_xz := BossRules.QUARRY_CENTER_XZ
+	if bool(ctx.get("has_nearest_worm", false)):
+		target_xz = ctx.get("nearest_worm_xz", target_xz) as Vector2
+	var is_boss := stage == BossRules.STAGE_BOSS
+	out.append({
+		"id": "m6_boss" if is_boss else "m6_guards",
+		"label": "Матка · Слепой роющий" if is_boss else "Охрана гнезда",
+		"short_label": "МАТКА" if is_boss else "ОХРАНА",
+		"kind": KIND_URGENT if is_boss else KIND_OBJECTIVE,
+		"world_xz": target_xz,
+		"priority": 0,
+	})
 
 
 static func _enrich_markers(

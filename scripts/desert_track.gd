@@ -14,6 +14,7 @@ const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
 const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
 const CANYON_PROPS_PATH := "res://assets/models/canyon_props.glb"
 const GEOTEC_MINE_PATH := "res://assets/models/geotec_mine.glb"
+const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -27,6 +28,7 @@ var _landmark_meshes: Dictionary = {}
 var _lore_meshes: Dictionary = {}
 var _canyon_meshes: Dictionary = {}
 var _mine_meshes: Dictionary = {}
+var _quarry_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
@@ -63,12 +65,14 @@ func get_lore_mesh(mesh_name: String) -> Mesh:
 	return _lore_meshes.get(mesh_name, null) as Mesh
 
 
-func get_canyon_mesh(mesh_name: String) -> Mesh:
-	return _canyon_meshes.get(mesh_name, null) as Mesh
-
-
-func get_mine_mesh(mesh_name: String) -> Mesh:
-	return _mine_meshes.get(mesh_name, null) as Mesh
+func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
+	if pack == "canyon":
+		return _canyon_meshes.get(mesh_name, null) as Mesh
+	if pack == "mine":
+		return _mine_meshes.get(mesh_name, null) as Mesh
+	if pack == "quarry":
+		return _quarry_meshes.get(mesh_name, null) as Mesh
+	return null
 
 
 func get_vcol_material() -> StandardMaterial3D:
@@ -630,6 +634,7 @@ func _load_mesh_packs() -> void:
 	_lore_meshes = _extract_glb_meshes(LORE_PROPS_PATH)
 	_canyon_meshes = _extract_glb_meshes(CANYON_PROPS_PATH)
 	_mine_meshes = _extract_glb_meshes(GEOTEC_MINE_PATH)
+	_quarry_meshes = _extract_glb_meshes(QUARRY_NEST_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:

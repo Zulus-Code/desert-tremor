@@ -144,3 +144,24 @@ func _test_contextual_nav_markers() -> void:
 		"nearest_worm_xz": Vector2(-60.0, -50.0),
 	})
 	_check(m5_cleanup.size() == 1 and String(m5_cleanup[0]["id"]) == "m5_patrol", "M5 targets remaining patrol worm once generator destroyed")
+
+	# 6. Active M6 targets Boss during boss stage and thermobaric nest bomb / escape during bomb stage.
+	var m6_boss := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 6,
+		"m6_stage": BossRules.STAGE_BOSS,
+		"pos_xz": Vector2(-50.0, 12.0),
+		"fwd_xz": Vector2(-1.0, 0.0),
+		"has_nearest_worm": true,
+		"nearest_worm_xz": Vector2(-78.0, 10.0),
+	})
+	_check(m6_boss.size() == 1 and String(m6_boss[0]["id"]) == "m6_boss" and String(m6_boss[0]["kind"]) == NavigationRules.KIND_URGENT, "M6 marks Blind Burrower boss urgently")
+	var m6_escape := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 6,
+		"m6_stage": BossRules.STAGE_BOMB,
+		"bomb_state": BombRules.STATE_ARMED,
+		"pos_xz": BossRules.QUARRY_CENTER_XZ,
+		"fwd_xz": Vector2(-1.0, 0.0),
+	})
+	_check(m6_escape.size() == 1 and String(m6_escape[0]["id"]) == "m6_escape", "M6 armed thermobaric bomb flips compass to East escape")

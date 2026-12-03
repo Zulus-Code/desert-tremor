@@ -319,9 +319,19 @@ func _process(delta: float) -> void:
 		mission.advance_radio()
 
 	if input.next_mission_pressed and mission != null:
-		mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
+		if mission.is_outro_active():
+			mission.skip_outro()
+		else:
+			mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
 
 	if input.restart_pressed:
+		if campaign.mode == CampaignRules.MODE_FREEROAM:
+			_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, PI * 0.25)
+			if turret != null:
+				turret.reset()
+			if mission != null:
+				mission.restart_active_zone(campaign)
+			return
 		var cp := campaign.restart_checkpoint()
 		_active_mission_no = int(cp["mission_no"])
 		_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
@@ -338,10 +348,11 @@ func _process(delta: float) -> void:
 	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 50.0 * dt, 6.0, 52.0)
 
 	var mission_failed := mission != null and mission.is_failed()
-	_update_boost(dt, mission_failed)
+	var outro_active := mission != null and mission.is_outro_active()
+	_update_boost(dt, mission_failed or outro_active)
 
 	var on_track := track.is_on_track(_pos.x, _pos.z) or WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z)
-	if mission_failed:
+	if mission_failed or outro_active:
 		_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		_pos += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * (_speed * dt)
 	else:
@@ -391,6 +402,9 @@ func _process(delta: float) -> void:
 		turret_targets = mission_info.get("turret_targets", worms)
 		bump_positions = mission_info["bump_positions"]
 		_boost_cd_mult = minf(_boost_cd_mult, float(mission_info.get("boost_cooldown_mult", 1.0)))
+		outro_active = bool(mission_info.get("outro_active", false))
+		if outro_active:
+			_apply_outro_camera(mission_info.get("outro_camera", {}) as Dictionary, dt)
 		if bool(mission_info.get("just_exploded", false)):
 			_cam_shake = 0.55
 		elif bool(mission_info.get("just_hit", false)):
@@ -401,7 +415,7 @@ func _process(delta: float) -> void:
 		var reward_mult := float(mission_info.get("damage_mult_reward", 1.0))
 		if reward_mult > turret.damage_mult:
 			turret.damage_mult = reward_mult
-		if not mission_failed:
+		if not mission_failed and not outro_active:
 			weapon_info = turret.step(dt, rig, track, input, turret_targets, bump_positions)
 
 	if hud != null:
@@ -411,7 +425,7 @@ func _process(delta: float) -> void:
 				hud.set_radar_upgrade(true)
 			if rig != null and track != null:
 				var has_armor := bool(mission_info.get("armor_upgrade", false))
-				rig.set_armor_plates(has_armor, track.get_canyon_mesh("BuggyArmorPlates"), track.get_vcol_material())
+				rig.set_armor_plates(has_armor, track.get_world_pack_mesh("canyon", "BuggyArmorPlates"), track.get_vcol_material())
 			hud.set_radar(
 				mission_info["pings"],
 				float(mission_info["max_range"]),
@@ -616,3 +630,15 @@ func _update_camera(dt: float) -> void:
 	desired_pos.y = maxf(desired_pos.y, track.sample_height(desired_pos.x, desired_pos.z) + 0.85)
 	camera.global_position = camera.global_position.lerp(desired_pos, k) if dt < 0.99 else desired_pos
 	camera.look_at(target)
+
+
+func _apply_outro_camera(cam_info: Dictionary, dt: float) -> void:
+	if camera == null or cam_info.is_empty():
+		return
+	var pos := cam_info.get("pos", camera.global_position) as Vector3
+	var tgt := cam_info.get("look_at", Vector3.ZERO) as Vector3
+	if track != null:
+		pos.y = maxf(pos.y, track.sample_height(pos.x, pos.z) + 4.5)
+	var k := 1.0 if dt >= 0.99 else (1.0 - exp(-4.5 * dt))
+	camera.global_position = camera.global_position.lerp(pos, k)
+	camera.look_at(tgt)
