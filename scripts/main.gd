@@ -63,7 +63,7 @@ func _ready() -> void:
 	_apply_atmosphere_dict(_atmo_current)
 	_reset_buggy()
 	if mission != null:
-		mission.start_world_campaign(track, self, campaign)
+		mission.start_world_campaign(track, self, campaign, false)
 		campaign.mode = CampaignRules.MODE_MENU
 	if hud != null:
 		hud.set_menu_mode(true)
@@ -185,6 +185,8 @@ func _on_menu_action(action: Dictionary) -> void:
 	if kind == "resume":
 		if hud != null:
 			hud.set_menu_mode(false)
+		if mission != null:
+			mission.set_radio_paused(false)
 		input.suppress_combat_until_release()
 		return
 	if kind == "explore_freeroam":
@@ -193,6 +195,8 @@ func _on_menu_action(action: Dictionary) -> void:
 			turret.reset()
 		if hud != null:
 			hud.set_menu_mode(false)
+		if mission != null:
+			mission.set_radio_paused(false)
 		input.suppress_combat_until_release()
 		return
 	if kind == "start_mission":
@@ -300,6 +304,8 @@ func _process(delta: float) -> void:
 		var now_open := game_menu.toggle_menu(_menu_status_text())
 		if hud != null:
 			hud.set_menu_mode(now_open)
+		if mission != null:
+			mission.set_radio_paused(now_open)
 		if not now_open:
 			input.suppress_combat_until_release()
 		return
@@ -310,6 +316,8 @@ func _process(delta: float) -> void:
 			game_menu.close_menu()
 			if hud != null:
 				hud.set_menu_mode(false)
+			if mission != null:
+				mission.set_radio_paused(false)
 			input.suppress_combat_until_release()
 			return
 		if input.menu_move_y != 0:
@@ -416,6 +424,7 @@ func _process(delta: float) -> void:
 		if outro_active:
 			_apply_outro_camera(mission_info.get("outro_camera", {}) as Dictionary, dt)
 		if game_menu != null and mission.consume_victory_prompt():
+			mission.set_radio_paused(true)
 			if hud != null:
 				hud.set_world_map_open(false)
 				hud.set_menu_mode(true)

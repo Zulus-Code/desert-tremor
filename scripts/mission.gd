@@ -67,103 +67,6 @@ const M5_WORM_SPAWNS: Array[Vector2] = [
 	Vector2(-38.0, -26.0),
 ]
 
-const SPEAKER_PROFILES := {
-	"rhonda": {"name": "РОНДА", "role": "Сейсмолог PSS"},
-	"earl": {"name": "ЭРЛ", "role": "Механик гаража PSS"},
-	"val": {"name": "ВЭЛ", "role": "Фермер · Северное ранчо"},
-	"tech": {"name": "ТЕХНИК", "role": "Южная станция PSS"},
-	"geotec_agent": {"name": "АГЕНТ «ГЕОТЕК»", "role": "Куратор шахты · Сектор 5"},
-}
-
-const DIALOG_CAMPAIGN_DISPATCH: Array[Array] = [
-	["earl", "Прогрел турбину, протянул турель и поставил кассету вибро-приманок [G], Барсук. Старик ещё побегает — в песках зря газ не топи, сам знаешь, кто там под дюнами."],
-	["rhonda", "Без шуток: с ранчо Вэла только что сорвался звонок. За ночь пропала половина стада, а наш сейсмограф зашкаливает. Выезжай к северным воротам!"],
-]
-const DIALOG_M1_START: Array[Array] = [
-	["val", "Наконец-то PSS! Глянь на забор — дубовые столбы будто перекусили. А в пастбище севернее зияет чёртова воронка!"],
-	["rhonda", "Под песком три крупных сигнала — это грабоиды. Сбрасывай вибро-колышек [G], чтобы отвлечь тварь на сторону, или выманивай на рывке [Shift] под турель!"],
-	["val", "И ещё… прямо у края воронки торчит какая-то жёлтая тренога с мигалкой. Я такой дряни на своей земле не ставил!"],
-]
-const DIALOG_M1_TO_M2: Array[Array] = [
-	["rhonda", "Твари у ранчо легли, Барсук. Мы пробили частоту той треноги: чужая маркировка, корпорация «ГеоТек»."],
-	["earl", "«ГеоТек»?! Эти бурильщики клялись, что свернули разведку месяц назад. Значит, они до сих пор долбят грунт под долиной!"],
-	["rhonda", "От их зонда тянется низкочастотный след на восток — вдоль поваленных опор ЛЭП прямо в Красный каньон. Метка уже на радаре."],
-]
-const DIALOG_M2_START: Array[Array] = [
-	["rhonda", "Вижу тепловую и сейсмическую аномалию у грота — тут целая кладка! И прямо у входа стоит их активный ретранслятор."],
-	["earl", "Прижимайся к кладке вплотную, удерживай [E] для закладки заряда и сразу рви на рывке подальше — осколки накроют метров на тридцать!"],
-]
-const DIALOG_M2_TO_M3: Array[Array] = [
-	["rhonda", "Свод обрушен, кладка накрыта! Но перед взрывом их ретранслятор выплюнул мощный импульс на юг…"],
-	["tech", "Ронда! Барсук! Слышите меня?! Все датчики на южной станции взбесились — целая стая прёт прямо на бункер!"],
-	["rhonda", "Держи курс на красный маяк на юге! Эрл разблокировал усиленные заряды для турели (+50% урона) — пригодятся у станции."],
-]
-const DIALOG_M3_START: Array[Array] = [
-	["tech", "Слава небу, ты успел! Я врубил встречную глушилку на частоте «ГеоТек», и вся молодь пошла на мою антенну вместо города!"],
-	["rhonda", "Не отъезжай далеко от двери и прикрывай бункер, пока техник скачивает их зашифрованные логи!"],
-]
-const DIALOG_M3_WAVE2: Array[Array] = [
-	["rhonda", "Вторая волна с севера! Они координируются между собой — береги дверь станции!"],
-]
-const DIALOG_M3_WAVE3: Array[Array] = [
-	["tech", "Логи почти расшифрованы! Последняя волна на подходе — продержись ещё немного!"],
-]
-const DIALOG_M3_TO_M4: Array[Array] = [
-	["tech", "Антенна чиста! Переключаю маяк в штатный режим и сбрасываю на твой радар вектор движения целей — теперь видно, куда они ползут!"],
-	["rhonda", "Мы вскрыли их логи: главный источник сейсмоударов за западным проходом! «ГеоТек» завалили Юго-западный каньон каменной перемычкой на пути к старой шахте."],
-	["earl", "Там у них засел кислотный подвид — на каменных плитах черви не копают, держись за уступы и готовь двойной подрыв!"],
-]
-const DIALOG_M4_START: Array[Array] = [
-	["rhonda", "Станция фиксирует едкую био-активность: эти два стража плюются кислотой издалека! На скальных плитах они не достанут из-под земли, но следи за зелёным пятном прицела."],
-	["earl", "Заложи ОБА заряда [E] в каньоне — взрыватели синхронизируются на 9 секунд. Как поставишь второй, сразу жми на газ к восточному выходу!"],
-]
-const DIALOG_M4_ONE_BOMB: Array[Array] = [
-	["earl", "Первый заряд взведён и ждёт пару! Перебирайся по скальным уступам ко второй точке — синхронный таймер запустится, когда заложишь оба."],
-]
-const DIALOG_M4_BOTH_ARMED: Array[Array] = [
-	["rhonda", "Оба заряда на синхронизации! 9 секунд до детонации — выводи багги за границу каньона на восток!"],
-]
-const DIALOG_M4_VICTORY: Array[Array] = [
-	["rhonda", "Каменный завал снесён, кислотные стражи нейтрализованы! За каньоном на север открыт прямой проход к северо-западному плато и старой шахте «ГеоТек»."],
-	["earl", "Из каньона я вытащил листы титано-композита и сварил для тебя усиленную броню (+50 ОЗ, -35% по урону). В гараже подлатаемся до 150!"],
-	["geotec_agent", "Внимание, бродяги из PSS. Вы вошли в закрытый сектор добычи. Активирую сейсмоглушилку — можете попрощаться со своим радаром."],
-]
-const DIALOG_M5_START: Array[Array] = [
-	["rhonda", "Радар ослеп и забит фантомными отметками — глушилка работает с центра плато! Выслеживай грабоидов глазами по свежим бороздам на песке и бей турелью по генератору!"],
-	["geotec_agent", "Мы бурим глубинный сейсмопласт в этой шахте, и ваши жестянки нам не помеха. Охрана уже пошла на шум двигателя."],
-]
-const DIALOG_M5_GEN_DOWN: Array[Array] = [
-	["rhonda", "Отличный выстрел! Сейсмогенератор снесён, радар и частота полностью чисты! Добивай оставшихся червей у шахты!"],
-	["geotec_agent", "К чёрту генератор… образцы и данные уже в Западном карьере. Вы сами разбудили ту, кто спит под долиной!"],
-]
-const DIALOG_M5_VICTORY: Array[Array] = [
-	["rhonda", "Эфир полностью чист! Глубинный сонар поймал чудовищный инфразвуковой сигнал на западе — там Матка всего выводка в старом карьере."],
-	["earl", "С обломков генератора я снял бронебойные заряды и форсажный клапан: урон турели x2.0, а рывок [Shift] откатывается на 25% быстрее! Выдвигайся на финал!"],
-]
-const DIALOG_M6_START: Array[Array] = [
-	["rhonda", "Западный карьер. Перед логовом кружит стража — три волны грабоидов и плюющихся тварей. Сначала зачисти периметр!"],
-	["earl", "Матка под землёй слепа, но чует каждый оборот двигателя. Как вылезет — береги броню и держи под рукой вибро-приманку [G]!"],
-]
-const DIALOG_M6_BOSS: Array[Array] = [
-	["rhonda", "Вся стража легла — сонар гудит, на поверхность идёт Слепой роющий! Сбрось газ до тишины, и она потеряет тебя!"],
-	["earl", "Приманить её проще всего вибро-колышком [G]: пока грызёт ловушку, пасть раскрыта три секунды — бей всем стволом!"],
-]
-const DIALOG_M6_BOMB: Array[Array] = [
-	["rhonda", "Матка добита! Ставь термобарический заряд [E] прямо у входа в логово и рви на восток к выходу из карьера!"],
-]
-const DIALOG_M6_CLEANUP: Array[Array] = [
-	["rhonda", "Логово Матки обрушено, но взрывной волной по долине разбросало трёх последних уцелевших взрослых грабоидов. Кладка и Матка уничтожены — это последние особи!"],
-	["earl", "Все трое отмечены на компасе и карте [M]. Добей оставшуюся троицу, и долина Перфекшн будет чиста на 100%!"],
-]
-const DIALOG_M6_FINALE: Array[Array] = [
-	["val", "Матка под обвалами, последние беглецы добиты — долина Перфекшн наконец свободна! Спасибо вам, ребята!"],
-	["rhonda", "Сонар абсолютно чист по всем шести секторам — кладка сожжена, новых тварей взяться неоткуда. Запись «ГеоТек» передана маршалу."],
-	["earl", "Работа сделана на 100%, напарник. Впереди только тихая долина и никаких монстров под колёсами. ([Enter] — к экрану победы)"],
-]
-const DIALOG_GARAGE_REPAIR: Array[Array] = [
-	["earl", "Заскочил вовремя: протянул подвеску, заварил пробоины и долил масла. Броня 100% — удачной охоты!"],
-]
-
 var worms: Array[Dictionary] = []
 var player_hp := PLAYER_MAX_HP
 var failed := false
@@ -183,8 +86,11 @@ var _radio_queue: Array[Dictionary] = []
 var _radio_text := ""
 var _radio_speaker := ""
 var _radio_body := ""
+var _radio_clip_id := ""
 var _radio_timer := 0.0
 var _radio_duration := RADIO_LINE_DURATION
+var _radio_paused := false
+var _radio_player: AudioStreamPlayer
 var _elapsed := 0.0
 
 var _report_ring: MeshInstance3D
@@ -290,7 +196,12 @@ var _just_won_pending := false
 var _victory_ready := false
 
 
-func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
+func start_world_campaign(
+	track: DesertTrack,
+	world_parent: Node3D,
+	campaign: CampaignRules,
+	announce_dispatch: bool = true
+) -> void:
 	cleanup()
 	_init_shared_roots(track, world_parent)
 	player_hp = _max_hp(campaign)
@@ -300,7 +211,8 @@ func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: Ca
 	failed = false
 	ensure_zone_built(1, campaign)
 	_hide_all_worms()
-	_queue_dialog_beat(DIALOG_CAMPAIGN_DISPATCH, RADIO_LINE_DURATION)
+	if announce_dispatch:
+		_queue_dialog_beat("campaign_dispatch", RADIO_LINE_DURATION)
 
 
 func start_debug_mission(
@@ -365,12 +277,7 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_victory_ready = false
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
 	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
-	_radio_queue.clear()
-	_radio_text = ""
-	_radio_speaker = ""
-	_radio_body = ""
-	_radio_timer = 0.0
-	_radio_duration = RADIO_LINE_DURATION
+	_clear_radio_state()
 	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
 		if worms.is_empty():
 			_spawn_cleanup_stragglers()
@@ -388,6 +295,20 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 		_reset_zone_gameplay(_mission_no, true)
 	else:
 		_hide_all_worms()
+
+
+func _exit_tree() -> void:
+	_clear_radio_state()
+	if _radio_player != null and is_instance_valid(_radio_player):
+		remove_child(_radio_player)
+		_radio_player.free()
+		_radio_player = null
+
+
+func set_radio_paused(paused: bool) -> void:
+	_radio_paused = paused
+	if _radio_player != null:
+		_radio_player.stream_paused = paused
 
 
 func is_outro_active() -> bool:
@@ -433,22 +354,44 @@ func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd
 		body = "Финальная зачистка: добей оторвавшихся особей по красным меткам на компасе и карте [M]."
 	else:
 		body = "Следующая цель уже на ободке радара: %s (%s, %d м)." % [title, sector, dist]
-	_radio_queue.clear()
+	_clear_radio_state()
 	_play_radio_entry("rhonda", body, RADIO_LINE_DURATION)
 
 
 func advance_radio() -> bool:
 	if _radio_body.is_empty() and _radio_queue.is_empty():
 		return false
+	if _radio_player != null:
+		_radio_player.stop()
 	if _radio_queue.is_empty():
 		_radio_text = ""
 		_radio_speaker = ""
 		_radio_body = ""
+		_radio_clip_id = ""
 		_radio_timer = 0.0
 		return true
 	var nxt: Dictionary = _radio_queue.pop_front()
-	_play_radio_entry(String(nxt["speaker"]), String(nxt["body"]), float(nxt["duration"]))
+	_play_radio_entry(
+		String(nxt["speaker"]),
+		String(nxt["body"]),
+		float(nxt["duration"]),
+		String(nxt.get("clip_id", ""))
+	)
 	return true
+
+
+func _clear_radio_state() -> void:
+	_radio_queue.clear()
+	_radio_text = ""
+	_radio_speaker = ""
+	_radio_body = ""
+	_radio_clip_id = ""
+	_radio_timer = 0.0
+	_radio_duration = RADIO_LINE_DURATION
+	_radio_paused = false
+	if _radio_player != null:
+		_radio_player.stop()
+		_radio_player.stream = null
 
 
 func cleanup() -> void:
@@ -476,12 +419,7 @@ func cleanup() -> void:
 	_decoy_cooldown = 0.0
 	_decoy_seq = 0
 	_decoy_nodes.clear()
-	_radio_queue.clear()
-	_radio_text = ""
-	_radio_speaker = ""
-	_radio_body = ""
-	_radio_timer = 0.0
-	_radio_duration = RADIO_LINE_DURATION
+	_clear_radio_state()
 	completed = false
 	failed = false
 	active = false
@@ -586,7 +524,7 @@ func update(
 		if bool(step_events.get("garage_repaired", false)):
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
-			_queue_dialog_beat(DIALOG_GARAGE_REPAIR, RADIO_LINE_DURATION)
+			_queue_dialog_beat("garage_repair", RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.20, 0.35, 0.16)
 
@@ -679,8 +617,7 @@ func update(
 	var reward_dmg := MineRules.M5_TURRET_DAMAGE_MULT if m5_done else (M2_TURRET_DAMAGE_MULT if m2_done else 1.0)
 	var boost_cd_mult := MineRules.M5_BOOST_COOLDOWN_MULT if m5_done else 1.0
 
-	var sp_info: Dictionary = SPEAKER_PROFILES.get(_radio_speaker, {})
-	var sp_title := "%s · %s" % [String(sp_info.get("name", "")), String(sp_info.get("role", ""))] if not sp_info.is_empty() else ""
+	var sp_title := DialogRules.speaker_title(_radio_speaker)
 	sp_title = MineRules.glitch_speaker_title(sp_title, jam, _elapsed)
 	var outro_cam := BossRules.sample_outro_camera(_outro_timer) if _outro_active else {}
 
@@ -711,6 +648,8 @@ func update(
 		"radio_speaker": _radio_speaker,
 		"radio_speaker_title": sp_title,
 		"radio_body": _radio_body,
+		"radio_clip_id": _radio_clip_id,
+		"radio_playing": _radio_player != null and _radio_player.playing,
 		"radio_progress": clampf(_radio_timer / maxf(_radio_duration, 0.1), 0.0, 1.0) if not _radio_body.is_empty() else 0.0,
 		"radio_queue_remaining": _radio_queue.size(),
 		"completed": completed,
@@ -1004,7 +943,7 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	else:
 		if _report_ring != null:
 			_report_ring.visible = false
-		_queue_dialog_beat(DIALOG_M1_START, RADIO_LINE_DURATION)
+		_queue_dialog_beat("m1_start", RADIO_LINE_DURATION)
 
 
 func _apply_zone_scar(zone_no: int) -> void:
@@ -1085,7 +1024,7 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	if bool(trans.get("cleanup", false)):
 		_spawn_cleanup_stragglers()
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M6_CLEANUP, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m6_cleanup", RADIO_COMPLETE_DURATION)
 		return
 
 	var next_no := int(trans.get("next_mission_no", 0))
@@ -1093,15 +1032,15 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 		ensure_zone_built(next_no, campaign)
 	_radio_queue.clear()
 	if finished_no == 1:
-		_queue_dialog_beat(DIALOG_M1_TO_M2, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m1_to_m2", RADIO_COMPLETE_DURATION)
 	elif finished_no == 2:
-		_queue_dialog_beat(DIALOG_M2_TO_M3, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m2_to_m3", RADIO_COMPLETE_DURATION)
 	elif finished_no == 3:
-		_queue_dialog_beat(DIALOG_M3_TO_M4, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m3_to_m4", RADIO_COMPLETE_DURATION)
 	elif finished_no == 4:
-		_queue_dialog_beat(DIALOG_M4_VICTORY, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m4_victory", RADIO_COMPLETE_DURATION)
 	elif finished_no == 5:
-		_queue_dialog_beat(DIALOG_M5_VICTORY, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m5_victory", RADIO_COMPLETE_DURATION)
 
 
 func _hide_all_worms() -> void:
@@ -1358,7 +1297,7 @@ func _reset_mission5() -> void:
 	if _m5_blast_dust != null:
 		_m5_blast_dust.restart()
 		_m5_blast_dust.emitting = false
-	_queue_dialog_beat(DIALOG_M5_START, RADIO_LINE_DURATION)
+	_queue_dialog_beat("m5_start", RADIO_LINE_DURATION)
 
 
 func _step_mission5(
@@ -1387,7 +1326,7 @@ func _step_mission5(
 			input.rumble(0.75, 0.95, 0.35)
 		if not failed and alive_count > 0:
 			_radio_queue.clear()
-			_queue_dialog_beat(DIALOG_M5_GEN_DOWN, RADIO_LINE_DURATION)
+			_queue_dialog_beat("m5_gen_down", RADIO_LINE_DURATION)
 
 	if not failed and bool(_m5_generator.get("destroyed", false)) and alive_count == 0:
 		completed = true
@@ -1538,7 +1477,7 @@ func _reset_mission6() -> void:
 
 	var init_wave := BossRules.step_guard_waves(_m6_guard_state, 0, 0.0)
 	_spawn_quarry_wave(int(init_wave.get("wave_index", 0)), int(init_wave.get("spawn", 2)))
-	_queue_dialog_beat(DIALOG_M6_START, RADIO_LINE_DURATION)
+	_queue_dialog_beat("m6_start", RADIO_LINE_DURATION)
 
 
 func _spawn_worm_batch(list: Array[Dictionary]) -> void:
@@ -1622,7 +1561,7 @@ func _step_mission6_combat(
 			_m6_boss_alert = "listening"
 			_spawn_worm_batch([boss_dict])
 			_radio_queue.clear()
-			_queue_dialog_beat(DIALOG_M6_BOSS, RADIO_LINE_DURATION)
+			_queue_dialog_beat("m6_boss", RADIO_LINE_DURATION)
 		return hit
 
 	if _m6_stage == BossRules.STAGE_BOSS:
@@ -1654,7 +1593,7 @@ func _step_mission6_combat(
 			if _m6_bomb_zone_ring != null:
 				_m6_bomb_zone_ring.visible = true
 			_radio_queue.clear()
-			_queue_dialog_beat(DIALOG_M6_BOMB, RADIO_LINE_DURATION)
+			_queue_dialog_beat("m6_bomb", RADIO_LINE_DURATION)
 		return hit_b
 
 	return false
@@ -1800,7 +1739,7 @@ func _step_finale_cleanup(alive_count: int, campaign: CampaignRules, input: Inpu
 	_just_won_pending = true
 	_victory_ready = false
 	_radio_queue.clear()
-	_queue_dialog_beat(DIALOG_M6_FINALE, 4.2)
+	_queue_dialog_beat("m6_finale", 4.2)
 	if input != null:
 		input.rumble(0.45, 0.80, 0.35)
 
@@ -1956,7 +1895,7 @@ func _reset_mission4() -> void:
 	if _m4_blast_dust != null:
 		_m4_blast_dust.restart()
 		_m4_blast_dust.emitting = false
-	_queue_dialog_beat(DIALOG_M4_START, RADIO_LINE_DURATION)
+	_queue_dialog_beat("m4_start", RADIO_LINE_DURATION)
 
 
 func _reset_mission3() -> void:
@@ -1978,7 +1917,7 @@ func _reset_mission3() -> void:
 	var count := int(first_wave.get("spawn", 0))
 	if count > 0:
 		_spawn_station_wave(_current_wave_index, count)
-	_queue_dialog_beat(DIALOG_M3_START, RADIO_LINE_DURATION)
+	_queue_dialog_beat("m3_start", RADIO_LINE_DURATION)
 
 
 func _reset_mission2() -> void:
@@ -2009,7 +1948,7 @@ func _reset_mission2() -> void:
 		_blast_dust.restart()
 		_blast_dust.emitting = false
 
-	_queue_dialog_beat(DIALOG_M2_START, RADIO_LINE_DURATION)
+	_queue_dialog_beat("m2_start", RADIO_LINE_DURATION)
 
 
 func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController) -> void:
@@ -2148,11 +2087,11 @@ func _step_mission4(
 	_m4_bombs_placed_count = placed
 	if placed == 1 and not all_armed and not _m4_one_bomb_announced:
 		_m4_one_bomb_announced = true
-		_queue_dialog_beat(DIALOG_M4_ONE_BOMB, RADIO_LINE_DURATION)
+		_queue_dialog_beat("m4_one_bomb", RADIO_LINE_DURATION)
 	if all_armed and not bool(twin["exploded"]) and not _m4_both_armed_announced:
 		_m4_both_armed_announced = true
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M4_BOTH_ARMED, RADIO_LINE_DURATION)
+		_queue_dialog_beat("m4_both_armed", RADIO_LINE_DURATION)
 		if input != null:
 			input.rumble(0.42, 0.72, 0.25)
 
@@ -2608,9 +2547,9 @@ func _step_mission3(
 	if spawn_count > 0:
 		_spawn_station_wave(_current_wave_index, spawn_count)
 		if _current_wave_index == 1:
-			_queue_dialog_beat(DIALOG_M3_WAVE2, RADIO_LINE_DURATION)
+			_queue_dialog_beat("m3_wave2", RADIO_LINE_DURATION)
 		elif _current_wave_index == 2:
-			_queue_dialog_beat(DIALOG_M3_WAVE3, RADIO_LINE_DURATION)
+			_queue_dialog_beat("m3_wave3", RADIO_LINE_DURATION)
 	elif bool(wave_res.get("done", false)) and not completed:
 		completed = true
 		if input != null:
@@ -2834,31 +2773,62 @@ func _xz_distance(a: Vector3, b: Vector3) -> float:
 	return sqrt(dx * dx + dz * dz)
 
 
-func _queue_dialog_beat(lines: Array[Array], duration: float) -> void:
-	for entry in lines:
-		_queue_radio_entry(String(entry[0]), String(entry[1]), duration)
+func _queue_dialog_beat(beat_id: String, duration: float) -> void:
+	for entry: Dictionary in DialogRules.get_beat(beat_id):
+		_queue_radio_entry(
+			String(entry["speaker"]),
+			String(entry["text"]),
+			duration,
+			String(entry.get("id", ""))
+		)
 
 
-func _queue_radio_entry(speaker: String, body: String, duration: float) -> void:
+func _queue_radio_entry(speaker: String, body: String, duration: float, c_id: String = "") -> void:
 	if _radio_timer <= 0.0 and _radio_body.is_empty():
-		_play_radio_entry(speaker, body, duration)
+		_play_radio_entry(speaker, body, duration, c_id)
 	else:
-		_radio_queue.append({"speaker": speaker, "body": body, "duration": duration})
+		_radio_queue.append({"speaker": speaker, "body": body, "duration": duration, "clip_id": c_id})
 
 
-func _play_radio_entry(speaker: String, body: String, duration: float) -> void:
-	var sp_name := String((SPEAKER_PROFILES.get(speaker, {}) as Dictionary).get("name", speaker))
+func _ensure_radio_player() -> void:
+	if _radio_player == null:
+		_radio_player = AudioStreamPlayer.new()
+		_radio_player.name = "RadioVoicePlayer"
+		_radio_player.volume_db = -1.5
+		add_child(_radio_player)
+
+
+func _play_radio_entry(speaker: String, body: String, duration: float, c_id: String = "") -> void:
+	var sp_name := String((DialogRules.SPEAKER_PROFILES.get(speaker, {}) as Dictionary).get("name", speaker))
 	_radio_speaker = speaker
 	_radio_body = body
+	_radio_clip_id = c_id
 	_radio_text = "%s: «%s»" % [sp_name, body] if not sp_name.is_empty() else body
-	_radio_duration = maxf(duration, 0.5)
+
+	var audio_len := 0.0
+	_ensure_radio_player()
+	_radio_player.stop()
+	var audio_path := DialogRules.clip_path(c_id)
+	if not audio_path.is_empty() and ResourceLoader.exists(audio_path):
+		var stream := load(audio_path) as AudioStream
+		if stream != null:
+			audio_len = stream.get_length()
+			_radio_player.stream = stream
+			_radio_player.stream_paused = _radio_paused
+			_radio_player.play()
+		else:
+			_radio_player.stream = null
+	else:
+		_radio_player.stream = null
+
+	_radio_duration = DialogRules.resolve_line_duration(duration, audio_len)
 	_radio_timer = _radio_duration
 
 
 func _step_radio(delta: float) -> void:
-	if _radio_timer <= 0.0:
+	if _radio_timer <= 0.0 or _radio_paused:
 		return
-	_radio_timer -= delta
+	_radio_timer = DialogRules.step_timer(_radio_timer, delta, _radio_paused)
 	if _radio_timer <= 0.0:
 		advance_radio()
 
