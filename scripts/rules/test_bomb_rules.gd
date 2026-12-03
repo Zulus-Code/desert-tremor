@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_fuse_counts_down_and_explodes_at_10_s()
 	_test_blast_damage_inside_outside_radius()
 	_test_damage_below_player_hp()
+	_test_twin_bombs_require_both_and_sync_detonate()
 
 	if _failures == 0:
 		print("ALL BOMB RULE TESTS PASSED")
@@ -145,3 +146,28 @@ func _test_damage_below_player_hp() -> void:
 
 	var dmg := BombRules.blast_damage(Vector3.ZERO, Vector3.ZERO)
 	_check(dmg > 0.0 and dmg < 100.0, "blast damage must be positive and below full player HP (100)")
+
+
+func _test_twin_bombs_require_both_and_sync_detonate() -> void:
+	var z_a := Vector3(-56.0, 0.0, 74.0)
+	var z_b := Vector3(-60.0, 0.0, 46.0)
+	var bombs: Array[Dictionary] = [BombRules.make_bomb(), BombRules.make_bomb()]
+
+	BombRules.start_place(bombs[0], z_a, z_a)
+	BombRules.step_place(bombs[0], z_a, z_a, BombRules.PLACE_SEC, 0.0, true)
+	_check(String(bombs[0]["state"]) == BombRules.STATE_ARMED_WAIT, "first twin bomb waits in armed_wait")
+
+	# Advancing 5s with only 1 bomb placed must NOT start countdown or explode.
+	var wait_res := BombRules.step_twin_bombs(bombs, 5.0)
+	_check(int(wait_res["placed_count"]) == 1 and not bool(wait_res["all_armed"]) and not bool(wait_res["exploded"]), "twin fuse holds until second bomb is placed")
+
+	# Place second bomb -> both become armed simultaneously and count down SYNC_FUSE_SEC.
+	BombRules.start_place(bombs[1], z_b, z_b)
+	BombRules.step_place(bombs[1], z_b, z_b, BombRules.PLACE_SEC, 0.0, true)
+	var armed_res := BombRules.step_twin_bombs(bombs, 0.1)
+	_check(bool(armed_res["all_armed"]) and int(armed_res["placed_count"]) == 2, "both placed bombs arm together")
+	_check(String(bombs[0]["state"]) == BombRules.STATE_ARMED and String(bombs[1]["state"]) == BombRules.STATE_ARMED, "both bomb states transition to armed")
+
+	var boom_res := BombRules.step_twin_bombs(bombs, BombRules.SYNC_FUSE_SEC)
+	_check(bool(boom_res["exploded"]), "synchronized twin bombs explode together")
+	_check(String(bombs[0]["state"]) == BombRules.STATE_EXPLODED and String(bombs[1]["state"]) == BombRules.STATE_EXPLODED, "both twin bombs reach exploded state")

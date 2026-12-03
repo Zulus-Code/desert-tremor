@@ -88,7 +88,7 @@ func step(
 			"alive": true,
 			"priority": prio,
 			"hp": float(w.get("hp", WormRules.WORM_HP)),
-			"max_hp": WormRules.WORM_HP,
+			"max_hp": float(w.get("max_hp", WormRules.WORM_HP)),
 			"phase": phase,
 			"label": String(w.get("label", "Грабоид")),
 		}

@@ -43,6 +43,7 @@ var wheel_steer: Dictionary = {}
 var turret_yaw: Node3D
 var turret_pitch: Node3D
 var steering_wheel: Node3D
+var _armor_node: MeshInstance3D
 var wheel_radius := 0.425
 var wheelbase := 2.6
 var track_width := 1.52
@@ -104,6 +105,25 @@ func summary() -> String:
 		turret_yaw != null, turret_pitch != null, steering_wheel != null,
 		wheel_radius, wheelbase, track_width,
 	]
+
+
+func set_armor_plates(enabled: bool, armor_mesh: Mesh = null, armor_mat: Material = null) -> void:
+	if chassis_body == null:
+		return
+	if not enabled:
+		if _armor_node != null:
+			_armor_node.visible = false
+		return
+	if _armor_node == null and armor_mesh != null:
+		_armor_node = MeshInstance3D.new()
+		_armor_node.name = "BuggyArmorPlates"
+		_armor_node.mesh = armor_mesh
+		if armor_mat != null:
+			_armor_node.material_override = armor_mat
+		_armor_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		chassis_body.add_child(_armor_node)
+	if _armor_node != null:
+		_armor_node.visible = true
 
 
 func _setup_wheels(by_name: Dictionary, claimed: Dictionary) -> void:

@@ -6,6 +6,8 @@ const MODE_MENU := "menu"
 const MODE_TRANSIT := "transit"
 const MODE_ACTIVE := "active"
 const MODE_FREEROAM := "freeroam"
+const ARMOR_HP_BONUS := 50.0
+const ARMOR_DAMAGE_MULT := 0.65
 
 var mode := MODE_MENU
 var target_mission_no := 1
@@ -56,6 +58,18 @@ func mark_zone_built(mission_no: int) -> void:
 
 func is_zone_built(mission_no: int) -> bool:
 	return bool(built_zones.get(mission_no, false))
+
+
+func has_armor_upgrade() -> bool:
+	return bool(completed_zones.get(4, false))
+
+
+func get_max_hp() -> float:
+	return 100.0 + (ARMOR_HP_BONUS if has_armor_upgrade() else 0.0)
+
+
+func get_damage_multiplier() -> float:
+	return ARMOR_DAMAGE_MULT if has_armor_upgrade() else 1.0
 
 
 func can_activate_zone(mission_no: int) -> bool:
@@ -145,17 +159,18 @@ func get_transit_waypoint(pos_xz: Vector2, fwd_xz: Vector2) -> Dictionary:
 			"kind": "zone",
 		}
 	if mode == MODE_FREEROAM:
-		var m4_cfg := WorldRules.get_zone_config(4)
-		var m4_wp := m4_cfg["waypoint_xz"] as Vector2
-		var bd4 := WorldRules.bearing_and_distance(pos_xz, fwd_xz, m4_wp)
+		var next_no := mini(WorldRules.PLAYABLE_MISSION_COUNT + 1, WorldRules.TOTAL_ZONE_COUNT)
+		var next_cfg := WorldRules.get_zone_config(next_no)
+		var next_wp := next_cfg["waypoint_xz"] as Vector2
+		var bd_next := WorldRules.bearing_and_distance(pos_xz, fwd_xz, next_wp)
 		return {
 			"active": true,
-			"mission_no": 4,
-			"title": String(m4_cfg["title"]),
-			"sector": String(m4_cfg["sector"]),
-			"world_xz": m4_wp,
-			"angle_deg": float(bd4["angle_deg"]),
-			"distance": float(bd4["distance"]),
+			"mission_no": next_no,
+			"title": String(next_cfg["title"]),
+			"sector": String(next_cfg["sector"]),
+			"world_xz": next_wp,
+			"angle_deg": float(bd_next["angle_deg"]),
+			"distance": float(bd_next["distance"]),
 			"kind": "sector_teaser",
 		}
 	return {"active": false}

@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_damage_window_and_death()
 	_test_retreat_and_cycle_back()
 	_test_radar_angles_and_filtering()
+	_test_rock_impassable_and_spitter_acid()
 
 	if _failures == 0:
 		print("ALL WORM RULE TESTS PASSED")
@@ -216,3 +217,45 @@ func _test_radar_angles_and_filtering() -> void:
 		60.0
 	)
 	_check(east_pings.size() == 1 and is_equal_approx(float(east_pings[0]["angle_deg"]), 0.0), "radar angle must be relative to player forward")
+
+
+func _test_rock_impassable_and_spitter_acid() -> void:
+	_check(WormRules.NOISE_BASE < WormRules.ATTACK_RADIUS, "NOISE_BASE must stay below ATTACK_RADIUS for stealth")
+
+	# Rock shelf blocks underground worm straight ahead at z <= -10.
+	var rock_fn := func(x: float, z: float) -> bool:
+		return absf(x) <= 5.0 and z >= -14.0 and z <= -8.0
+
+	var blocked_w := {"id": "wb", "pos": Vector3(0.0, 0.0, -16.0), "phase": WormRules.PHASE_APPROACH, "hp": 100.0}
+	var quiet_on_rock := {"pos": Vector3(0.0, 0.0, -10.0), "speed": 15.0, "boosting": false, "on_rock": true}
+	var stepped := WormRules.step_worm(blocked_w, quiet_on_rock, 0.25, rock_fn)
+	var sp := stepped["pos"] as Vector3
+	_check(not bool(rock_fn.call(sp.x, sp.z)), "worm must never burrow inside rock shelf")
+
+	# Spitter worm at range spits acid toward player on rock, then becomes vulnerable.
+	var spitter := {
+		"id": "sp1",
+		"variant": WormRules.VARIANT_SPITTER,
+		"pos": Vector3(0.0, 0.0, -24.0),
+		"phase": WormRules.PHASE_APPROACH,
+		"hp": WormRules.SPITTER_HP,
+	}
+	var spit_w := WormRules.step_worm(spitter, quiet_on_rock, 0.1, rock_fn)
+	_check(spit_w["phase"] == WormRules.PHASE_ATTACK and String(spit_w.get("attack_kind", "")) == "acid_spit", "spitter initiates ranged acid spit")
+	spit_w = WormRules.step_worm(spit_w, quiet_on_rock, WormRules.TELEGRAPH_SEC + 0.05, rock_fn)
+	_check(bool(spit_w["just_attacked"]) and spit_w["phase"] == WormRules.PHASE_VULNERABLE, "spit fires and opens vulnerable window")
+	var atk: Dictionary = spit_w["last_attack"]
+	_check(String(atk["kind"]) == "acid_spit", "last_attack records acid_spit kind")
+
+	# Acid projectile flies, hits target creating pool and dealing impact damage, then pool ticks DPS and expires.
+	var spits: Array[Dictionary] = [WormRules.make_acid_spit(Vector3(0.0, 0.0, -24.0), Vector3(0.0, 0.0, -10.0))]
+	var mid_flight := WormRules.step_acid_spits(spits, Vector3(0.0, 0.0, -10.0), 0.2)
+	_check((mid_flight["spits"] as Array).size() == 1 and is_equal_approx(float(mid_flight["impact_damage"]), 0.0), "mid-flight spit does not damage yet")
+	var landed := WormRules.step_acid_spits(mid_flight["spits"] as Array[Dictionary], Vector3(0.0, 0.0, -10.0), WormRules.SPIT_FLIGHT_SEC)
+	_check(float(landed["impact_damage"]) > 0.0 and (landed["new_pools"] as Array).size() == 1, "landing spit deals damage and spawns pool")
+
+	var pools: Array[Dictionary] = landed["new_pools"] as Array[Dictionary]
+	var tick := WormRules.step_acid_pools(pools, Vector3(0.0, 0.0, -10.0), 1.0)
+	_check(float(tick["pool_damage"]) > 0.0, "standing in acid pool deals DPS")
+	var expired := WormRules.step_acid_pools(tick["pools"] as Array[Dictionary], Vector3.ZERO, WormRules.ACID_POOL_DURATION)
+	_check((expired["pools"] as Array).is_empty(), "acid pool clears after duration")

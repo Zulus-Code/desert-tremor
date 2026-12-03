@@ -53,9 +53,17 @@ func _test_seamless_campaign_progression() -> void:
 	_check(int(at_m3["activated_mission"]) == 3 and c.mode == CampaignRules.MODE_ACTIVE, "entering M3 perimeter activates Mission 3")
 
 	var done3 := c.complete_active_mission()
-	_check(bool(done3["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M3 completion enters freeroam across the scarred valley")
-	var wp4 := c.get_transit_waypoint(Vector2(18.0, 92.0), Vector2(0.0, 1.0))
-	_check(bool(wp4["active"]) and String(wp4["kind"]) == "sector_teaser", "freeroam points toward future M4 western ridge")
+	_check(int(done3["next_mission_no"]) == 4 and not bool(done3["freeroam"]) and c.mode == CampaignRules.MODE_TRANSIT, "M3 completion transitions to transit M4")
+	_check(not c.has_armor_upgrade() and is_equal_approx(c.get_max_hp(), 100.0), "buggy armor is locked before M4 completion")
+
+	var at_m4 := c.step_position(Vector2(-32.0, 62.0), 100.0)
+	_check(int(at_m4["activated_mission"]) == 4 and c.mode == CampaignRules.MODE_ACTIVE, "entering M4 canyon activates Mission 4")
+
+	var done4 := c.complete_active_mission()
+	_check(bool(done4["freeroam"]) and c.mode == CampaignRules.MODE_FREEROAM, "M4 completion enters freeroam across the scarred valley")
+	_check(c.has_armor_upgrade() and is_equal_approx(c.get_max_hp(), 150.0) and c.get_damage_multiplier() < 0.7, "M4 completion unlocks Buggy Armor (+50 HP & damage reduction)")
+	var wp5 := c.get_transit_waypoint(Vector2(-56.0, 34.0), Vector2(0.0, -1.0))
+	_check(bool(wp5["active"]) and int(wp5["mission_no"]) == 5 and String(wp5["kind"]) == "sector_teaser", "freeroam points toward future M5 GeoTek Mine")
 
 
 func _test_out_of_order_zone_is_ignored() -> void:
@@ -91,6 +99,7 @@ func _test_garage_repair_and_checkpoint_restart() -> void:
 
 func _test_debug_launch_keeps_teleport_and_history() -> void:
 	var c := CampaignRules.new()
-	var dbg := c.start_debug_mission(3)
+	var dbg := c.start_debug_mission(4)
 	_check(bool(dbg["teleport"]) and c.mode == CampaignRules.MODE_ACTIVE, "debug menu launch keeps intentional teleport")
-	_check(c.target_mission_no == 3 and bool(c.completed_zones.get(1, false)) and bool(c.completed_zones.get(2, false)), "debug M3 marks M1-M2 complete for world consistency")
+	_check(c.target_mission_no == 4 and bool(c.completed_zones.get(1, false)) and bool(c.completed_zones.get(2, false)) and bool(c.completed_zones.get(3, false)), "debug M4 marks M1-M3 complete for world consistency")
+	_check(not c.has_armor_upgrade(), "debug M4 starts without M4 armor reward until finished")

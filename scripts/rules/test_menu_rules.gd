@@ -25,12 +25,13 @@ func _test_initial_menu_state() -> void:
 	_check(menu.is_open, "menu starts open at launch")
 	_check(not menu.has_active_mission, "no active mission on fresh boot")
 	var entries := menu.build_entries()
-	_check(entries.size() == 4, "fresh menu lists Start New + 3 test missions (got %d)" % entries.size())
+	_check(entries.size() == 5, "fresh menu lists Start New + 4 test missions (got %d)" % entries.size())
 	_check(String(entries[0]["kind"]) == "start_new", "first option is start from Mission 1")
 	_check(int(entries[0]["mission_no"]) == 1, "start_new targets Mission 1")
 	_check(String(entries[1]["id"]) == "test_1" and int(entries[1]["mission_no"]) == 1, "includes Mission 1 test entry")
 	_check(String(entries[2]["id"]) == "test_2" and int(entries[2]["mission_no"]) == 2, "includes Mission 2 test entry")
 	_check(String(entries[3]["id"]) == "test_3" and int(entries[3]["mission_no"]) == 3, "includes Mission 3 test entry")
+	_check(String(entries[4]["id"]) == "test_4" and int(entries[4]["mission_no"]) == 4, "includes Mission 4 test entry")
 	_check(MenuRules.get_missions().size() == MenuRules.MISSION_COUNT, "mission catalog matches count")
 
 
@@ -47,7 +48,7 @@ func _test_start_from_beginning_resets_upgrades() -> void:
 
 func _test_test_mission_selection_any_mission() -> void:
 	var menu := MenuRules.new()
-	for target in [1, 2, 3]:
+	for target in [1, 2, 3, 4]:
 		menu.open_menu()
 		var entries := menu.build_entries()
 		var test_idx := -1
@@ -67,21 +68,21 @@ func _test_test_mission_selection_any_mission() -> void:
 	var clamped_low := menu.start_mission_direct(0, true)
 	var clamped_high := menu.start_mission_direct(99, true)
 	_check(int(clamped_low["mission_no"]) == 1, "mission number clamps low to 1")
-	_check(int(clamped_high["mission_no"]) == 3, "mission number clamps high to 3")
+	_check(int(clamped_high["mission_no"]) == 4, "mission number clamps high to 4")
 
 
 func _test_cyclic_navigation_and_toggle_guards() -> void:
 	var menu := MenuRules.new()
 	# Cannot close menu with Esc before starting a mission.
 	_check(menu.toggle_menu(), "toggle_menu keeps menu open when no mission is active")
-	_check(menu.move_selection(-1) == 3, "up from top wraps to last entry")
+	_check(menu.move_selection(-1) == 4, "up from top wraps to last entry")
 	_check(menu.move_selection(1) == 0, "down from bottom wraps back to top")
 
 	# Start Mission 2, reopen pause menu -> Resume appears at index 0.
 	menu.start_mission_direct(2, true)
 	_check(menu.toggle_menu(), "toggle_menu opens pause menu during gameplay")
 	var paused_entries := menu.build_entries()
-	_check(paused_entries.size() == 5, "paused menu adds Resume entry")
+	_check(paused_entries.size() == 6, "paused menu adds Resume entry")
 	_check(String(paused_entries[0]["kind"]) == "resume", "first paused entry is Resume")
 	_check(menu.selected_index == 0, "reopening menu resets cursor to Resume")
 	var resume_res := menu.activate_selected()
@@ -106,6 +107,10 @@ func _test_campaign_progression_preserves_upgrades() -> void:
 	_check(String(next3["action"]) == "start_mission" and int(next3["mission_no"]) == 3, "Mission 2 advances to Mission 3")
 	_check(not bool(next3["reset_upgrades"]), "advancing to Mission 3 preserves M2 damage upgrade")
 
-	_check(not MenuRules.has_next_mission(3) and MenuRules.next_mission_no(3) == 0, "no mission after Mission 3")
+	var next4 := menu.advance_mission()
+	_check(String(next4["action"]) == "start_mission" and int(next4["mission_no"]) == 4, "Mission 3 advances to Mission 4")
+	_check(not bool(next4["reset_upgrades"]), "advancing to Mission 4 preserves upgrades")
+
+	_check(not MenuRules.has_next_mission(4) and MenuRules.next_mission_no(4) == 0, "no mission after Mission 4")
 	var none_res := menu.advance_mission()
 	_check(String(none_res["action"]) == "none", "advance_mission at final mission returns none")

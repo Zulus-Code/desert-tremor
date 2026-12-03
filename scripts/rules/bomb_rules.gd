@@ -4,6 +4,7 @@ extends RefCounted
 
 const PLACE_SEC := 2.5
 const FUSE_SEC := 10.0
+const SYNC_FUSE_SEC := 9.0
 const BLAST_RADIUS := 35.0
 const BLAST_DAMAGE := 50.0
 const ZONE_RADIUS := 6.0
@@ -12,6 +13,7 @@ const TIMER_EPS := 0.0001
 
 const STATE_IDLE := "idle"
 const STATE_PLACING := "placing"
+const STATE_ARMED_WAIT := "armed_wait"
 const STATE_ARMED := "armed"
 const STATE_EXPLODED := "exploded"
 
@@ -61,10 +63,11 @@ static func step_place(
 	player_pos: Vector3,
 	zone_center: Vector3,
 	delta: float,
-	player_speed: float = -1.0
+	player_speed: float = -1.0,
+	wait_for_pair: bool = false
 ) -> Dictionary:
 	var state := String(bomb.get("state", STATE_IDLE))
-	if state == STATE_ARMED:
+	if state == STATE_ARMED or state == STATE_ARMED_WAIT:
 		return {"status": STATUS_ARMED, "progress": 1.0}
 	if state != STATE_PLACING:
 		return {"status": STATUS_CANCELLED, "progress": 0.0}
@@ -78,7 +81,7 @@ static func step_place(
 
 	var place_t := float(bomb.get("place_t", 0.0)) + step_dt
 	if place_t >= PLACE_SEC - TIMER_EPS:
-		bomb["state"] = STATE_ARMED
+		bomb["state"] = STATE_ARMED_WAIT if wait_for_pair else STATE_ARMED
 		bomb["place_t"] = PLACE_SEC
 		bomb["fuse_t"] = 0.0
 		bomb.erase("_last_pos")
@@ -90,6 +93,61 @@ static func step_place(
 	return {
 		"status": STATUS_PLACING,
 		"progress": clampf(place_t / PLACE_SEC, 0.0, 1.0),
+	}
+
+
+static func step_twin_bombs(
+	bombs: Array[Dictionary],
+	delta: float,
+	fuse_sec: float = SYNC_FUSE_SEC
+) -> Dictionary:
+	var placed_count := 0
+	var armed_count := 0
+	for b in bombs:
+		var st := String(b.get("state", STATE_IDLE))
+		if st == STATE_ARMED_WAIT:
+			placed_count += 1
+		elif st == STATE_ARMED or st == STATE_EXPLODED:
+			placed_count += 1
+			armed_count += 1
+
+	var total := bombs.size()
+	if total <= 0 or placed_count < total:
+		return {
+			"placed_count": placed_count,
+			"total": total,
+			"all_armed": false,
+			"remaining": 0.0,
+			"exploded": false,
+		}
+
+	if armed_count < total:
+		for b in bombs:
+			b["state"] = STATE_ARMED
+			b["fuse_t"] = 0.0
+
+	var step_dt := maxf(delta, 0.0)
+	var remaining := fuse_sec
+	var exploded := false
+	for b in bombs:
+		if String(b.get("state", STATE_IDLE)) != STATE_ARMED:
+			continue
+		var fuse_t := float(b.get("fuse_t", 0.0)) + step_dt
+		if fuse_t >= fuse_sec - TIMER_EPS:
+			b["state"] = STATE_EXPLODED
+			b["fuse_t"] = fuse_sec
+			remaining = 0.0
+			exploded = true
+		else:
+			b["fuse_t"] = fuse_t
+			remaining = maxf(0.0, fuse_sec - fuse_t)
+
+	return {
+		"placed_count": placed_count,
+		"total": total,
+		"all_armed": true,
+		"remaining": remaining,
+		"exploded": exploded,
 	}
 
 

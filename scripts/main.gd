@@ -200,6 +200,8 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 		if reset_upgrades:
 			turret.damage_mult = 1.0
 		turret.reset()
+	if rig != null and reset_upgrades:
+		rig.set_armor_plates(false)
 	if hud != null:
 		if reset_upgrades:
 			hud.set_radar_upgrade(false)
@@ -327,7 +329,7 @@ func _process(delta: float) -> void:
 	var mission_failed := mission != null and mission.is_failed()
 	_update_boost(dt, mission_failed)
 
-	var on_track := track.is_on_track(_pos.x, _pos.z)
+	var on_track := track.is_on_track(_pos.x, _pos.z) or WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z)
 	if mission_failed:
 		_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		_pos += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * (_speed * dt)
@@ -393,6 +395,9 @@ func _process(delta: float) -> void:
 		if not mission_info.is_empty():
 			if bool(mission_info.get("radar_upgrade", false)):
 				hud.set_radar_upgrade(true)
+			if rig != null and track != null:
+				var has_armor := bool(mission_info.get("armor_upgrade", false))
+				rig.set_armor_plates(has_armor, track.get_canyon_mesh("BuggyArmorPlates"), track.get_vcol_material())
 			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]), mission_info.get("waypoint", {}) as Dictionary)
 			hud.set_combat_status(
 				int(mission_info["worms_alive"]),

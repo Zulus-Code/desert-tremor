@@ -37,6 +37,26 @@ const STATION_MAST_HEIGHT := 9.0
 const WAVE_SPAWN_MIN_R := 66.0
 const WAVE_SPAWN_MAX_R := 92.0
 
+const M4_WORM_SPAWNS: Array[Vector2] = [
+	Vector2(-48.0, 71.0),
+	Vector2(-65.0, 50.0),
+]
+const M4_WALL_PILLARS: Array[Array] = [
+	[Vector2(-68.0, 35.0), 0.3, Vector3(1.05, 1.05, 1.05)],
+	[Vector2(-73.0, 46.0), 1.1, Vector3(1.10, 1.08, 1.0)],
+	[Vector2(-77.0, 58.0), -0.4, Vector3(1.15, 1.12, 1.05)],
+	[Vector2(-73.0, 73.0), 0.8, Vector3(1.08, 1.02, 1.0)],
+	[Vector2(-64.0, 82.0), 0.1, Vector3(1.12, 1.05, 1.05)],
+	[Vector2(-50.0, 83.0), -0.5, Vector3(1.12, 1.06, 1.0)],
+	[Vector2(-37.0, 75.0), 0.9, Vector3(1.0, 0.96, 0.96)],
+	[Vector2(-43.0, 35.0), -0.3, Vector3(1.05, 1.05, 1.05)],
+	[Vector2(-39.0, 47.0), 0.6, Vector3(1.0, 1.0, 1.0)],
+	[Vector2(-67.0, 21.0), 0.4, Vector3(1.05, 1.0, 1.0)],
+	[Vector2(-45.0, 21.0), -0.4, Vector3(1.05, 1.0, 1.0)],
+]
+const MAX_ACID_SPIT_FX := 6
+const MAX_ACID_POOL_FX := 8
+
 const SPEAKER_PROFILES := {
 	"rhonda": {"name": "РОНДА", "role": "Сейсмолог PSS"},
 	"earl": {"name": "ЭРЛ", "role": "Механик гаража PSS"},
@@ -77,10 +97,24 @@ const DIALOG_M3_WAVE2: Array[Array] = [
 const DIALOG_M3_WAVE3: Array[Array] = [
 	["tech", "Логи почти расшифрованы! Последняя волна на подходе — продержись ещё немного!"],
 ]
-const DIALOG_M3_VICTORY: Array[Array] = [
+const DIALOG_M3_TO_M4: Array[Array] = [
 	["tech", "Антенна чиста! Переключаю маяк в штатный режим и сбрасываю на твой радар вектор движения целей — теперь видно, куда они ползут!"],
-	["rhonda", "Мы вскрыли их логи: главный сейсмогенератор «ГеоТек» спрятан за западным хребтом, в районе старой шахты. Там источник всего кошмара."],
-	["earl", "Главная охота ещё впереди. Долина Перфекшн твоя, Барсук — можешь осмотреть сектора или заскочить в гараж на ремонт."],
+	["rhonda", "Мы вскрыли их логи: главный источник сейсмоударов за западным проходом! «ГеоТек» завалили Юго-западный каньон каменной перемычкой на пути к старой шахте."],
+	["earl", "Там у них засел кислотный подвид — на каменных плитах черви не копают, держись за уступы и готовь двойной подрыв!"],
+]
+const DIALOG_M4_START: Array[Array] = [
+	["rhonda", "Станция фиксирует едкую био-активность: эти два стража плюются кислотой издалека! На скальных плитах они не достанут из-под земли, но следи за зелёным пятном прицела."],
+	["earl", "Заложи ОБА заряда [E] в каньоне — взрыватели синхронизируются на 9 секунд. Как поставишь второй, сразу жми на газ к восточному выходу!"],
+]
+const DIALOG_M4_ONE_BOMB: Array[Array] = [
+	["earl", "Первый заряд взведён и ждёт пару! Перебирайся по скальным уступам ко второй точке — синхронный таймер запустится, когда заложишь оба."],
+]
+const DIALOG_M4_BOTH_ARMED: Array[Array] = [
+	["rhonda", "Оба заряда на синхронизации! 9 секунд до детонации — выводи багги за границу каньона на восток!"],
+]
+const DIALOG_M4_VICTORY: Array[Array] = [
+	["rhonda", "Каменный завал снесён, кислотные стражи нейтрализованы! Проход на север открыт — впереди северо-западное плато и заброшенная шахта «ГеоТек»."],
+	["earl", "Из каньона я вытащил листы титано-композита и сварил для тебя усиленную броню (+50 ОЗ, -35% по урону). В гараже подлатаемся до 150!"],
 ]
 const DIALOG_GARAGE_REPAIR: Array[Array] = [
 	["earl", "Заскочил вовремя: протянул подвеску, заварил пробоины и долил масла. Броня 100% — удачной охоты!"],
@@ -140,11 +174,36 @@ var _wave_rng := RandomNumberGenerator.new()
 var _prev_worm_positions: Dictionary = {}
 var _worm_headings: Dictionary = {}
 
+var _m4_root: Node3D
+var _m4_barricade: MeshInstance3D
+var _m4_barricade_base_y := 0.0
+var _m4_blockade_pos := Vector3.ZERO
+var _m4_bomb_positions: Array[Vector3] = []
+var _m4_bomb_rings: Array[MeshInstance3D] = []
+var _m4_bomb_ring_mats: Array[StandardMaterial3D] = []
+var _m4_bomb_meshes: Array[MeshInstance3D] = []
+var _m4_bomb_mats: Array[StandardMaterial3D] = []
+var _m4_bombs: Array[Dictionary] = []
+var _m4_bomb_state_hud := BombRules.STATE_IDLE
+var _m4_bombs_placed_count := 0
+var _m4_one_bomb_announced := false
+var _m4_both_armed_announced := false
+var _m4_crater_ring: MeshInstance3D
+var _m4_blast_light: OmniLight3D
+var _m4_blast_dust: GPUParticles3D
+var _m4_barricade_tween: Tween
+var _m4_flash_tween: Tween
+var _acid_spits: Array[Dictionary] = []
+var _acid_pools: Array[Dictionary] = []
+var _acid_spit_fx: Array[MeshInstance3D] = []
+var _acid_pool_fx: Array[MeshInstance3D] = []
+var _acid_pool_sfx_timer := 0.0
+
 
 func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
 	cleanup()
 	_init_shared_roots(track, world_parent)
-	player_hp = PLAYER_MAX_HP
+	player_hp = _max_hp(campaign)
 	_mission_no = 1
 	active = false
 	completed = false
@@ -162,7 +221,7 @@ func start_debug_mission(
 ) -> void:
 	cleanup()
 	_init_shared_roots(track, world_parent)
-	player_hp = PLAYER_MAX_HP
+	player_hp = _max_hp(campaign)
 	for zno in range(1, mission_no + 1):
 		ensure_zone_built(zno, campaign)
 		if zno < mission_no:
@@ -178,7 +237,9 @@ func ensure_zone_built(zone_no: int, campaign: CampaignRules) -> void:
 	_zones_container.add_child(zroot)
 	_zone_roots[zone_no] = zroot
 
-	if zone_no == 3:
+	if zone_no == 4:
+		_build_mission4(zroot)
+	elif zone_no == 3:
 		_build_mission3(zroot)
 	elif zone_no == 2:
 		_build_mission2(zroot)
@@ -201,7 +262,7 @@ func activate_zone(mission_no: int, campaign: CampaignRules) -> void:
 
 
 func restart_active_zone(campaign: CampaignRules) -> void:
-	player_hp = PLAYER_MAX_HP
+	player_hp = _max_hp(campaign)
 	failed = false
 	completed = false
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
@@ -232,7 +293,7 @@ func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd
 	var dist := roundi(float(wp.get("distance", 0.0)))
 	var body := ""
 	if String(wp.get("kind", "zone")) == "sector_teaser":
-		body = "Сектор «%s» (%d м) откроется в следующем выезде кампании — продолжай патруль или заскочи в гараж к Эрлу." % [sector, dist]
+		body = "Сектор «%s» (%d м) откроется в следующем выезде кампании — проход через каньон на север уже свободен!" % [sector, dist]
 	else:
 		body = "Следующая цель уже на ободке радара: %s (%s, %d м)." % [title, sector, dist]
 	_radio_queue.clear()
@@ -254,18 +315,24 @@ func advance_radio() -> bool:
 
 
 func cleanup() -> void:
-	if _slab_tween != null and _slab_tween.is_valid():
-		_slab_tween.kill()
+	for tw: Tween in [_slab_tween, _flash_tween, _m4_barricade_tween, _m4_flash_tween]:
+		if tw != null and tw.is_valid():
+			tw.kill()
 	_slab_tween = null
-	if _flash_tween != null and _flash_tween.is_valid():
-		_flash_tween.kill()
 	_flash_tween = null
+	_m4_barricade_tween = null
+	_m4_flash_tween = null
 
 	worms.clear()
 	_visuals.clear()
 	_zone_roots.clear()
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_acid_spit_fx.clear()
+	_acid_pool_fx.clear()
+	_acid_pool_sfx_timer = 0.0
 	_radio_queue.clear()
 	_radio_text = ""
 	_radio_speaker = ""
@@ -291,6 +358,21 @@ func cleanup() -> void:
 	_station_beacon_mat = null
 	_door_ring = null
 	_door_ring_mat = null
+	_m4_root = null
+	_m4_barricade = null
+	_m4_bomb_positions.clear()
+	_m4_bomb_rings.clear()
+	_m4_bomb_ring_mats.clear()
+	_m4_bomb_meshes.clear()
+	_m4_bomb_mats.clear()
+	_m4_bombs.clear()
+	_m4_bomb_state_hud = BombRules.STATE_IDLE
+	_m4_bombs_placed_count = 0
+	_m4_one_bomb_announced = false
+	_m4_both_armed_announced = false
+	_m4_crater_ring = null
+	_m4_blast_light = null
+	_m4_blast_dust = null
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -318,17 +400,18 @@ func update(
 	_elapsed += delta
 	_step_radio(delta)
 
+	var max_hp := _max_hp(campaign)
 	var step_events := {}
 	if campaign != null:
 		var pos2 := Vector2(buggy_pos.x, buggy_pos.z)
-		step_events = campaign.step_position(pos2, player_hp, PLAYER_MAX_HP)
+		step_events = campaign.step_position(pos2, player_hp, max_hp)
 		for zno: int in step_events.get("preload_zones", []):
 			ensure_zone_built(zno, campaign)
 		var act_no := int(step_events.get("activated_mission", 0))
 		if act_no > 0:
 			activate_zone(act_no, campaign)
 		if bool(step_events.get("garage_repaired", false)):
-			player_hp = PLAYER_MAX_HP
+			player_hp = _max_hp(campaign)
 			_queue_dialog_beat(DIALOG_GARAGE_REPAIR, RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.20, 0.35, 0.16)
@@ -344,17 +427,26 @@ func update(
 
 	if active and not failed:
 		if _mission_no == 3:
-			just_hit = _step_mission3(delta, buggy_pos, input)
+			just_hit = _step_mission3(delta, buggy_pos, input, campaign)
 		else:
-			just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input)
+			just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
+		if _mission_no == 4:
+			if _step_m4_acid(delta, buggy_pos, input, campaign):
+				just_hit = true
 
 	_update_worm_headings()
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
+	_sync_m4_acid_fx()
 
 	var alive_count := _count_alive_worms()
 	if active:
-		if _mission_no == 2:
-			var m2_res := _step_mission2(delta, buggy_pos, speed, input)
+		if _mission_no == 4:
+			var m4_res := _step_mission4(delta, buggy_pos, speed, input, campaign)
+			just_exploded = bool(m4_res["exploded"])
+			if bool(m4_res["blast_hit"]):
+				just_hit = true
+		elif _mission_no == 2:
+			var m2_res := _step_mission2(delta, buggy_pos, speed, input, campaign)
 			just_exploded = bool(m2_res["exploded"])
 			if bool(m2_res["blast_hit"]):
 				just_hit = true
@@ -370,6 +462,9 @@ func update(
 	var waypoint := campaign.get_transit_waypoint(Vector2(buggy_pos.x, buggy_pos.z), Vector2(buggy_fwd.x, buggy_fwd.z)) if campaign != null else {"active": false}
 	var m2_done := (campaign != null and bool(campaign.completed_zones.get(2, false))) or (_mission_no == 2 and completed)
 	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and completed)
+	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
+	max_hp = _max_hp(campaign)
+	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String(_bomb.get("state", BombRules.STATE_IDLE))
 
 	var sp_info: Dictionary = SPEAKER_PROFILES.get(_radio_speaker, {})
 	var sp_title := "%s · %s" % [String(sp_info.get("name", "")), String(sp_info.get("role", ""))] if not sp_info.is_empty() else ""
@@ -385,6 +480,7 @@ func update(
 		"max_range": RADAR_MAX_RANGE,
 		"noise_radius": noise,
 		"player_hp": player_hp,
+		"player_max_hp": max_hp,
 		"worms_alive": alive_count,
 		"worms_total": worms.size(),
 		"objective": _current_objective(alive_count, buggy_pos, campaign, waypoint),
@@ -399,16 +495,20 @@ func update(
 		"just_hit": just_hit,
 		"just_exploded": just_exploded,
 		"just_completed_mission": just_completed_no,
-		"bomb_state": String(_bomb.get("state", BombRules.STATE_IDLE)),
+		"bomb_state": bomb_st,
 		"bomb_progress": _bomb_progress,
 		"bomb_fuse_remaining": _bomb_fuse_remaining,
+		"m4_bombs_placed": _m4_bombs_placed_count,
+		"m4_bombs_total": 2,
+		"buggy_on_rock": active and _mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
 		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if m2_done else 1.0,
 		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
 		"station_max_hp": float(_station.get("max_hp", StationRules.STATION_HP)),
 		"wave_num": _current_wave_index + 1,
 		"wave_total": StationRules.WAVE_SIZES.size(),
 		"radar_upgrade": m3_done,
-		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < PLAYER_MAX_HP - 0.1,
+		"armor_upgrade": m4_done,
+		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < max_hp - 0.1,
 	}
 
 
@@ -441,6 +541,7 @@ func _init_shared_roots(track: DesertTrack, world_parent: Node3D) -> void:
 	world_parent.add_child(_hub_root)
 
 	_build_worm_visuals()
+	_build_acid_fx()
 	_build_garage_repair_ring()
 
 
@@ -460,12 +561,13 @@ func _build_garage_repair_ring() -> void:
 
 
 func _update_hub_and_scars_visuals(campaign: CampaignRules) -> void:
+	var max_hp := _max_hp(campaign)
 	if _garage_ring != null:
 		var show_repair := (
 			campaign != null
 			and (campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_FREEROAM)
 			and campaign.garage_repair_ready
-			and player_hp < PLAYER_MAX_HP - 0.1
+			and player_hp < max_hp - 0.1
 		)
 		_garage_ring.visible = show_repair
 		if show_repair:
@@ -502,29 +604,42 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 		_reset_mission3()
 		return
 
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_acid_pool_sfx_timer = 0.0
+	_sync_m4_acid_fx()
 	worms.clear()
+	var is_m4 := mission_no == 4
 	var spawns := _worm_spawns()
 	for i in spawns.size():
 		var sp := spawns[i]
 		var y := _sample_y(sp.x, sp.y)
+		var base_hp := WormRules.SPITTER_HP if is_m4 else WormRules.WORM_HP
 		var w := {
 			"id": "worm_%d" % i,
-			"label": "Грабоид %d" % (i + 1),
+			"label": ("Кислотный страж %d" % (i + 1)) if is_m4 else ("Грабоид %d" % (i + 1)),
+			"variant": WormRules.VARIANT_SPITTER if is_m4 else WormRules.VARIANT_NORMAL,
 			"pos": Vector3(sp.x, y, sp.y),
 			"phase": WormRules.PHASE_DORMANT,
-			"hp": WormRules.WORM_HP,
+			"hp": base_hp,
+			"max_hp": base_hp,
 			"dead": false,
 			"just_attacked": false,
 		}
+		if is_m4:
+			w["spit_cd"] = 0.4 + float(i) * 0.9
 		worms.append(w)
 		if i < _visuals.size():
 			_visuals[i].visible = true
+			_visuals[i].set_variant(String(w["variant"]))
 			_visuals[i].reset()
 			_visuals[i].update(w, 0.0)
 	for j in range(worms.size(), _visuals.size()):
 		_visuals[j].visible = false
 
-	if mission_no == 2:
+	if is_m4:
+		_reset_mission4()
+	elif mission_no == 2:
 		_reset_mission2()
 	else:
 		if _report_ring != null:
@@ -551,6 +666,20 @@ func _apply_zone_scar(zone_no: int) -> void:
 	elif zone_no == 3:
 		if _door_ring != null:
 			_door_ring.visible = false
+	elif zone_no == 4:
+		if _track != null:
+			_track.clear_zone_obstacles(WorldRules.M4_BLOCKADE_ZONE_ID)
+		if _m4_barricade != null:
+			_m4_barricade.position.y = _m4_barricade_base_y - 6.6
+			_m4_barricade.rotation = Vector3(0.18, 0.06, -0.14)
+		for ring in _m4_bomb_rings:
+			if ring != null:
+				ring.visible = false
+		for mesh in _m4_bomb_meshes:
+			if mesh != null:
+				mesh.visible = false
+		if _m4_crater_ring != null:
+			_m4_crater_ring.visible = true
 
 
 func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) -> void:
@@ -559,10 +688,16 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	active = false
 	_hide_all_worms()
 	worms.clear()
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_sync_m4_acid_fx()
+
+	if finished_no == 4 and campaign.has_armor_upgrade():
+		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
 
 	if bool(trans.get("freeroam", false)):
 		_radio_queue.clear()
-		_queue_dialog_beat(DIALOG_M3_VICTORY, RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat(DIALOG_M4_VICTORY, RADIO_COMPLETE_DURATION)
 		return
 
 	var next_no := int(trans.get("next_mission_no", 0))
@@ -573,12 +708,17 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 		_queue_dialog_beat(DIALOG_M1_TO_M2, RADIO_COMPLETE_DURATION)
 	elif finished_no == 2:
 		_queue_dialog_beat(DIALOG_M2_TO_M3, RADIO_COMPLETE_DURATION)
+	elif finished_no == 3:
+		_queue_dialog_beat(DIALOG_M3_TO_M4, RADIO_COMPLETE_DURATION)
 
 
 func _hide_all_worms() -> void:
 	for vis in _visuals:
 		vis.reset()
 		vis.visible = false
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_sync_m4_acid_fx()
 
 
 func _step_standard_worms(
@@ -587,9 +727,11 @@ func _step_standard_worms(
 	speed: float,
 	boosting: bool,
 	noise: float,
-	input: InputController
+	input: InputController,
+	campaign: CampaignRules = null
 ) -> bool:
 	var just_hit := false
+	var rock_check := Callable(self, "_is_worm_rock_blocked") if _mission_no == 4 else Callable()
 	var player_state := {
 		"pos": buggy_pos,
 		"speed": speed,
@@ -597,17 +739,17 @@ func _step_standard_worms(
 		"noise_radius": noise,
 	}
 	for i in worms.size():
-		var next_w := WormRules.step_worm(worms[i], player_state, delta)
+		var next_w := WormRules.step_worm(worms[i], player_state, delta, rock_check)
 		if not completed and bool(next_w.get("just_attacked", false)):
 			var atk: Dictionary = next_w.get("last_attack", {})
-			if bool(atk.get("hit", false)):
-				var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
-				player_hp = maxf(0.0, player_hp - dmg)
+			if String(atk.get("kind", "bite")) == "acid_spit":
+				var origin := atk.get("origin_pos", next_w.get("pos", Vector3.ZERO)) as Vector3
+				var tgt := atk.get("target_pos", buggy_pos) as Vector3
+				var dmg := float(atk.get("damage", WormRules.ACID_SPIT_DAMAGE))
+				_acid_spits.append(WormRules.make_acid_spit(origin, tgt, dmg))
+			elif bool(atk.get("hit", false)):
+				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
 				just_hit = true
-				if input != null:
-					input.rumble(0.65, 0.90, 0.28)
-				if player_hp <= 0.0:
-					failed = true
 		worms[i] = next_w
 	return just_hit
 
@@ -650,6 +792,119 @@ func _build_mission3(parent_root: Node3D) -> void:
 	_station_door_pos = Vector3(sx, _sample_y(sx, door_z), door_z)
 	_build_station_prop(parent_root)
 	_build_door_ring(parent_root)
+
+
+func _build_mission4(parent_root: Node3D) -> void:
+	_m4_root = Node3D.new()
+	_m4_root.name = "CanyonZone"
+	parent_root.add_child(_m4_root)
+
+	for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
+		var c := shelf["center"] as Vector2
+		var sy := _sample_y(c.x, c.y) + 0.06
+		_make_prop_node("RockShelfPlate", "canyon", Vector3(c.x, sy, c.y), float(shelf["yaw"]), Vector3.ONE, _m4_root, true)
+
+	for entry: Array in M4_WALL_PILLARS:
+		var p := entry[0] as Vector2
+		var pyaw := float(entry[1])
+		var psc := entry[2] as Vector3
+		var py := _sample_footprint_min(p.x, p.y, 4.0 * psc.x, 3.2 * psc.z) - 0.35
+		_make_prop_node("CanyonWallPillar", "canyon", Vector3(p.x, py, p.y), pyaw, psc, _m4_root, true)
+		if _track != null:
+			var r_col := 4.3 * maxf(psc.x, psc.z)
+			_track.register_mission_circle(p.x, p.y, r_col, 4)
+			_track.register_mission_obstacle(Vector3(p.x, py + 4.5, p.y), 4.0 * maxf(psc.x, psc.z), 4)
+
+	var bx := WorldRules.M4_BLOCKADE_XZ.x
+	var bz := WorldRules.M4_BLOCKADE_XZ.y
+	_m4_barricade_base_y = _sample_footprint_min(bx, bz, 6.5, 2.5) - 0.10
+	_m4_blockade_pos = Vector3(bx, _sample_y(bx, bz), bz)
+	_m4_barricade = _make_prop_node("CanyonRockBarricade", "canyon", Vector3(bx, _m4_barricade_base_y, bz), 0.0, Vector3.ONE, _m4_root, true)
+	if _track != null:
+		_track.register_mission_obb(bx, bz, 8.0, 3.0, 0.0, WorldRules.M4_BLOCKADE_ZONE_ID)
+		_track.register_mission_obstacle(Vector3(bx, _m4_barricade_base_y + 2.8, bz), 6.2, WorldRules.M4_BLOCKADE_ZONE_ID)
+
+	var probe_xz := Vector2(-49.0, 39.5)
+	var probe_y := _sample_footprint_min(probe_xz.x, probe_xz.y, 0.7) - 0.04
+	_make_prop_node("GeoTekProbe", "lore", Vector3(probe_xz.x, probe_y, probe_xz.y), 0.35, Vector3.ONE, _m4_root, true)
+	if _track != null:
+		_track.register_mission_circle(probe_xz.x, probe_xz.y, 0.70, 4)
+
+	_m4_bomb_positions.clear()
+	_m4_bomb_rings.clear()
+	_m4_bomb_ring_mats.clear()
+	_m4_bomb_meshes.clear()
+	_m4_bomb_mats.clear()
+	var site_idx := 0
+	for b_xz: Vector2 in [WorldRules.M4_BOMB_A_XZ, WorldRules.M4_BOMB_B_XZ]:
+		var bp := Vector3(b_xz.x, _sample_y(b_xz.x, b_xz.y), b_xz.y)
+		_m4_bomb_positions.append(bp)
+		var ring := _make_ground_ring(
+			"M4BombZoneRing_%d" % site_idx,
+			BombRules.ZONE_RADIUS - 0.35,
+			BombRules.ZONE_RADIUS,
+			Color(1.0, 0.72, 0.20, 0.76),
+			bp + Vector3(0.0, 0.10, 0.0),
+			true,
+			_m4_root
+		)
+		_m4_bomb_rings.append(ring)
+		_m4_bomb_ring_mats.append(ring.material_override as StandardMaterial3D)
+		var bomb_node := _make_bomb_mesh_node("M4ArmedBomb_%d" % site_idx, bp + Vector3(0.0, 0.45, 0.0), _m4_root)
+		_m4_bomb_meshes.append(bomb_node["mesh"] as MeshInstance3D)
+		_m4_bomb_mats.append(bomb_node["mat"] as StandardMaterial3D)
+		site_idx += 1
+
+	var fx := _make_blast_fx_bundle("M4", _m4_blockade_pos, _m4_root, 4.6, 8.4)
+	_m4_blast_light = fx["light"] as OmniLight3D
+	_m4_blast_dust = fx["dust"] as GPUParticles3D
+	_m4_crater_ring = fx["crater"] as MeshInstance3D
+
+
+func _reset_mission4() -> void:
+	for tw: Tween in [_m4_barricade_tween, _m4_flash_tween]:
+		if tw != null and tw.is_valid():
+			tw.kill()
+	_m4_bombs = [BombRules.make_bomb(), BombRules.make_bomb()]
+	_m4_bomb_state_hud = BombRules.STATE_IDLE
+	_m4_bombs_placed_count = 0
+	_m4_one_bomb_announced = false
+	_m4_both_armed_announced = false
+	_bomb_progress = 0.0
+	_bomb_fuse_remaining = 0.0
+	if _m4_barricade != null:
+		_m4_barricade.position.y = _m4_barricade_base_y
+		_m4_barricade.rotation = Vector3.ZERO
+	if _track != null and _m4_barricade != null:
+		_track.clear_zone_obstacles(WorldRules.M4_BLOCKADE_ZONE_ID)
+		_track.register_mission_obb(
+			WorldRules.M4_BLOCKADE_XZ.x,
+			WorldRules.M4_BLOCKADE_XZ.y,
+			8.0,
+			3.0,
+			0.0,
+			WorldRules.M4_BLOCKADE_ZONE_ID
+		)
+		_track.register_mission_obstacle(
+			Vector3(WorldRules.M4_BLOCKADE_XZ.x, _m4_barricade_base_y + 2.8, WorldRules.M4_BLOCKADE_XZ.y),
+			6.2,
+			WorldRules.M4_BLOCKADE_ZONE_ID
+		)
+	for i in _m4_bomb_rings.size():
+		if _m4_bomb_rings[i] != null:
+			_m4_bomb_rings[i].visible = true
+	for i in _m4_bomb_meshes.size():
+		if _m4_bomb_meshes[i] != null:
+			_m4_bomb_meshes[i].visible = false
+	if _m4_crater_ring != null:
+		_m4_crater_ring.visible = false
+	if _m4_blast_light != null:
+		_m4_blast_light.visible = false
+		_m4_blast_light.light_energy = 0.0
+	if _m4_blast_dust != null:
+		_m4_blast_dust.restart()
+		_m4_blast_dust.emitting = false
+	_queue_dialog_beat(DIALOG_M4_START, RADIO_LINE_DURATION)
 
 
 func _reset_mission3() -> void:
@@ -721,7 +976,13 @@ func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController
 			input.rumble(0.25, 0.45, 0.22)
 
 
-func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: InputController) -> Dictionary:
+func _step_mission2(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> Dictionary:
 	if _bomb_zone_ring != null and _bomb_zone_ring.visible:
 		var pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
 		_bomb_zone_ring.scale = Vector3(pulse, 1.0, pulse)
@@ -772,11 +1033,9 @@ func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: Input
 			var blast_dmg := BombRules.blast_damage(buggy_pos, _cave_zone_pos)
 			var blast_hit := blast_dmg > 0.0
 			if blast_hit:
-				player_hp = maxf(0.0, player_hp - blast_dmg)
+				_apply_player_damage(blast_dmg, campaign, input)
 				if input != null:
 					input.rumble(0.85, 1.0, 0.45)
-				if player_hp <= 0.0:
-					failed = true
 			if not failed:
 				completed = true
 				if input != null and not blast_hit:
@@ -784,6 +1043,304 @@ func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: Input
 			return {"exploded": true, "blast_hit": blast_hit}
 
 	return {"exploded": false, "blast_hit": false}
+
+
+func _step_mission4(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> Dictionary:
+	if not active or failed or completed:
+		return {"exploded": false, "blast_hit": false}
+
+	var placing_idx := -1
+	for i in _m4_bombs.size():
+		if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
+			placing_idx = i
+			break
+
+	if placing_idx >= 0:
+		if input == null or not input.use_held:
+			BombRules.cancel_place(_m4_bombs[placing_idx])
+			_bomb_progress = 0.0
+		else:
+			var p_res := BombRules.step_place(
+				_m4_bombs[placing_idx],
+				buggy_pos,
+				_m4_bomb_positions[placing_idx],
+				delta,
+				absf(speed),
+				true
+			)
+			var p_status := String(p_res.get("status", BombRules.STATUS_CANCELLED))
+			if p_status == BombRules.STATUS_ARMED:
+				_bomb_progress = 1.0
+				if input != null:
+					input.rumble(0.32, 0.55, 0.18)
+			elif p_status == BombRules.STATUS_CANCELLED:
+				_bomb_progress = 0.0
+			else:
+				_bomb_progress = float(p_res.get("progress", 0.0))
+	elif input != null and input.use_held:
+		for i in _m4_bombs.size():
+			if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE:
+				if BombRules.start_place(_m4_bombs[i], buggy_pos, _m4_bomb_positions[i], absf(speed)):
+					input.rumble(0.15, 0.22, 0.08)
+					break
+
+	var twin := BombRules.step_twin_bombs(_m4_bombs, delta, BombRules.SYNC_FUSE_SEC)
+	var placed := int(twin["placed_count"])
+	var all_armed := bool(twin["all_armed"])
+	_m4_bombs_placed_count = placed
+	if placed == 1 and not all_armed and not _m4_one_bomb_announced:
+		_m4_one_bomb_announced = true
+		_queue_dialog_beat(DIALOG_M4_ONE_BOMB, RADIO_LINE_DURATION)
+	if all_armed and not bool(twin["exploded"]) and not _m4_both_armed_announced:
+		_m4_both_armed_announced = true
+		_radio_queue.clear()
+		_queue_dialog_beat(DIALOG_M4_BOTH_ARMED, RADIO_LINE_DURATION)
+		if input != null:
+			input.rumble(0.42, 0.72, 0.25)
+
+	_sync_m4_bomb_visuals(all_armed)
+	_bomb_fuse_remaining = float(twin["remaining"]) if all_armed else 0.0
+	if all_armed:
+		_m4_bomb_state_hud = BombRules.STATE_ARMED
+		_bomb_progress = 1.0
+	elif placing_idx >= 0 and String(_m4_bombs[placing_idx].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
+		_m4_bomb_state_hud = BombRules.STATE_PLACING
+	elif placed > 0:
+		_m4_bomb_state_hud = BombRules.STATE_ARMED_WAIT
+		_bomb_progress = 0.0
+	else:
+		_m4_bomb_state_hud = BombRules.STATE_IDLE
+		_bomb_progress = 0.0
+
+	if bool(twin["exploded"]):
+		_trigger_m4_explosion()
+		var raw_blast := 0.0
+		for bp in _m4_bomb_positions:
+			raw_blast = maxf(raw_blast, BombRules.blast_damage(buggy_pos, bp))
+		var blast_hit := raw_blast > 0.0
+		if blast_hit:
+			_apply_player_damage(raw_blast, campaign, input)
+			if input != null:
+				input.rumble(0.85, 1.0, 0.45)
+		if not failed:
+			completed = true
+			if input != null and not blast_hit:
+				input.rumble(0.45, 0.78, 0.35)
+		return {"exploded": true, "blast_hit": blast_hit}
+
+	return {"exploded": false, "blast_hit": false}
+
+
+func _sync_m4_bomb_visuals(all_armed: bool) -> void:
+	var ring_pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
+	var blink := 0.5 + 0.5 * sin(_elapsed * (14.0 if all_armed else 4.5))
+	for i in _m4_bombs.size():
+		var st := String(_m4_bombs[i].get("state", BombRules.STATE_IDLE))
+		var armed := st == BombRules.STATE_ARMED_WAIT or st == BombRules.STATE_ARMED
+		if i < _m4_bomb_rings.size() and _m4_bomb_rings[i] != null:
+			_m4_bomb_rings[i].visible = not armed and st != BombRules.STATE_EXPLODED
+			_m4_bomb_rings[i].scale = Vector3(ring_pulse, 1.0, ring_pulse)
+		if i < _m4_bomb_meshes.size() and _m4_bomb_meshes[i] != null:
+			_m4_bomb_meshes[i].visible = armed
+		if i < _m4_bomb_mats.size() and _m4_bomb_mats[i] != null:
+			_m4_bomb_mats[i].emission_energy_multiplier = lerpf(1.2, 4.4 if all_armed else 2.2, blink)
+
+
+func _trigger_m4_explosion() -> void:
+	if _track != null:
+		_track.clear_zone_obstacles(WorldRules.M4_BLOCKADE_ZONE_ID)
+	for i in _m4_bomb_meshes.size():
+		if _m4_bomb_meshes[i] != null:
+			_m4_bomb_meshes[i].visible = false
+	for i in _m4_bomb_rings.size():
+		if _m4_bomb_rings[i] != null:
+			_m4_bomb_rings[i].visible = false
+	if _m4_crater_ring != null:
+		_m4_crater_ring.visible = true
+
+	if _m4_blast_light != null:
+		_m4_blast_light.visible = true
+		_m4_blast_light.light_energy = 18.0
+		if _m4_flash_tween != null and _m4_flash_tween.is_valid():
+			_m4_flash_tween.kill()
+		_m4_flash_tween = create_tween()
+		_m4_flash_tween.tween_property(_m4_blast_light, "light_energy", 0.0, 0.28)
+		_m4_flash_tween.tween_callback(func() -> void:
+			if _m4_blast_light != null:
+				_m4_blast_light.visible = false
+		)
+
+	if _m4_blast_dust != null:
+		_m4_blast_dust.restart()
+		_m4_blast_dust.emitting = true
+
+	if _m4_barricade != null:
+		if _m4_barricade_tween != null and _m4_barricade_tween.is_valid():
+			_m4_barricade_tween.kill()
+		_m4_barricade_tween = create_tween().set_parallel(true)
+		_m4_barricade_tween.tween_property(
+			_m4_barricade,
+			"position:y",
+			_m4_barricade_base_y - 6.6,
+			0.55
+		).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_m4_barricade_tween.tween_property(
+			_m4_barricade,
+			"rotation",
+			Vector3(0.18, 0.06, -0.14),
+			0.55
+		).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+
+func _step_m4_acid(
+	delta: float,
+	buggy_pos: Vector3,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> bool:
+	var hit := false
+	if _acid_pool_sfx_timer > 0.0:
+		_acid_pool_sfx_timer = maxf(0.0, _acid_pool_sfx_timer - delta)
+
+	var spit_res := WormRules.step_acid_spits(_acid_spits, buggy_pos, delta)
+	_acid_spits = spit_res["spits"]
+	var new_pools: Array = spit_res["new_pools"]
+	for np: Dictionary in new_pools:
+		if _acid_pools.size() >= MAX_ACID_POOL_FX:
+			_acid_pools.pop_front()
+		_acid_pools.append(np)
+	var imp_dmg := float(spit_res["impact_damage"])
+	if imp_dmg > 0.0:
+		_apply_player_damage(imp_dmg, campaign, input)
+		hit = true
+
+	var pool_res := WormRules.step_acid_pools(_acid_pools, buggy_pos, delta)
+	_acid_pools = pool_res["pools"]
+	var p_dmg := float(pool_res["pool_damage"])
+	if p_dmg > 0.0:
+		_apply_player_damage(p_dmg, campaign, input, false)
+		if _acid_pool_sfx_timer <= 0.0:
+			_acid_pool_sfx_timer = 0.45
+			hit = true
+			if input != null:
+				input.rumble(0.28, 0.40, 0.14)
+	return hit
+
+
+func _build_acid_fx() -> void:
+	var spit_sphere := SphereMesh.new()
+	spit_sphere.radius = 0.42
+	spit_sphere.height = 0.84
+	spit_sphere.radial_segments = 8
+	spit_sphere.rings = 4
+	var spit_mat := StandardMaterial3D.new()
+	spit_mat.albedo_color = Color(0.42, 1.0, 0.28)
+	spit_mat.emission_enabled = true
+	spit_mat.emission = Color(0.32, 1.0, 0.22)
+	spit_mat.emission_energy_multiplier = 2.6
+	spit_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	for i in MAX_ACID_SPIT_FX:
+		var mi := MeshInstance3D.new()
+		mi.name = "AcidSpit_%d" % i
+		mi.mesh = spit_sphere
+		mi.material_override = spit_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		_worms_root.add_child(mi)
+		_acid_spit_fx.append(mi)
+
+	var pool_cyl := CylinderMesh.new()
+	pool_cyl.top_radius = 1.0
+	pool_cyl.bottom_radius = 1.04
+	pool_cyl.height = 0.07
+	pool_cyl.radial_segments = 16
+
+	for i in MAX_ACID_POOL_FX:
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.30, 0.94, 0.20, 0.68)
+		pmat.emission_enabled = true
+		pmat.emission = Color(0.26, 0.96, 0.18)
+		pmat.emission_energy_multiplier = 1.8
+		pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		pmat.roughness = 0.35
+		var pmi := MeshInstance3D.new()
+		pmi.name = "AcidPool_%d" % i
+		pmi.mesh = pool_cyl
+		pmi.material_override = pmat
+		pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pmi.visible = false
+		_worms_root.add_child(pmi)
+		_acid_pool_fx.append(pmi)
+
+
+func _sync_m4_acid_fx() -> void:
+	for i in _acid_spit_fx.size():
+		var fx := _acid_spit_fx[i]
+		if fx == null:
+			continue
+		if i < _acid_spits.size():
+			var pos := _acid_spits[i].get("pos", Vector3.ZERO) as Vector3
+			fx.visible = true
+			fx.global_position = pos
+			var sc := 1.0 + 0.16 * sin(_elapsed * 18.0 + float(i))
+			fx.scale = Vector3.ONE * sc
+		else:
+			fx.visible = false
+
+	for i in _acid_pool_fx.size():
+		var pfx := _acid_pool_fx[i]
+		if pfx == null:
+			continue
+		if i < _acid_pools.size():
+			var pool := _acid_pools[i]
+			var pc := pool.get("pos", Vector3.ZERO) as Vector3
+			var pr := float(pool.get("radius", WormRules.ACID_SPLASH_RADIUS))
+			var dur := maxf(float(pool.get("duration", WormRules.ACID_POOL_DURATION)), 0.1)
+			var frac := clampf(float(pool.get("remaining", dur)) / dur, 0.0, 1.0)
+			pfx.visible = true
+			pfx.global_position = Vector3(pc.x, _sample_y(pc.x, pc.z) + 0.06, pc.z)
+			pfx.scale = Vector3(pr, 1.0, pr)
+			var pmat := pfx.material_override as StandardMaterial3D
+			if pmat != null:
+				var fade := minf(frac * 2.0, 1.0)
+				pmat.albedo_color.a = 0.68 * fade
+				pmat.emission_energy_multiplier = 1.8 * fade
+		else:
+			pfx.visible = false
+
+
+func _apply_player_damage(
+	raw_dmg: float,
+	campaign: CampaignRules,
+	input: InputController,
+	rumble_heavy: bool = true
+) -> float:
+	if raw_dmg <= 0.0:
+		return 0.0
+	var mult := campaign.get_damage_multiplier() if campaign != null else 1.0
+	var final_dmg := raw_dmg * mult
+	player_hp = maxf(0.0, player_hp - final_dmg)
+	if rumble_heavy and input != null:
+		input.rumble(0.65, 0.90, 0.28)
+	if player_hp <= 0.0:
+		failed = true
+	return final_dmg
+
+
+func _max_hp(campaign: CampaignRules) -> float:
+	return campaign.get_max_hp() if campaign != null else PLAYER_MAX_HP
+
+
+func _is_worm_rock_blocked(x: float, z: float) -> bool:
+	return WorldRules.is_rock_blocked_for_worm(x, z)
 
 
 func _trigger_m2_explosion() -> void:
@@ -818,7 +1375,12 @@ func _trigger_m2_explosion() -> void:
 		_slab_tween.tween_property(_cave_slab, "rotation", Vector3(0.16, 0.08, -0.14), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 
 
-func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) -> bool:
+func _step_mission3(
+	delta: float,
+	buggy_pos: Vector3,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> bool:
 	if not active or failed or completed:
 		return false
 
@@ -846,13 +1408,8 @@ func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) ->
 		if target_kind == StationRules.TARGET_PLAYER and bool(next_w.get("just_attacked", false)):
 			var atk: Dictionary = next_w.get("last_attack", {})
 			if bool(atk.get("hit", false)):
-				var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
-				player_hp = maxf(0.0, player_hp - dmg)
+				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
 				player_hit = true
-				if input != null:
-					input.rumble(0.65, 0.90, 0.28)
-				if player_hp <= 0.0:
-					failed = true
 		worms[i] = next_w
 		if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
 			alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)
@@ -953,6 +1510,8 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 
 
 func _worm_spawns() -> Array[Vector2]:
+	if _mission_no == 4:
+		return M4_WORM_SPAWNS
 	return WORM_SPAWNS_M2_XZ if _mission_no == 2 else WORM_SPAWNS_M1_XZ
 
 
@@ -992,13 +1551,22 @@ func _current_objective(
 	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
 		var dist := roundi(float(waypoint.get("distance", 0.0)))
 		var sector := String(waypoint.get("sector", ""))
-		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < PLAYER_MAX_HP - 0.1) else ""
+		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < _max_hp(campaign) - 0.1) else ""
 		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
-		var m4_dist := roundi(float(waypoint.get("distance", 0.0)))
-		return "Кампания пройдена · Западный хребет (%d м)" % m4_dist
+		var m5_dist := roundi(float(waypoint.get("distance", 0.0)))
+		var next_title := String(waypoint.get("title", "Шахта «ГеоТек»"))
+		return "Каньон открыт · %s (%d м)" % [next_title, m5_dist]
 	if completed:
 		return "Миссия выполнена"
+	return _active_mission_objective(alive_count, buggy_pos)
+
+
+func _active_mission_objective(alive_count: int, buggy_pos: Vector3) -> String:
+	if _mission_no == 4:
+		if _m4_bomb_state_hud == BombRules.STATE_ARMED:
+			return "Уезжай из каньона! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
+		return "Заложи 2 заряда [E] в каньоне (%d/2)" % _m4_bombs_placed_count
 	if _mission_no == 3:
 		var outside_leash := active and _xz_distance(buggy_pos, _station_door_pos) > StationRules.LEASH_RADIUS
 		return "Вернись к станции!" if outside_leash else "Защити станцию от волн грабоидов"
@@ -1331,39 +1899,59 @@ func _build_bomb_zone_ring(parent_root: Node3D) -> void:
 
 
 func _build_bomb_mesh(parent_root: Node3D) -> void:
+	var res := _make_bomb_mesh_node("ArmedBomb", _cave_zone_pos + Vector3(0.0, 0.45, 0.0), parent_root)
+	_bomb_mesh = res["mesh"] as MeshInstance3D
+	_bomb_mat = res["mat"] as StandardMaterial3D
+
+
+func _make_bomb_mesh_node(node_name: String, pos: Vector3, parent_root: Node3D) -> Dictionary:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.42
 	cyl.bottom_radius = 0.48
 	cyl.height = 0.85
 	cyl.radial_segments = 10
 
-	_bomb_mat = StandardMaterial3D.new()
-	_bomb_mat.albedo_color = Color(0.92, 0.28, 0.14)
-	_bomb_mat.emission_enabled = true
-	_bomb_mat.emission = Color(1.0, 0.24, 0.10)
-	_bomb_mat.emission_energy_multiplier = 2.2
-	_bomb_mat.roughness = 0.55
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.92, 0.28, 0.14)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.24, 0.10)
+	mat.emission_energy_multiplier = 2.2
+	mat.roughness = 0.55
 
-	_bomb_mesh = MeshInstance3D.new()
-	_bomb_mesh.name = "ArmedBomb"
-	_bomb_mesh.mesh = cyl
-	_bomb_mesh.material_override = _bomb_mat
-	_bomb_mesh.position = _cave_zone_pos + Vector3(0.0, 0.45, 0.0)
-	_bomb_mesh.visible = false
-	parent_root.add_child(_bomb_mesh)
+	var mesh_node := MeshInstance3D.new()
+	mesh_node.name = node_name
+	mesh_node.mesh = cyl
+	mesh_node.material_override = mat
+	mesh_node.position = pos
+	mesh_node.visible = false
+	parent_root.add_child(mesh_node)
+	return {"mesh": mesh_node, "mat": mat}
 
 
 func _build_blast_fx(parent_root: Node3D) -> void:
-	_blast_light = OmniLight3D.new()
-	_blast_light.name = "BlastFlash"
-	_blast_light.light_color = Color.WHITE
-	_blast_light.omni_range = 65.0
-	_blast_light.omni_attenuation = 1.2
-	_blast_light.light_energy = 0.0
-	_blast_light.shadow_enabled = false
-	_blast_light.visible = false
-	_blast_light.position = _cave_zone_pos + Vector3(0.0, 2.5, 0.0)
-	parent_root.add_child(_blast_light)
+	var fx := _make_blast_fx_bundle("", _cave_zone_pos, parent_root, 4.2, 7.4)
+	_blast_light = fx["light"] as OmniLight3D
+	_blast_dust = fx["dust"] as GPUParticles3D
+	_crater_ring = fx["crater"] as MeshInstance3D
+
+
+func _make_blast_fx_bundle(
+	prefix: String,
+	pos: Vector3,
+	parent_root: Node3D,
+	crater_inner: float,
+	crater_outer: float
+) -> Dictionary:
+	var light := OmniLight3D.new()
+	light.name = prefix + "BlastFlash"
+	light.light_color = Color.WHITE
+	light.omni_range = 65.0
+	light.omni_attenuation = 1.2
+	light.light_energy = 0.0
+	light.shadow_enabled = false
+	light.visible = false
+	light.position = pos + Vector3(0.0, 2.5, 0.0)
+	parent_root.add_child(light)
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
@@ -1389,29 +1977,30 @@ func _build_blast_fx(parent_root: Node3D) -> void:
 	puff_mat.roughness = 1.0
 	puff_mesh.material = puff_mat
 
-	_blast_dust = GPUParticles3D.new()
-	_blast_dust.name = "BlastDust"
-	_blast_dust.amount = 48
-	_blast_dust.lifetime = 1.6
-	_blast_dust.one_shot = true
-	_blast_dust.explosiveness = 0.92
-	_blast_dust.emitting = false
-	_blast_dust.process_material = pmat
-	_blast_dust.draw_pass_1 = puff_mesh
-	_blast_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_blast_dust.position = _cave_zone_pos + Vector3(0.0, 0.5, 0.0)
-	parent_root.add_child(_blast_dust)
+	var dust := GPUParticles3D.new()
+	dust.name = prefix + "BlastDust"
+	dust.amount = 48
+	dust.lifetime = 1.6
+	dust.one_shot = true
+	dust.explosiveness = 0.92
+	dust.emitting = false
+	dust.process_material = pmat
+	dust.draw_pass_1 = puff_mesh
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dust.position = pos + Vector3(0.0, 0.5, 0.0)
+	parent_root.add_child(dust)
 
-	_crater_ring = _make_ground_ring(
-		"BlastCraterRing",
-		4.2,
-		7.4,
+	var crater := _make_ground_ring(
+		prefix + "BlastCraterRing",
+		crater_inner,
+		crater_outer,
 		Color(0.32, 0.24, 0.16, 1.0),
-		_cave_zone_pos + Vector3(0.0, 0.06, 0.0),
+		pos + Vector3(0.0, 0.06, 0.0),
 		false,
 		parent_root
 	)
-	_crater_ring.scale = Vector3(1.0, 1.0, 1.0)
+	crater.scale = Vector3(1.0, 1.0, 1.0)
+	return {"light": light, "dust": dust, "crater": crater}
 
 
 func _build_ranch_gate(parent_root: Node3D) -> void:
@@ -1580,6 +2169,8 @@ func _make_prop_node(
 			mi.mesh = _track.get_landmark_mesh(mesh_name)
 		elif pack == "lore":
 			mi.mesh = _track.get_lore_mesh(mesh_name)
+		elif pack == "canyon":
+			mi.mesh = _track.get_canyon_mesh(mesh_name)
 		else:
 			mi.mesh = _track.get_prop_mesh(mesh_name)
 		mi.material_override = _track.get_vcol_material()

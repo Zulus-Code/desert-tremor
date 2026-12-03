@@ -3,6 +3,7 @@ extends Node3D
 ## Visual representation of one sandworm: underground sand bump, telegraph ring, crater, and emerging 4-jaw Shai-Hulud rig.
 
 const WORM_MODEL_PATH := "res://assets/models/worm.glb"
+const SPITTER_MODEL_PATH := "res://assets/models/worm_spitter.glb"
 const MODEL_SCALE := 0.85
 const BURROW_DEPTH := -3.45
 const EMERGED_Y_OFFSET := -0.18
@@ -15,6 +16,13 @@ const WOBBLE_SPEED := 12.0
 const COLOR_SAND := Color(0.76, 0.63, 0.42)
 const COLOR_TELEGRAPH := Color(0.86, 0.46, 0.24)
 const COLOR_VULNERABLE := Color(0.80, 0.30, 0.22)
+const COLOR_SPITTER_SAND := Color(0.68, 0.65, 0.40)
+const COLOR_SPITTER_TELEGRAPH := Color(0.45, 0.78, 0.26)
+const COLOR_SPITTER_VULNERABLE := Color(0.35, 0.88, 0.24)
+const TELEGRAPH_COLOR_BITE := Color(1.0, 0.32, 0.14, 0.72)
+const TELEGRAPH_EMISSION_BITE := Color(1.0, 0.28, 0.10)
+const TELEGRAPH_COLOR_ACID := Color(0.32, 0.96, 0.22, 0.78)
+const TELEGRAPH_EMISSION_ACID := Color(0.26, 0.95, 0.18)
 
 const JAW_CLOSE_DEG := {
 	"jaw_top": -50.0,
@@ -34,7 +42,9 @@ var _bump: MeshInstance3D
 var _bump_mat: StandardMaterial3D
 var _particles: GPUParticles3D
 var _telegraph_ring: MeshInstance3D
+var _telegraph_mat: StandardMaterial3D
 var _crater: MeshInstance3D
+var _variant := WormRules.VARIANT_NORMAL
 
 var _model_pivot: Node3D
 var _model_scene: Node3D
@@ -61,6 +71,24 @@ func set_terrain(track: DesertTrack) -> void:
 	_track = track
 
 
+func set_variant(variant: String) -> void:
+	var normalized := variant if variant == WormRules.VARIANT_SPITTER else WormRules.VARIANT_NORMAL
+	if normalized == _variant:
+		return
+	_variant = normalized
+	if _model_pivot != null:
+		remove_child(_model_pivot)
+		_model_pivot.free()
+		_model_pivot = null
+	if _sand_collar != null:
+		remove_child(_sand_collar)
+		_sand_collar.free()
+		_sand_collar = null
+	_jaws.clear()
+	_build_worm_model()
+	reset()
+
+
 func reset() -> void:
 	_wobble_t = 0.0
 	_roar_t = 0.0
@@ -69,7 +97,7 @@ func reset() -> void:
 	_facing_yaw = 0.0
 	_bump.visible = true
 	_bump.scale = BUMP_BASE_SCALE
-	_bump_mat.albedo_color = COLOR_SAND
+	_bump_mat.albedo_color = COLOR_SPITTER_SAND if _variant == WormRules.VARIANT_SPITTER else COLOR_SAND
 	_particles.emitting = false
 	_particles.restart()
 	_telegraph_ring.visible = false
@@ -86,6 +114,9 @@ func get_bump_world_position() -> Vector3:
 
 
 func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) -> void:
+	var desired_variant := String(worm.get("variant", WormRules.VARIANT_NORMAL))
+	if desired_variant != _variant:
+		set_variant(desired_variant)
 	var raw_pos: Vector3 = worm.get("pos", Vector3.ZERO)
 	var ground_y := _sample_y(raw_pos.x, raw_pos.z)
 	var phase := String(worm.get("phase", WormRules.PHASE_DORMANT))
@@ -112,9 +143,10 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 	var telegraphing := phase == WormRules.PHASE_ATTACK
 	var vulnerable := phase == WormRules.PHASE_VULNERABLE
 
+	var is_spitter := _variant == WormRules.VARIANT_SPITTER
 	var extra_y := 0.0
 	var target_scale := BUMP_BASE_SCALE
-	var target_color := COLOR_SAND
+	var target_color := COLOR_SPITTER_SAND if is_spitter else COLOR_SAND
 	var wobble_x := 0.0
 	var wobble_z := 0.0
 
@@ -127,9 +159,9 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 		wobble_x = cos(_wobble_t * 1.3) * 0.14
 		wobble_z = sin(_wobble_t * 1.1) * 0.14
 		target_scale = Vector3(1.9, 0.85, 1.9)
-		target_color = COLOR_TELEGRAPH
+		target_color = COLOR_SPITTER_TELEGRAPH if is_spitter else COLOR_TELEGRAPH
 	elif vulnerable:
-		target_color = COLOR_VULNERABLE
+		target_color = COLOR_SPITTER_VULNERABLE if is_spitter else COLOR_VULNERABLE
 
 	_update_worm_rig(raw_pos, ground_y, phase, timer, delta, face_dir)
 
@@ -147,9 +179,20 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 
 	_telegraph_ring.visible = telegraphing
 	if telegraphing:
-		_telegraph_ring.global_position = Vector3(raw_pos.x, ground_y + 0.08, raw_pos.z)
+		var is_acid := String(worm.get("attack_kind", "bite")) == "acid_spit"
+		if _telegraph_mat != null:
+			_telegraph_mat.albedo_color = TELEGRAPH_COLOR_ACID if is_acid else TELEGRAPH_COLOR_BITE
+			_telegraph_mat.emission = TELEGRAPH_EMISSION_ACID if is_acid else TELEGRAPH_EMISSION_BITE
 		var pulse := 0.88 + 0.12 * sin(timer * 18.0)
-		_telegraph_ring.scale = Vector3(pulse, 1.0, pulse)
+		if is_acid:
+			var tgt: Vector3 = worm.get("spit_target", raw_pos)
+			var tgt_y := _sample_y(tgt.x, tgt.z)
+			var r_scale := (WormRules.ACID_SPLASH_RADIUS / WormRules.ATTACK_RADIUS) * pulse
+			_telegraph_ring.global_position = Vector3(tgt.x, tgt_y + 0.10, tgt.z)
+			_telegraph_ring.scale = Vector3(r_scale, 1.0, r_scale)
+		else:
+			_telegraph_ring.global_position = Vector3(raw_pos.x, ground_y + 0.08, raw_pos.z)
+			_telegraph_ring.scale = Vector3(pulse, 1.0, pulse)
 
 
 func _update_worm_rig(
@@ -249,9 +292,10 @@ func _place_crater(x: float, z: float, ground_y: float) -> void:
 
 
 func _build_worm_model() -> void:
-	var packed := load(WORM_MODEL_PATH) as PackedScene
+	var model_path := SPITTER_MODEL_PATH if _variant == WormRules.VARIANT_SPITTER else WORM_MODEL_PATH
+	var packed := load(model_path) as PackedScene
 	if packed == null:
-		push_error("WormVisual: cannot load %s" % WORM_MODEL_PATH)
+		push_error("WormVisual: cannot load %s" % model_path)
 		return
 
 	_model_pivot = Node3D.new()
@@ -360,19 +404,19 @@ func _build_telegraph_ring() -> void:
 	ring.rings = 24
 	ring.ring_segments = 6
 
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.32, 0.14, 0.72)
-	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.28, 0.10)
-	mat.emission_energy_multiplier = 1.6
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_telegraph_mat = StandardMaterial3D.new()
+	_telegraph_mat.albedo_color = TELEGRAPH_COLOR_BITE
+	_telegraph_mat.emission_enabled = true
+	_telegraph_mat.emission = TELEGRAPH_EMISSION_BITE
+	_telegraph_mat.emission_energy_multiplier = 1.6
+	_telegraph_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_telegraph_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_telegraph_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 	_telegraph_ring = MeshInstance3D.new()
 	_telegraph_ring.name = "AttackRing"
 	_telegraph_ring.mesh = ring
-	_telegraph_ring.material_override = mat
+	_telegraph_ring.material_override = _telegraph_mat
 	_telegraph_ring.scale = Vector3(1.0, 0.18, 1.0)
 	_telegraph_ring.visible = false
 	_telegraph_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

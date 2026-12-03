@@ -2,7 +2,7 @@ class_name MenuRules
 extends RefCounted
 ## Pure state machine for the start/mission-select menu and campaign flow.
 
-const MISSION_COUNT := 3
+const MISSION_COUNT := 4
 
 var is_open := true
 var has_active_mission := false
@@ -26,6 +26,11 @@ static func get_missions() -> Array[Dictionary]:
 			"no": 3,
 			"title": "Сейсмостанция под угрозой",
 			"subtitle": "Южная станция PSS: оборона двери от волн стаи (апгрейд радара)",
+		},
+		{
+			"no": 4,
+			"title": "Каньон",
+			"subtitle": "Юго-западный каньон: кислотные стражи, скальный маршрут и две бомбы (броня багги)",
 		},
 	]
 
@@ -67,7 +72,7 @@ func build_entries() -> Array[Dictionary]:
 		"kind": "start_new",
 		"mission_no": 1,
 		"label": "Начать кампанию (Гараж PSS)",
-		"subtitle": "Единый мир без телепортов: Ранчо → Красный каньон → Сейсмостанция",
+		"subtitle": "Единый мир без телепортов: Ранчо → Красный каньон → Сейсмостанция → Каньон",
 	})
 	for mission_info in get_missions():
 		var m_no := int(mission_info["no"])

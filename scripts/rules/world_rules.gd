@@ -3,12 +3,17 @@ extends RefCounted
 ## Pure spatial zone table, rocky terrain masks, unified sun-arc atmospheres, and bearing math.
 
 const HUB_ZONE_ID := 0
-const PLAYABLE_MISSION_COUNT := 3
+const PLAYABLE_MISSION_COUNT := 4
 const TOTAL_ZONE_COUNT := 6
 
 const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
 const GARAGE_REPAIR_XZ := Vector2(-5.8, 8.0)
 const GARAGE_REPAIR_RADIUS := 4.8
+
+const M4_BOMB_A_XZ := Vector2(-56.0, 74.0)
+const M4_BOMB_B_XZ := Vector2(-60.0, 46.0)
+const M4_BLOCKADE_XZ := Vector2(-56.0, 34.0)
+const M4_BLOCKADE_ZONE_ID := 40
 
 const DEFAULT_ATMO_SMOOTH_RATE := 0.72
 const MAX_SUN_PITCH_STEP_DEG := 12.0
@@ -43,15 +48,52 @@ static func bearing_and_distance(from_xz: Vector2, fwd_xz: Vector2, target_xz: V
 
 
 static func terrain_zone_rockiness(x: float, z: float) -> float:
-	# East red-rock canyon corridor + NW sandstone shelf + SW ridge + outer valley rim
+	# East red-rock canyon corridor + NW sandstone shelf + SW canyon ridge/pass + outer valley rim
 	var canyon_dist := Vector2(x - 98.0, z + 52.0).length()
 	var approach_dist := _point_segment_dist(Vector2(x, z), Vector2(62.0, -18.0), Vector2(98.0, -52.0))
 	var canyon := 1.0 - smoothstep(10.0, 36.0, minf(canyon_dist * 0.85, approach_dist))
 
 	var nw_mesa := 1.0 - smoothstep(14.0, 34.0, Vector2(x + 48.0, z + 42.0).length())
-	var sw_ridge := 1.0 - smoothstep(12.0, 32.0, Vector2(x + 46.0, z - 66.0).length())
+	var sw_corridor := _point_segment_dist(Vector2(x, z), Vector2(-44.0, 62.0), Vector2(-56.0, 34.0))
+	var sw_basin := Vector2(x + 62.0, z - 60.0).length()
+	var sw_ridge := 1.0 - smoothstep(10.0, 32.0, minf(sw_corridor, sw_basin))
 	var rim := smoothstep(124.0, 165.0, Vector2(x, z).length())
-	return clampf(maxf(maxf(canyon * 0.92, nw_mesa * 0.78), maxf(sw_ridge * 0.72, rim)), 0.0, 1.0)
+	return clampf(maxf(maxf(canyon * 0.92, nw_mesa * 0.78), maxf(sw_ridge * 0.62, rim)), 0.0, 1.0)
+
+
+static func get_m4_rock_shelves() -> Array[Dictionary]:
+	# Elevated flat stone shelf OBBs across the SW canyon: safe from worm burrowing.
+	return [
+		{"center": Vector2(-45.0, 62.0), "hx": 6.2, "hz": 3.1, "yaw": 0.0},
+		{"center": Vector2(-54.0, 66.0), "hx": 6.2, "hz": 3.1, "yaw": -0.55},
+		{"center": Vector2(-54.0, 52.0), "hx": 6.2, "hz": 3.1, "yaw": 0.45},
+		{"center": Vector2(-68.0, 60.0), "hx": 6.0, "hz": 3.1, "yaw": 1.45},
+	]
+
+
+static func is_point_on_rock_shelf(x: float, z: float, pad: float = 0.0) -> bool:
+	for shelf in get_m4_rock_shelves():
+		var c := shelf["center"] as Vector2
+		var hx := float(shelf["hx"]) + pad
+		var hz := float(shelf["hz"]) + pad
+		var yaw := float(shelf["yaw"])
+		var cos_y := cos(yaw)
+		var sin_y := sin(yaw)
+		var dx := x - c.x
+		var dz := z - c.y
+		var lx := dx * cos_y - dz * sin_y
+		var lz := dx * sin_y + dz * cos_y
+		if absf(lx) <= hx and absf(lz) <= hz:
+			return true
+	return false
+
+
+static func is_rock_blocked_for_worm(x: float, z: float) -> bool:
+	return is_point_on_rock_shelf(x, z, 0.55) or terrain_zone_rockiness(x, z) >= 0.76
+
+
+static func is_buggy_on_rock(x: float, z: float) -> bool:
+	return is_point_on_rock_shelf(x, z, 0.20) or terrain_zone_rockiness(x, z) >= 0.60
 
 
 static func get_all_zones() -> Array[Dictionary]:
@@ -111,17 +153,17 @@ static func get_zone_config(mission_no: int) -> Dictionary:
 		4:
 			return {
 				"zone_id": 4,
-				"implemented": false,
+				"implemented": true,
 				"title": "Каньон",
-				"sector": "Юго-западный хребет",
-				"spawn_pos": Vector2(-24.0, 62.0),
-				"spawn_yaw": facing_yaw(Vector2(-24.0, 62.0), Vector2(-46.0, 66.0)),
-				"trigger_center": Vector2(-46.0, 66.0),
-				"trigger_radius": 32.0,
-				"build_radius": 120.0,
-				"waypoint_xz": Vector2(-46.0, 66.0),
-				"checkpoint_xz": Vector2(-24.0, 62.0),
-				"checkpoint_yaw": facing_yaw(Vector2(-24.0, 62.0), Vector2(-46.0, 66.0)),
+				"sector": "Юго-западный каньон",
+				"spawn_pos": Vector2(-30.0, 62.0),
+				"spawn_yaw": facing_yaw(Vector2(-30.0, 62.0), Vector2(-56.0, 62.0)),
+				"trigger_center": Vector2(-52.0, 62.0),
+				"trigger_radius": 26.0,
+				"build_radius": 95.0,
+				"waypoint_xz": Vector2(-54.0, 62.0),
+				"checkpoint_xz": Vector2(-30.0, 62.0),
+				"checkpoint_yaw": facing_yaw(Vector2(-30.0, 62.0), Vector2(-56.0, 62.0)),
 			}
 		5:
 			return {
@@ -192,7 +234,9 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": Vector2(54.0, 32.0), "radius": 7.0},
 		{"pos": Vector2(18.0, 28.0), "radius": 13.0},
 		{"pos": Vector2(18.0, 92.0), "radius": 22.0},
-		{"pos": Vector2(-46.0, 66.0), "radius": 16.0},
+		{"pos": Vector2(-30.0, 62.0), "radius": 11.0},
+		{"pos": Vector2(-58.0, 60.0), "radius": 26.0},
+		{"pos": M4_BLOCKADE_XZ, "radius": 16.0},
 		{"pos": Vector2(-48.0, -42.0), "radius": 16.0},
 		{"pos": Vector2(-78.0, 10.0), "radius": 18.0},
 	]

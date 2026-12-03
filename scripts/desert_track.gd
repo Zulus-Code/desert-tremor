@@ -12,6 +12,7 @@ const GRID_DIM := 24  # ceil(380 / 16)
 const DESERT_PROPS_PATH := "res://assets/models/desert_props.glb"
 const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
 const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
+const CANYON_PROPS_PATH := "res://assets/models/canyon_props.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -23,6 +24,7 @@ var _terrain_y: PackedFloat32Array = PackedFloat32Array()
 var _prop_meshes: Dictionary = {}
 var _landmark_meshes: Dictionary = {}
 var _lore_meshes: Dictionary = {}
+var _canyon_meshes: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
@@ -56,6 +58,10 @@ func get_landmark_mesh(mesh_name: String) -> Mesh:
 
 func get_lore_mesh(mesh_name: String) -> Mesh:
 	return _lore_meshes.get(mesh_name, null) as Mesh
+
+
+func get_canyon_mesh(mesh_name: String) -> Mesh:
+	return _canyon_meshes.get(mesh_name, null) as Mesh
 
 
 func get_vcol_material() -> StandardMaterial3D:
@@ -575,6 +581,7 @@ func _load_mesh_packs() -> void:
 	_prop_meshes = _extract_glb_meshes(DESERT_PROPS_PATH)
 	_landmark_meshes = _extract_glb_meshes(LANDMARKS_PATH)
 	_lore_meshes = _extract_glb_meshes(LORE_PROPS_PATH)
+	_canyon_meshes = _extract_glb_meshes(CANYON_PROPS_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:

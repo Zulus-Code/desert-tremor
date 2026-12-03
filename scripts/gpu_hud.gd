@@ -557,14 +557,27 @@ func set_combat_status(
 		return
 	if _mission_panel != null:
 		_mission_panel.visible = true
-	var hp_pct := clampi(roundi(player_hp), 0, 100)
+	var max_hp := maxf(float(extra.get("player_max_hp", 100.0)), 1.0)
+	var hp_cur := clampi(roundi(player_hp), 0, roundi(max_hp))
+	var max_hp_i := roundi(max_hp)
+	var has_armor := bool(extra.get("armor_upgrade", false))
+	var armor_tag := " [+БРОНЯ]" if has_armor else ""
+	var armor_str := "%d/%d%s" % [hp_cur, max_hp_i, armor_tag] if max_hp_i > 100 else "%d%%%s" % [clampi(roundi(player_hp), 0, 100), armor_tag]
 	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
 	var mission_no := int(extra.get("mission_no", 1))
 	var campaign_mode := String(extra.get("campaign_mode", CampaignRules.MODE_ACTIVE))
 	var bomb_state := String(extra.get("bomb_state", ""))
 	var bomb_line := ""
 	if campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_ARMED:
-		bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
+		if mission_no == 4:
+			bomb_line = "\nБомбы: 2/2 · %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
+		else:
+			bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
+	elif campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 4:
+		var m4_placed := int(extra.get("m4_bombs_placed", 0))
+		var m4_total := int(extra.get("m4_bombs_total", 2))
+		bomb_line = "\nЗаряды: %d/%d" % [m4_placed, m4_total]
+	var rock_tag := " · НА СКАЛЕ" if (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false))) else ""
 	var station_line := ""
 	if campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 3:
 		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
@@ -575,11 +588,11 @@ func set_combat_status(
 		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
 	var status_row := ""
 	if campaign_mode == CampaignRules.MODE_ACTIVE:
-		status_row = "Черви: %d/%d · Броня: %d%% · Шум: %d м%s%s" % [
-			worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line, station_line
+		status_row = "Черви: %d/%d · Броня: %s · Шум: %d м%s%s%s" % [
+			worms_alive, worms_total, armor_str, roundi(noise_m), rock_tag, bomb_line, station_line
 		]
 	else:
-		status_row = "Броня: %d%% · Шум: %d м" % [hp_pct, roundi(noise_m)]
+		status_row = "Броня: %s · Шум: %d м" % [armor_str, roundi(noise_m)]
 	_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, status_row]
 	if _bomb_bar != null:
 		var placing := campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_PLACING
