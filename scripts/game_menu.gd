@@ -1,6 +1,6 @@
 class_name GameMenu
 extends CanvasLayer
-## Start & mission-selection overlay (campaign start from Mission 1 + test launch of any mission).
+## Player-facing start, pause, controls & victory overlay (with optional --dev launcher).
 
 signal action_triggered(action: Dictionary)
 
@@ -24,10 +24,29 @@ var _style_selected: StyleBoxFlat
 
 func _ready() -> void:
 	layer = 20
+	if "--dev" in OS.get_cmdline_user_args() or "--dev" in OS.get_cmdline_args():
+		rules.dev_mode = true
 	_init_styles()
 	_build_ui()
 	_rebuild_buttons()
 	_sync_visibility()
+
+
+func set_dev_mode(enabled: bool) -> void:
+	rules.dev_mode = enabled
+	_rebuild_buttons()
+
+
+func handle_back() -> bool:
+	if not rules.is_open:
+		return false
+	if rules.subpage == "controls":
+		rules.subpage = ""
+		rules.selected_index = 0
+		_rebuild_buttons()
+		_sync_visibility()
+		return true
+	return false
 
 
 func is_open() -> bool:
@@ -69,8 +88,8 @@ func toggle_menu(status_text: String = "") -> bool:
 	return now_open
 
 
-func mark_mission_started(mission_no: int) -> void:
-	rules.start_mission_direct(mission_no, false)
+func mark_mission_started(mission_no: int, reset_campaign: bool = false) -> void:
+	rules.start_mission_direct(mission_no, reset_campaign)
 	set_status("")
 	_sync_visibility()
 
@@ -139,7 +158,7 @@ func _build_ui() -> void:
 
 	_panel = PanelContainer.new()
 	_panel.name = "MenuPanel"
-	_panel.custom_minimum_size = Vector2(580.0, 0.0)
+	_panel.custom_minimum_size = Vector2(620.0, 0.0)
 	var card_style := StyleBoxFlat.new()
 	card_style.bg_color = Color(0.06, 0.07, 0.09, 0.92)
 	card_style.border_color = Color(1.0, 0.76, 0.32, 0.42)
@@ -212,6 +231,9 @@ func _rebuild_buttons() -> void:
 		child.queue_free()
 	_buttons.clear()
 
+	if rules.subpage == "controls":
+		_buttons_box.add_child(_build_controls_card())
+
 	var entries := rules.build_entries()
 	var added_test_header := false
 	for i in entries.size():
@@ -220,7 +242,7 @@ func _rebuild_buttons() -> void:
 		if kind == "test" and not added_test_header:
 			added_test_header = true
 			var header := Label.new()
-			header.text = "ВЫБОР МИССИИ (ТЕСТ)"
+			header.text = "ВЫБОР МИССИИ (ТЕСТ · --dev)"
 			header.add_theme_font_size_override("font_size", 12)
 			header.add_theme_color_override("font_color", Color(0.95, 0.74, 0.34, 0.90))
 			_buttons_box.add_child(header)
@@ -230,6 +252,83 @@ func _rebuild_buttons() -> void:
 		_buttons.append(btn)
 
 	_refresh_selection_visuals()
+
+
+func _build_controls_card() -> Control:
+	var card := PanelContainer.new()
+	card.name = "ControlsCard"
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.09, 0.10, 0.12, 0.92)
+	st.border_color = Color(0.42, 0.78, 0.94, 0.35)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(8)
+	st.content_margin_left = 16
+	st.content_margin_right = 16
+	st.content_margin_top = 12
+	st.content_margin_bottom = 12
+	card.add_theme_stylebox_override("panel", st)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	card.add_child(col)
+
+	var sections: Array[Dictionary] = [
+		{
+			"title": "КЛАВИАТУРА И МЫШЬ",
+			"color": Color(1.0, 0.84, 0.44),
+			"lines": [
+				"W A S D / Стрелки — вождение   ·   Shift — форсаж   ·   G — приманка",
+				"ЛКМ — огонь М2   ·   ПКМ + мышь — обзор   ·   Колесо — дистанция камеры",
+				"E — действие (заряд / доклад)   ·   Tab — карта   ·   R — рестарт с КТ",
+				"Пробел — пропустить реплику   ·   Enter — маршрут   ·   Esc — меню / назад",
+			],
+		},
+		{
+			"title": "ГЕЙМПАД",
+			"color": Color(0.54, 0.88, 1.0),
+			"lines": [
+				"LT / RT и LS — газ, тормоз и руль   ·   LB / Нажатие LS — форсаж",
+				"RB — огонь   ·   RS — турель   ·   Y — приманка   ·   A — действие",
+				"D-Pad Вниз / View — карта   ·   X — рация   ·   Start / B — меню / назад",
+			],
+		},
+		{
+			"title": "ПРАВИЛА «ДРОЖЬ ПУСТЫНИ»",
+			"color": Color(0.58, 0.94, 0.62),
+			"lines": [
+				"Асфальт и скалы гасят шум. На песке снижайте скорость — иначе стая накроет.",
+				"При тревоге сбросьте [G] приманку на песок и отъезжайте в сторону.",
+			],
+		},
+	]
+
+	for sec in sections:
+		var hdr := Label.new()
+		hdr.text = String(sec["title"])
+		hdr.add_theme_font_size_override("font_size", 13)
+		hdr.add_theme_color_override("font_color", sec["color"] as Color)
+		col.add_child(hdr)
+		for line in (sec["lines"] as Array):
+			var lbl := Label.new()
+			lbl.text = String(line)
+			lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl.add_theme_font_size_override("font_size", 13)
+			lbl.add_theme_color_override("font_color", Color(0.88, 0.87, 0.82))
+			col.add_child(lbl)
+
+	return card
+
+
+func _entry_label_color(kind: String) -> Color:
+	if kind == "freeroam_explore":
+		return Color(0.45, 0.96, 0.62)
+	if kind == "start_new" or kind == "resume":
+		return Color(1.0, 0.86, 0.48)
+	if kind == "controls":
+		return Color(0.56, 0.88, 1.0)
+	if kind == "quit":
+		return Color(0.95, 0.56, 0.50)
+	return Color(0.95, 0.94, 0.90)
 
 
 func _create_entry_button(entry: Dictionary, index: int) -> Button:
@@ -260,8 +359,7 @@ func _create_entry_button(entry: Dictionary, index: int) -> Button:
 	main_lbl.text = String(entry["label"])
 	main_lbl.add_theme_font_size_override("font_size", 17)
 	var kind := String(entry["kind"])
-	var main_color := Color(0.45, 0.96, 0.62) if kind == "freeroam_explore" else (Color(1.0, 0.86, 0.48) if (kind == "start_new" or kind == "resume") else Color(0.95, 0.94, 0.90))
-	main_lbl.add_theme_color_override("font_color", main_color)
+	main_lbl.add_theme_color_override("font_color", _entry_label_color(kind))
 	text_box.add_child(main_lbl)
 
 	var sub_text := String(entry.get("subtitle", ""))
@@ -303,6 +401,13 @@ func _emit_action(action: Dictionary) -> void:
 	var kind := String(action.get("action", "none"))
 	if kind == "none":
 		return
+	if kind == "subpage":
+		_rebuild_buttons()
+		_sync_visibility()
+		return
+	if kind == "main_menu":
+		_rebuild_buttons()
+		set_status("")
 	_sync_visibility()
 	action_triggered.emit(action)
 

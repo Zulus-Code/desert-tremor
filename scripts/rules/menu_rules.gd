@@ -1,8 +1,13 @@
 class_name MenuRules
 extends RefCounted
-## Pure state machine for the start/mission-select menu and campaign flow.
+## Pure state machine for the player-facing start/pause/victory menu and optional --dev mission launcher.
 
 const MISSION_COUNT := 6
+const _RESUME_ACTIONS := {
+	"resume": "resume",
+	"freeroam_explore": "explore_freeroam",
+	"restart_checkpoint": "restart_checkpoint",
+}
 
 var is_open := true
 var has_active_mission := false
@@ -10,6 +15,8 @@ var active_mission_no := 1
 var selected_index := 0
 var campaign_won := false
 var victory_screen := false
+var dev_mode := false
+var subpage := ""
 
 
 static func get_missions() -> Array[Dictionary]:
@@ -69,19 +76,36 @@ static func get_mission_info(mission_no: int) -> Dictionary:
 	return {}
 
 
-func build_entries() -> Array[Dictionary]:
+func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 	var entries: Array[Dictionary] = []
+	if subpage == "controls":
+		entries.append({
+			"id": "controls_back",
+			"kind": "controls_back",
+			"mission_no": active_mission_no,
+			"label": "Назад",
+			"subtitle": "Вернуться в меню",
+		})
+		return entries
+
 	if victory_screen:
 		entries.append({
 			"id": "explore_freeroam",
 			"kind": "freeroam_explore",
 			"mission_no": MISSION_COUNT,
 			"label": "Свободная езда по тихой долине",
-			"subtitle": "Долина зачищена на 100% — осмотреть шрамы всех 6 секторов",
+			"subtitle": "Долина зачищена на 100% — осмотреть места всех 6 операций",
+		})
+		entries.append({
+			"id": "start_new",
+			"kind": "start_new",
+			"mission_no": 1,
+			"label": "Начать новую кампанию",
+			"subtitle": "Пройти путь от Гаража PSS с начала",
 		})
 	elif has_active_mission:
-		var res_label := "Продолжить свободную езду (100%)" if campaign_won else ("Продолжить (Миссия %d)" % active_mission_no)
-		var res_sub := "Долина полностью чиста — вернуться за руль" if campaign_won else "Вернуться в текущую миссию без сброса прогресса"
+		var res_label := "Продолжить свободную езду" if campaign_won else "Продолжить"
+		var res_sub := "Долина чиста на 100% — вернуться за руль" if campaign_won else "Вернуться за руль без сброса прогресса"
 		entries.append({
 			"id": "resume",
 			"kind": "resume",
@@ -89,22 +113,63 @@ func build_entries() -> Array[Dictionary]:
 			"label": res_label,
 			"subtitle": res_sub,
 		})
-	entries.append({
-		"id": "start_new",
-		"kind": "start_new",
-		"mission_no": 1,
-		"label": "Начать кампанию (Гараж PSS)",
-		"subtitle": "Единый мир без телепортов: от Гаража PSS до логова Матки в Западном карьере",
-	})
-	for mission_info in get_missions():
-		var m_no := int(mission_info["no"])
+		if not campaign_won:
+			entries.append({
+				"id": "restart_checkpoint",
+				"kind": "restart_checkpoint",
+				"mission_no": active_mission_no,
+				"label": "Перезапустить этап",
+				"subtitle": "Вернуться к контрольной точке с полной бронёй",
+			})
 		entries.append({
-			"id": "test_%d" % m_no,
-			"kind": "test",
-			"mission_no": m_no,
-			"label": "Миссия %d: %s" % [m_no, String(mission_info["title"])],
-			"subtitle": String(mission_info["subtitle"]),
+			"id": "start_new",
+			"kind": "start_new",
+			"mission_no": 1,
+			"label": "Начать кампанию заново",
+			"subtitle": "Сбросить прогресс и стартовать из Гаража PSS",
 		})
+	else:
+		entries.append({
+			"id": "start_new",
+			"kind": "start_new",
+			"mission_no": 1,
+			"label": "Начать игру",
+			"subtitle": "От Гаража PSS через 6 секторов долины Перфекшн",
+		})
+
+	entries.append({
+		"id": "controls",
+		"kind": "controls",
+		"mission_no": active_mission_no,
+		"label": "Управление",
+		"subtitle": "Клавиатура + мышь, геймпад и правила «Тремор»",
+	})
+	if has_active_mission and not victory_screen:
+		entries.append({
+			"id": "main_menu",
+			"kind": "main_menu",
+			"mission_no": 1,
+			"label": "В главное меню",
+			"subtitle": "Завершить текущий выезд",
+		})
+	entries.append({
+		"id": "quit",
+		"kind": "quit",
+		"mission_no": 0,
+		"label": "Выход из игры",
+		"subtitle": "Закрыть «Дрожь пустыни»",
+	})
+
+	if allow_debug:
+		for mission_info in get_missions():
+			var m_no := int(mission_info["no"])
+			entries.append({
+				"id": "test_%d" % m_no,
+				"kind": "test",
+				"mission_no": m_no,
+				"label": "Миссия %d: %s" % [m_no, String(mission_info["title"])],
+				"subtitle": String(mission_info["subtitle"]),
+			})
 	return entries
 
 
@@ -130,6 +195,7 @@ func set_selected_index(index: int) -> int:
 func open_menu() -> void:
 	is_open = true
 	victory_screen = false
+	subpage = ""
 	selected_index = 0
 
 
@@ -138,6 +204,7 @@ func open_victory() -> void:
 	has_active_mission = true
 	campaign_won = true
 	victory_screen = true
+	subpage = ""
 	selected_index = 0
 
 
@@ -147,9 +214,23 @@ func set_campaign_won(won: bool) -> void:
 		victory_screen = false
 
 
+func return_to_main_menu() -> void:
+	is_open = true
+	has_active_mission = false
+	active_mission_no = 1
+	campaign_won = false
+	victory_screen = false
+	subpage = ""
+	selected_index = 0
+
+
 func toggle_menu() -> bool:
 	if not is_open:
 		open_menu()
+		return is_open
+	if subpage == "controls":
+		subpage = ""
+		selected_index = 0
 		return is_open
 	# Stay in the menu when no mission has started yet so Esc cannot drop into empty desert.
 	if has_active_mission:
@@ -163,6 +244,7 @@ func start_mission_direct(mission_no: int, reset_upgrades: bool = true, launch_m
 	is_open = false
 	has_active_mission = true
 	active_mission_no = target
+	subpage = ""
 	selected_index = 0
 	if reset_upgrades:
 		campaign_won = false
@@ -194,24 +276,24 @@ func activate_entry(index: int) -> Dictionary:
 	var entries := build_entries()
 	if entries.is_empty():
 		return {"action": "none", "mission_no": active_mission_no, "reset_upgrades": false}
-	var clamped := clampi(index, 0, entries.size() - 1)
-	var chosen := entries[clamped]
+	var chosen := entries[clampi(index, 0, entries.size() - 1)]
 	var kind := String(chosen["kind"])
-	if kind == "resume":
+	if _RESUME_ACTIONS.has(kind):
 		is_open = false
 		victory_screen = false
 		return {
-			"action": "resume",
+			"action": String(_RESUME_ACTIONS[kind]),
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}
-	if kind == "freeroam_explore":
-		is_open = false
-		victory_screen = false
-		return {
-			"action": "explore_freeroam",
-			"mission_no": active_mission_no,
-			"reset_upgrades": false,
-		}
+	if kind == "controls" or kind == "controls_back":
+		subpage = "controls" if kind == "controls" else ""
+		selected_index = 0
+		return {"action": "subpage", "subpage": subpage}
+	if kind == "main_menu":
+		return_to_main_menu()
+		return {"action": "main_menu"}
+	if kind == "quit":
+		return {"action": "quit"}
 	var launch_mode := "campaign" if kind == "start_new" else "debug"
 	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)

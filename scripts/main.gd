@@ -199,12 +199,70 @@ func _on_menu_action(action: Dictionary) -> void:
 			mission.set_radio_paused(false)
 		input.suppress_combat_until_release()
 		return
+	if kind == "restart_checkpoint":
+		_restart_from_checkpoint()
+		if hud != null:
+			hud.set_world_map_open(false)
+			hud.set_menu_mode(false)
+		if mission != null:
+			mission.set_radio_paused(false)
+		input.suppress_combat_until_release()
+		return
+	if kind == "main_menu":
+		_return_to_main_menu()
+		return
+	if kind == "quit":
+		if mission != null:
+			mission.cleanup()
+		get_tree().quit()
+		return
 	if kind == "start_mission":
 		_start_mission(
 			int(action.get("mission_no", 1)),
 			bool(action.get("reset_upgrades", true)),
 			String(action.get("mode", "debug"))
 		)
+
+
+func _return_to_main_menu() -> void:
+	campaign.start_campaign()
+	if turret != null:
+		turret.damage_mult = 1.0
+		turret.reset()
+	_boost_cd_mult = 1.0
+	if rig != null:
+		rig.set_armor_plates(false)
+	if hud != null:
+		hud.set_radar_upgrade(false)
+		hud.set_world_map_open(false)
+		hud.set_menu_mode(true)
+	_active_mission_no = 1
+	_atmo_current = WorldRules.get_scene_profile(1, true)
+	_apply_atmosphere_dict(_atmo_current)
+	_reset_buggy()
+	if mission != null:
+		mission.start_world_campaign(track, self, campaign, false)
+		mission.set_radio_paused(false)
+	campaign.mode = CampaignRules.MODE_MENU
+
+
+func _restart_from_checkpoint() -> void:
+	if campaign.mode == CampaignRules.MODE_FREEROAM:
+		_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, PI * 0.25)
+		if turret != null:
+			turret.reset()
+		if mission != null:
+			mission.restart_active_zone(campaign)
+		return
+	var cp := campaign.restart_checkpoint()
+	_active_mission_no = int(cp["mission_no"])
+	_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
+	if turret != null:
+		turret.reset()
+	if mission != null:
+		mission.restart_active_zone(campaign)
+	if game_menu != null:
+		game_menu.rules.active_mission_no = campaign.target_mission_no
 
 
 func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String = "debug") -> void:
@@ -241,7 +299,7 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 			mission.start_debug_mission(track, self, campaign, target_no)
 
 	if game_menu != null:
-		game_menu.mark_mission_started(_active_mission_no)
+		game_menu.mark_mission_started(_active_mission_no, reset_upgrades)
 	input.suppress_combat_until_release()
 
 
@@ -312,14 +370,17 @@ func _process(delta: float) -> void:
 
 	if game_menu != null and game_menu.is_open():
 		game_menu.set_device_hint(input.active_device)
-		if input.menu_back_pressed and game_menu.rules.has_active_mission:
-			game_menu.close_menu()
-			if hud != null:
-				hud.set_menu_mode(false)
-			if mission != null:
-				mission.set_radio_paused(false)
-			input.suppress_combat_until_release()
-			return
+		if input.menu_back_pressed:
+			if game_menu.handle_back():
+				return
+			if game_menu.rules.has_active_mission:
+				game_menu.close_menu()
+				if hud != null:
+					hud.set_menu_mode(false)
+				if mission != null:
+					mission.set_radio_paused(false)
+				input.suppress_combat_until_release()
+				return
 		if input.menu_move_y != 0:
 			game_menu.move_selection(input.menu_move_y)
 		if input.menu_confirm_pressed:
@@ -343,22 +404,7 @@ func _process(delta: float) -> void:
 			mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
 
 	if input.restart_pressed:
-		if campaign.mode == CampaignRules.MODE_FREEROAM:
-			_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, PI * 0.25)
-			if turret != null:
-				turret.reset()
-			if mission != null:
-				mission.restart_active_zone(campaign)
-			return
-		var cp := campaign.restart_checkpoint()
-		_active_mission_no = int(cp["mission_no"])
-		_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
-		if turret != null:
-			turret.reset()
-		if mission != null:
-			mission.restart_active_zone(campaign)
-		if game_menu != null:
-			game_menu.rules.active_mission_no = campaign.target_mission_no
+		_restart_from_checkpoint()
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
