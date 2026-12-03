@@ -21,7 +21,9 @@ var game_menu: GameMenu
 var mission: Mission
 var turret: Turret
 var input := InputController.new()
+var campaign := CampaignRules.new()
 var _active_mission_no := 1
+var _atmo_current: Dictionary = {}
 
 var _sky_material: ProceduralSkyMaterial
 var _env: Environment
@@ -55,8 +57,12 @@ func _ready() -> void:
 	_build_hud()
 	_build_combat_and_mission()
 	_build_menu()
-	_apply_scene_atmosphere(1, true)
+	_atmo_current = WorldRules.get_scene_profile(1, true)
+	_apply_atmosphere_dict(_atmo_current)
 	_reset_buggy()
+	if mission != null:
+		mission.start_world_campaign(track, self, campaign)
+		campaign.mode = CampaignRules.MODE_MENU
 	if hud != null:
 		hud.set_menu_mode(true)
 
@@ -92,8 +98,9 @@ func _build_world() -> void:
 	track.build()
 
 
-func _apply_scene_atmosphere(mission_no: int, in_menu: bool) -> void:
-	var profile := WorldRules.get_scene_profile(mission_no, in_menu)
+func _apply_atmosphere_dict(profile: Dictionary) -> void:
+	if profile.is_empty():
+		return
 	if _sky_material != null:
 		_sky_material.sky_top_color = profile["sky_top"] as Color
 		_sky_material.sky_horizon_color = profile["sky_horizon"] as Color
@@ -106,6 +113,18 @@ func _apply_scene_atmosphere(mission_no: int, in_menu: bool) -> void:
 		_sun.rotation_degrees = Vector3(float(profile["sun_pitch_deg"]), float(profile["sun_yaw_deg"]), 0.0)
 		_sun.light_color = profile["sun_color"] as Color
 		_sun.light_energy = float(profile["sun_energy"])
+
+
+func _step_atmosphere(dt: float, in_menu: bool) -> void:
+	var in_transit := campaign.mode == CampaignRules.MODE_TRANSIT
+	var target := WorldRules.compute_target_atmosphere(
+		campaign.target_mission_no,
+		Vector2(_pos.x, _pos.z),
+		in_transit,
+		in_menu
+	)
+	_atmo_current = WorldRules.smooth_atmosphere(_atmo_current, target, dt)
+	_apply_atmosphere_dict(_atmo_current)
 
 
 func _build_buggy() -> void:
@@ -160,13 +179,15 @@ func _on_menu_action(action: Dictionary) -> void:
 		input.suppress_combat_until_release()
 		return
 	if kind == "start_mission":
-		_start_mission(int(action.get("mission_no", 1)), bool(action.get("reset_upgrades", true)))
+		_start_mission(
+			int(action.get("mission_no", 1)),
+			bool(action.get("reset_upgrades", true)),
+			String(action.get("mode", "debug"))
+		)
 
 
-func _start_mission(mission_no: int, reset_upgrades: bool) -> void:
+func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String = "debug") -> void:
 	var target_no := MenuRules.clamp_mission_no(mission_no)
-	_active_mission_no = target_no
-	_apply_scene_atmosphere(target_no, false)
 	if turret != null:
 		if reset_upgrades:
 			turret.damage_mult = 1.0
@@ -175,33 +196,52 @@ func _start_mission(mission_no: int, reset_upgrades: bool) -> void:
 		if reset_upgrades:
 			hud.set_radar_upgrade(false)
 		hud.set_menu_mode(false)
+
+	if launch_mode == "campaign":
+		var start_cfg := campaign.start_campaign()
+		_active_mission_no = 1
+		_place_buggy_at(start_cfg["spawn_pos"] as Vector2, float(start_cfg["spawn_yaw"]))
+		_atmo_current = WorldRules.get_scene_profile(1, false)
+		_apply_atmosphere_dict(_atmo_current)
+		if mission != null:
+			mission.start_world_campaign(track, self, campaign)
+	else:
+		var dbg_cfg := campaign.start_debug_mission(target_no)
+		_active_mission_no = target_no
+		_place_buggy_at(dbg_cfg["spawn_pos"] as Vector2, float(dbg_cfg["spawn_yaw"]))
+		_atmo_current = WorldRules.get_scene_profile(target_no, false)
+		_apply_atmosphere_dict(_atmo_current)
+		if mission != null:
+			mission.start_debug_mission(track, self, campaign, target_no)
+
 	if game_menu != null:
-		game_menu.mark_mission_started(target_no)
-	_reset_buggy()
-	if mission != null:
-		mission.setup(track, self, target_no)
-		mission.active = true
+		game_menu.mark_mission_started(_active_mission_no)
 	input.suppress_combat_until_release()
 
 
 func _menu_status_text() -> String:
 	if mission == null or game_menu == null or not game_menu.rules.has_active_mission:
 		return ""
-	var info := MenuRules.get_mission_info(_active_mission_no)
+	var info := MenuRules.get_mission_info(campaign.target_mission_no)
 	var title := String(info.get("title", ""))
-	if mission.completed:
-		return "Пройдена Миссия %d: %s" % [_active_mission_no, title]
+	if campaign.mode == CampaignRules.MODE_FREEROAM:
+		return "Пауза — Долина Перфекшн (кампания пройдена)"
+	if campaign.mode == CampaignRules.MODE_TRANSIT:
+		return "Пауза — Перегон к Миссии %d: %s" % [campaign.target_mission_no, title]
 	if mission.failed:
-		return "Провалена Миссия %d: %s" % [_active_mission_no, title]
-	return "Пауза — Миссия %d: %s" % [_active_mission_no, title]
+		return "Провалена Миссия %d: %s" % [campaign.target_mission_no, title]
+	return "Пауза — Миссия %d: %s" % [campaign.target_mission_no, title]
 
 
 func _reset_buggy() -> void:
 	var idle_menu := game_menu == null or not game_menu.rules.has_active_mission
 	var profile := WorldRules.get_scene_profile(_active_mission_no, idle_menu)
-	var sp: Vector2 = profile["spawn_pos"] as Vector2
+	_place_buggy_at(profile["spawn_pos"] as Vector2, float(profile["spawn_yaw"]))
+
+
+func _place_buggy_at(sp: Vector2, yaw: float) -> void:
 	_pos = Vector3(sp.x, track.sample_height(sp.x, sp.y), sp.y)
-	_yaw = float(profile["spawn_yaw"])
+	_yaw = yaw
 	_speed = 0.0
 	_steer_deg = 0.0
 	_boost_cd = 0.0
@@ -249,16 +289,19 @@ func _process(delta: float) -> void:
 		_update_menu_backdrop(dt)
 		return
 
-	if mission != null and mission.completed and input.next_mission_pressed and MenuRules.has_next_mission(_active_mission_no):
-		_start_mission(MenuRules.next_mission_no(_active_mission_no), false)
-		return
+	if input.next_mission_pressed and mission != null:
+		mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
 
 	if input.restart_pressed:
-		_reset_buggy()
+		var cp := campaign.restart_checkpoint()
+		_active_mission_no = int(cp["mission_no"])
+		_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
 		if turret != null:
 			turret.reset()
 		if mission != null:
-			mission.reset()
+			mission.restart_active_zone(campaign)
+		if game_menu != null:
+			game_menu.rules.active_mission_no = campaign.target_mission_no
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
@@ -291,13 +334,18 @@ func _process(delta: float) -> void:
 	_update_camera(dt)
 	track.update_dust(dt, rig, _speed)
 
+	_step_atmosphere(dt, false)
+
 	var boosting := _boost_active > 0.0
 	var buggy_fwd := -rig.global_transform.basis.z
 	var worms: Array[Dictionary] = []
 	var bump_positions: Dictionary = {}
 	var mission_info: Dictionary = {}
-	if mission != null and mission.active:
-		mission_info = mission.update(dt, rig.global_position, buggy_fwd, _speed, boosting, input)
+	if mission != null and campaign.mode != CampaignRules.MODE_MENU:
+		mission_info = mission.update(dt, rig.global_position, buggy_fwd, _speed, boosting, input, campaign)
+		_active_mission_no = campaign.target_mission_no
+		if game_menu != null:
+			game_menu.rules.active_mission_no = _active_mission_no
 		worms = mission_info["worms"]
 		bump_positions = mission_info["bump_positions"]
 		if bool(mission_info.get("just_exploded", false)):
@@ -318,7 +366,7 @@ func _process(delta: float) -> void:
 		if not mission_info.is_empty():
 			if bool(mission_info.get("radar_upgrade", false)):
 				hud.set_radar_upgrade(true)
-			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]))
+			hud.set_radar(mission_info["pings"], float(mission_info["max_range"]), mission_info.get("waypoint", {}) as Dictionary)
 			hud.set_combat_status(
 				int(mission_info["worms_alive"]),
 				int(mission_info["worms_total"]),
@@ -468,11 +516,13 @@ func _ackermann_angles(center_rad: float) -> Vector2:
 
 func _update_menu_backdrop(dt: float) -> void:
 	_cam_shake = 0.0
-	if game_menu != null and not game_menu.rules.has_active_mission:
+	var idle_menu := game_menu != null and not game_menu.rules.has_active_mission
+	if idle_menu:
 		_speed = 0.0
 		_cam_dist = 8.2
 		_cam_pitch_deg = 20.0
 		_cam_yaw_offset = wrapf(_cam_yaw_offset + dt * 0.14, -PI, PI)
+	_step_atmosphere(dt, idle_menu)
 	_sync_rig_transform(dt)
 	_update_camera(dt)
 	if track != null:

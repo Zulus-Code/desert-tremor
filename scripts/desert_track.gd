@@ -11,6 +11,7 @@ const GRID_DIM := 24  # ceil(380 / 16)
 
 const DESERT_PROPS_PATH := "res://assets/models/desert_props.glb"
 const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
+const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -21,6 +22,7 @@ var _driving_colliders: Array[Dictionary] = []
 var _terrain_y: PackedFloat32Array = PackedFloat32Array()
 var _prop_meshes: Dictionary = {}
 var _landmark_meshes: Dictionary = {}
+var _lore_meshes: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
@@ -40,6 +42,7 @@ func build() -> void:
 	_build_roadside_poles()
 	_build_desert_props()
 	_build_horizon_mesas()
+	_build_lore_landmarks()
 	_build_wheel_dust()
 
 
@@ -51,6 +54,10 @@ func get_landmark_mesh(mesh_name: String) -> Mesh:
 	return _landmark_meshes.get(mesh_name, null) as Mesh
 
 
+func get_lore_mesh(mesh_name: String) -> Mesh:
+	return _lore_meshes.get(mesh_name, null) as Mesh
+
+
 func get_vcol_material() -> StandardMaterial3D:
 	return _vcol_mat
 
@@ -60,7 +67,7 @@ func get_driving_colliders() -> Array[Dictionary]:
 
 
 func register_obstacle(center: Vector3, radius: float) -> void:
-	_obstacles.append({"center": center, "radius": radius})
+	_obstacles.append({"center": center, "radius": radius, "zone_id": 0})
 
 
 func clear_mission_obstacles() -> void:
@@ -77,16 +84,25 @@ func clear_mission_obstacles() -> void:
 	_driving_colliders = kept_col
 
 
-func register_mission_obstacle(center: Vector3, radius: float) -> void:
-	_obstacles.append({"center": center, "radius": radius, "mission_prop": true})
+func clear_zone_obstacles(zone_id: int) -> void:
+	var kept: Array[Dictionary] = []
+	for obs in _obstacles:
+		if int(obs.get("zone_id", 0)) != zone_id:
+			kept.append(obs)
+	_obstacles = kept
+	_driving_colliders = CollisionRules.filter_out_zone(_driving_colliders, zone_id)
 
 
-func register_mission_circle(cx: float, cz: float, radius: float) -> void:
-	_driving_colliders.append(CollisionRules.make_circle(cx, cz, radius, true))
+func register_mission_obstacle(center: Vector3, radius: float, zone_id: int = 0) -> void:
+	_obstacles.append({"center": center, "radius": radius, "mission_prop": true, "zone_id": zone_id})
 
 
-func register_mission_obb(cx: float, cz: float, hx: float, hz: float, yaw_rad: float) -> void:
-	_driving_colliders.append(CollisionRules.make_obb(cx, cz, hx, hz, yaw_rad, true))
+func register_mission_circle(cx: float, cz: float, radius: float, zone_id: int = 0) -> void:
+	_driving_colliders.append(CollisionRules.make_circle(cx, cz, radius, true, zone_id))
+
+
+func register_mission_obb(cx: float, cz: float, hx: float, hz: float, yaw_rad: float, zone_id: int = 0) -> void:
+	_driving_colliders.append(CollisionRules.make_obb(cx, cz, hx, hz, yaw_rad, true, zone_id))
 
 
 func sample_footprint_min_y(x: float, z: float, rx: float, rz: float = -1.0) -> float:
@@ -558,6 +574,7 @@ func _load_mesh_packs() -> void:
 
 	_prop_meshes = _extract_glb_meshes(DESERT_PROPS_PATH)
 	_landmark_meshes = _extract_glb_meshes(LANDMARKS_PATH)
+	_lore_meshes = _extract_glb_meshes(LORE_PROPS_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:
@@ -615,20 +632,12 @@ func _build_desert_props() -> void:
 	var joshua := get_prop_mesh("JoshuaTree")
 	var shrub := get_prop_mesh("DesertShrub")
 
-	var clear_spots: Array[Vector2] = [
-		Vector2(0.0, 6.0),
-		Vector2(0.0, -26.0),
-		Vector2(16.0, -86.0),
-		Vector2(58.0, -12.0),
-		Vector2(98.0, -52.0),
-		Vector2(18.0, 28.0),
-		Vector2(18.0, 92.0),
-	]
+	var clear_spots := WorldRules.get_zone_clear_spots()
 
-	var rock_a_xf := _scatter_desert(78, 8.8, 0.65, 1.65, clear_spots, 11.0, 1.15, true, false)
-	var rock_b_xf := _scatter_desert(52, 9.6, 0.70, 1.75, clear_spots, 12.0, 1.25, true, true)
-	var joshua_xf := _scatter_desert(48, 9.2, 0.85, 1.35, clear_spots, 13.0, 0.36, false, false)
-	var shrub_xf := _scatter_desert(155, 7.2, 0.75, 1.55, clear_spots, 7.0, 0.0, false, false)
+	var rock_a_xf := _scatter_desert(78, 8.8, 0.65, 1.65, clear_spots, 0.0, 1.15, true, false)
+	var rock_b_xf := _scatter_desert(52, 9.6, 0.70, 1.75, clear_spots, 0.0, 1.25, true, true)
+	var joshua_xf := _scatter_desert(48, 9.2, 0.85, 1.35, clear_spots, 1.5, 0.36, false, false)
+	var shrub_xf := _scatter_desert(155, 7.2, 0.75, 1.55, clear_spots, -3.5, 0.0, false, false)
 
 	if rock_a != null:
 		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true)
@@ -686,8 +695,8 @@ func _scatter_desert(
 	min_track_dist: float,
 	s_min: float,
 	s_max: float,
-	clear_spots: Array[Vector2],
-	clear_radius: float,
+	clear_spots: Array[Dictionary],
+	radius_pad: float,
 	solid_radius_mult: float,
 	is_rock: bool,
 	prefer_rock_zone: bool
@@ -700,7 +709,7 @@ func _scatter_desert(
 		var z := _rng.randf_range(-148.0, 148.0)
 		if track_distance(x, z) < min_track_dist:
 			continue
-		if _near_any(Vector2(x, z), clear_spots, clear_radius):
+		if _near_any(Vector2(x, z), clear_spots, radius_pad):
 			continue
 		var rock_zone := WorldRules.terrain_zone_rockiness(x, z)
 		if prefer_rock_zone and rock_zone < 0.20 and _rng.randf() > 0.25:
@@ -730,12 +739,83 @@ func _scatter_desert(
 	return out
 
 
-func _near_any(p: Vector2, spots: Array[Vector2], min_dist: float) -> bool:
-	var min_d2 := min_dist * min_dist
+func _near_any(p: Vector2, spots: Array[Dictionary], radius_pad: float) -> bool:
 	for spot in spots:
-		if p.distance_squared_to(spot) < min_d2:
+		var sp := spot["pos"] as Vector2
+		var r := maxf(float(spot.get("radius", 10.0)) + radius_pad, 2.0)
+		if p.distance_squared_to(sp) < r * r:
 			return true
 	return false
+
+
+func _build_lore_landmarks() -> void:
+	# Permanent Perfection Valley landmarks: PSS Garage hub, directional road signs, and GeoTec trail clues.
+	var garage_mesh := get_lore_mesh("PssGarage")
+	if garage_mesh != null:
+		var gp := WorldRules.GARAGE_POS_XZ
+		var gy := sample_footprint_min_y(gp.x, gp.y, 3.0, 4.0) - 0.04
+		var g_yaw := PI * 0.5
+		var g_mi := MeshInstance3D.new()
+		g_mi.name = "PssGarage"
+		g_mi.mesh = garage_mesh
+		g_mi.material_override = _vcol_mat
+		g_mi.position = Vector3(gp.x, gy, gp.y)
+		g_mi.rotation.y = g_yaw
+		g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(g_mi)
+		_driving_colliders.append(CollisionRules.make_obb(gp.x, gp.y, 4.1, 2.9, g_yaw, false, 0))
+		register_obstacle(Vector3(gp.x, gy + 2.0, gp.y), 4.0)
+
+	var sign_mesh := get_lore_mesh("PssRoadSign")
+	if sign_mesh != null:
+		for sign_cfg: Array in [
+			[Vector2(7.2, -16.0), -0.55],
+			[Vector2(27.0, 22.0), 0.35],
+		]:
+			var sp := sign_cfg[0] as Vector2
+			var sy := sample_footprint_min_y(sp.x, sp.y, 0.4) - 0.04
+			var s_mi := MeshInstance3D.new()
+			s_mi.name = "PssRoadSign"
+			s_mi.mesh = sign_mesh
+			s_mi.material_override = _vcol_mat
+			s_mi.position = Vector3(sp.x, sy, sp.y)
+			s_mi.rotation.y = float(sign_cfg[1])
+			s_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			add_child(s_mi)
+			_driving_colliders.append(CollisionRules.make_circle(sp.x, sp.y, 0.42, false, 0))
+
+	# M1->M2 trail lore: toppled power pole + GeoTec seismic probe along the East canyon cut.
+	var pole_mesh := get_prop_mesh("PowerPole")
+	if pole_mesh != null:
+		var pp := Vector2(31.5, -34.5)
+		var py := sample_footprint_min_y(pp.x, pp.y, 0.8) + 0.14
+		var p_mi := MeshInstance3D.new()
+		p_mi.name = "ToppledTrailPole"
+		p_mi.mesh = pole_mesh
+		p_mi.material_override = _vcol_mat
+		p_mi.position = Vector3(pp.x, py, pp.y)
+		p_mi.rotation = Vector3(1.22, -0.55, 0.18)
+		p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(p_mi)
+		_driving_colliders.append(CollisionRules.make_circle(pp.x, pp.y, 0.85, false, 0))
+
+	var probe_mesh := get_lore_mesh("GeoTecProbe")
+	if probe_mesh != null:
+		for probe_cfg: Array in [
+			[Vector2(35.0, -37.0), 0.4, 0.08],
+			[Vector2(54.0, 32.0), -1.1, -0.06],
+		]:
+			var prp := probe_cfg[0] as Vector2
+			var pry := sample_footprint_min_y(prp.x, prp.y, 0.6) - 0.04
+			var pr_mi := MeshInstance3D.new()
+			pr_mi.name = "TrailGeoTecProbe"
+			pr_mi.mesh = probe_mesh
+			pr_mi.material_override = _vcol_mat
+			pr_mi.position = Vector3(prp.x, pry, prp.y)
+			pr_mi.rotation = Vector3(float(probe_cfg[2]), float(probe_cfg[1]), 0.0)
+			pr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			add_child(pr_mi)
+			_driving_colliders.append(CollisionRules.make_circle(prp.x, prp.y, 0.65, false, 0))
 
 
 func _add_multimesh(

@@ -1,13 +1,14 @@
 class_name Mission
 extends Node
-## Story missions 1 ("Пропавший скот"), 2 ("Кладка в пещере"), and 3 ("Сейсмостанция под угрозой"): shared worm/radio/radar loop and per-mission setups.
+## Unified-world mission manager: persistent per-zone landmarks, world scars, shared worm pool, and continuous radio story.
 
 const PLAYER_MAX_HP := 100.0
 const RADAR_MAX_RANGE := 60.0
 const REPORT_RADIUS := 8.0
 const RADIO_LINE_DURATION := 4.5
-const RADIO_COMPLETE_DURATION := 5.0
+const RADIO_COMPLETE_DURATION := 5.5
 const M2_TURRET_DAMAGE_MULT := 1.5
+const MAX_SHARED_WORMS := 3
 
 const GATE_POS_XZ := Vector2(0.0, -26.0)
 const FUNNEL_POS_XZ := Vector2(16.0, -86.0)
@@ -36,34 +37,44 @@ const STATION_MAST_HEIGHT := 9.0
 const WAVE_SPAWN_MIN_R := 66.0
 const WAVE_SPAWN_MAX_R := 92.0
 
-const RADIO_INTRO_VAL := "Вэл: «Ребята из PSS, у ворот ранчо огромная воронка — за ночь пропал весь скот!»"
-const RADIO_INTRO_RHONDA := "Ронда: «Вижу три отметки на сейсморадаре. Это грабоиды — бей турелью в окно после выныривания!»"
-const RADIO_COMPLETE_RHONDA := "Ронда: «Чистая работа, Барсук. Сейсмика утихла — выезд закрыт, кредиты начислены.»"
-const RADIO_M2_START_RHONDA := "Ронда: «Кладка подтверждена. Ставь заряд и уходи.»"
-const RADIO_M2_BLAST_RHONDA := "Ронда: «Слишком организованно для животных...»"
-const RADIO_M3_START_TECH := "Техник: «Не дай им добраться до двери!»"
-const RADIO_M3_WAVE2_RHONDA := "Ронда: «Они действуют стаей.»"
-const RADIO_M3_VICTORY_RHONDA := "Ронда: «Станция держится...»"
+const RADIO_CAMPAIGN_DISPATCH := "Ронда: «Барсук, Вэл звонит с северного ранчо — за ночь пропал весь скот! Выезжай к воротам.»"
+const RADIO_INTRO_VAL := "Вэл: «Ребята из PSS, у ворот ранчо огромная воронка — они утащили весь скот под песок!»"
+const RADIO_INTRO_RHONDA := "Ронда: «Вижу три отметки и чужой сейсмозонд у воронки. Бей грабоидов турелью в окно после выныривания!»"
+const RADIO_M1_TO_M2_RHONDA := "Ронда: «Ранчо чистое. Но зонд у воронки не наш — импульс тянет на восток по ЛЭП, в Красный каньон!»"
+const RADIO_M2_START_RHONDA := "Ронда: «Кладка прямо у их ретранслятора «ГеоТек». Ставь заряд [E] и уходи до взрыва!»"
+const RADIO_M2_BLAST_RHONDA := "Ронда: «Свод рухнул! Но передатчик успел дать импульс на юг — маяк станции горит красным!»"
+const RADIO_M2_TO_M3_TECH := "Техник: «Барсук, я врубил встречную глушилку на их частоте — держи курс на южный маяк!»"
+const RADIO_M3_START_TECH := "Техник: «Глушилка притянула всю стаю — не дай им проломить дверь!»"
+const RADIO_M3_WAVE2_RHONDA := "Ронда: «Вторая волна! Они действуют стаей — прикрывай вход!»"
+const RADIO_M3_VICTORY_RHONDA := "Ронда: «Станция держится! Пеленг источника уходит за западный хребет — к старой шахте «ГеоТек».»"
+const RADIO_M3_VICTORY_EARL := "Эрл: «Красиво сработано, Барсук. Можешь осмотреть долину или заглянуть в гараж.»"
+const RADIO_GARAGE_REPAIR := "Эрл: «Заскочил вовремя — подварил раму, подкачал амортизаторы. Барсук снова как новый!»"
 
 var worms: Array[Dictionary] = []
 var player_hp := PLAYER_MAX_HP
 var failed := false
 var completed := false
-var active := true
+var active := false
 
 var _mission_no := 1
 var _track: DesertTrack
-var _props_root: Node3D
+var _world_parent: Node3D
+var _zones_container: Node3D
+var _worms_root: Node3D
+var _hub_root: Node3D
+var _garage_ring: MeshInstance3D
+var _zone_roots: Dictionary = {}
 var _visuals: Array[WormVisual] = []
-var _report_ring: MeshInstance3D
 var _radio_queue: Array[Dictionary] = []
 var _radio_text := ""
 var _radio_timer := 0.0
 var _elapsed := 0.0
 
+var _report_ring: MeshInstance3D
 var _cave_root: Node3D
 var _cave_slab: MeshInstance3D
 var _cave_zone_pos := Vector3.ZERO
+var _clutch_glow_light: OmniLight3D
 var _bomb_zone_ring: MeshInstance3D
 var _bomb_mesh: MeshInstance3D
 var _bomb_mat: StandardMaterial3D
@@ -91,22 +102,99 @@ var _prev_worm_positions: Dictionary = {}
 var _worm_headings: Dictionary = {}
 
 
-func setup(track: DesertTrack, world_parent: Node3D, mission_no: int = 1) -> void:
+func start_world_campaign(track: DesertTrack, world_parent: Node3D, campaign: CampaignRules) -> void:
 	cleanup()
-	_track = track
-	_mission_no = mission_no
-	_props_root = Node3D.new()
-	_props_root.name = "MissionProps"
-	world_parent.add_child(_props_root)
+	_init_shared_roots(track, world_parent)
+	player_hp = PLAYER_MAX_HP
+	_mission_no = 1
+	active = false
+	completed = false
+	failed = false
+	ensure_zone_built(1, campaign)
+	_hide_all_worms()
+	_queue_radio(RADIO_CAMPAIGN_DISPATCH, RADIO_LINE_DURATION)
 
-	if _mission_no == 3:
-		_build_mission3()
-	elif _mission_no == 2:
-		_build_mission2()
+
+func start_debug_mission(
+	track: DesertTrack,
+	world_parent: Node3D,
+	campaign: CampaignRules,
+	mission_no: int
+) -> void:
+	cleanup()
+	_init_shared_roots(track, world_parent)
+	player_hp = PLAYER_MAX_HP
+	for zno in range(1, mission_no + 1):
+		ensure_zone_built(zno, campaign)
+		if zno < mission_no:
+			_apply_zone_scar(zno)
+	activate_zone(mission_no, campaign)
+
+
+func ensure_zone_built(zone_no: int, campaign: CampaignRules) -> void:
+	if _zone_roots.has(zone_no) or _zones_container == null:
+		return
+	var zroot := Node3D.new()
+	zroot.name = "ZoneProps_%d" % zone_no
+	_zones_container.add_child(zroot)
+	_zone_roots[zone_no] = zroot
+
+	if zone_no == 3:
+		_build_mission3(zroot)
+	elif zone_no == 2:
+		_build_mission2(zroot)
 	else:
-		_build_mission1()
-	_build_worm_visuals()
-	reset()
+		_build_mission1(zroot)
+
+	if campaign != null:
+		campaign.mark_zone_built(zone_no)
+		if bool(campaign.completed_zones.get(zone_no, false)):
+			_apply_zone_scar(zone_no)
+
+
+func activate_zone(mission_no: int, campaign: CampaignRules) -> void:
+	ensure_zone_built(mission_no, campaign)
+	_mission_no = mission_no
+	active = true
+	completed = false
+	failed = false
+	_reset_zone_gameplay(mission_no, false)
+
+
+func restart_active_zone(campaign: CampaignRules) -> void:
+	player_hp = PLAYER_MAX_HP
+	failed = false
+	completed = false
+	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
+	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
+	_radio_queue.clear()
+	_radio_text = ""
+	_radio_timer = 0.0
+	if active:
+		ensure_zone_built(_mission_no, campaign)
+		_reset_zone_gameplay(_mission_no, true)
+	else:
+		_hide_all_worms()
+
+
+func ping_next_goal_radio(campaign: CampaignRules, buggy_pos: Vector3, buggy_fwd: Vector3) -> void:
+	if campaign == null:
+		return
+	var pos2 := Vector2(buggy_pos.x, buggy_pos.z)
+	var fwd2 := Vector2(buggy_fwd.x, buggy_fwd.z)
+	var wp := campaign.get_transit_waypoint(pos2, fwd2)
+	if not bool(wp.get("active", false)):
+		return
+	var title := String(wp.get("title", ""))
+	var sector := String(wp.get("sector", ""))
+	var dist := roundi(float(wp.get("distance", 0.0)))
+	var msg := ""
+	if String(wp.get("kind", "zone")) == "sector_teaser":
+		msg = "Ронда: «Сектор «%s» (%d м) откроется в следующем выезде кампании — продолжай патруль.»" % [sector, dist]
+	else:
+		msg = "Ронда: «Следующая цель на радаре: %s (%s, %d м).»" % [title, sector, dist]
+	_radio_queue.clear()
+	_play_radio_now(msg, RADIO_LINE_DURATION)
 
 
 func cleanup() -> void:
@@ -119,6 +207,7 @@ func cleanup() -> void:
 
 	worms.clear()
 	_visuals.clear()
+	_zone_roots.clear()
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
 	_radio_queue.clear()
@@ -126,10 +215,13 @@ func cleanup() -> void:
 	_radio_timer = 0.0
 	completed = false
 	failed = false
+	active = false
 
 	_report_ring = null
+	_garage_ring = null
 	_cave_root = null
 	_cave_slab = null
+	_clutch_glow_light = null
 	_bomb_zone_ring = null
 	_bomb_mesh = null
 	_bomb_mat = null
@@ -141,28 +233,205 @@ func cleanup() -> void:
 	_door_ring = null
 	_door_ring_mat = null
 
-	if _props_root != null and is_instance_valid(_props_root):
-		var parent := _props_root.get_parent()
-		if parent != null:
-			parent.remove_child(_props_root)
-		_props_root.queue_free()
-	_props_root = null
+	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
+		if container != null and is_instance_valid(container):
+			var parent := container.get_parent()
+			if parent != null:
+				parent.remove_child(container)
+			container.queue_free()
+	_zones_container = null
+	_worms_root = null
+	_hub_root = null
+
 	if _track != null:
 		_track.clear_mission_obstacles()
 
 
-func reset() -> void:
-	player_hp = PLAYER_MAX_HP
-	failed = false
-	completed = false
+func update(
+	delta: float,
+	buggy_pos: Vector3,
+	buggy_fwd: Vector3,
+	speed: float,
+	boosting: bool,
+	input: InputController,
+	campaign: CampaignRules = null
+) -> Dictionary:
+	_elapsed += delta
+	_step_radio(delta)
+
+	var step_events := {}
+	if campaign != null:
+		var pos2 := Vector2(buggy_pos.x, buggy_pos.z)
+		step_events = campaign.step_position(pos2, player_hp, PLAYER_MAX_HP)
+		for zno: int in step_events.get("preload_zones", []):
+			ensure_zone_built(zno, campaign)
+		var act_no := int(step_events.get("activated_mission", 0))
+		if act_no > 0:
+			activate_zone(act_no, campaign)
+		if bool(step_events.get("garage_repaired", false)):
+			player_hp = PLAYER_MAX_HP
+			_queue_radio(RADIO_GARAGE_REPAIR, RADIO_LINE_DURATION)
+			if input != null:
+				input.rumble(0.20, 0.35, 0.16)
+
+	_update_hub_and_scars_visuals(campaign)
+
+	var noise := WormRules.noise_radius(speed, boosting)
+	var bump_positions: Dictionary = {}
+	var just_hit := false
+	var just_exploded := false
+	var just_completed_no := 0
+	_snapshot_worm_positions()
+
+	if active and not failed:
+		if _mission_no == 3:
+			just_hit = _step_mission3(delta, buggy_pos, input)
+		else:
+			just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input)
+
+	_update_worm_headings()
+	_sync_worm_visuals(delta, buggy_pos, bump_positions)
+
+	var alive_count := _count_alive_worms()
+	if active:
+		if _mission_no == 2:
+			var m2_res := _step_mission2(delta, buggy_pos, speed, input)
+			just_exploded = bool(m2_res["exploded"])
+			if bool(m2_res["blast_hit"]):
+				just_hit = true
+		elif _mission_no == 1:
+			_step_mission1(alive_count, buggy_pos, input)
+
+		if completed and campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE:
+			just_completed_no = _mission_no
+			_on_campaign_mission_finished(just_completed_no, campaign)
+
+	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
+	_attach_ping_headings(pings, buggy_fwd)
+	var waypoint := campaign.get_transit_waypoint(Vector2(buggy_pos.x, buggy_pos.z), Vector2(buggy_fwd.x, buggy_fwd.z)) if campaign != null else {"active": false}
+	var m2_done := (campaign != null and bool(campaign.completed_zones.get(2, false))) or (_mission_no == 2 and completed)
+	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and completed)
+
+	return {
+		"mission_no": _mission_no,
+		"mission_title": _hud_title(campaign),
+		"campaign_mode": campaign.mode if campaign != null else CampaignRules.MODE_ACTIVE,
+		"worms": worms,
+		"bump_positions": bump_positions,
+		"pings": pings,
+		"waypoint": waypoint,
+		"max_range": RADAR_MAX_RANGE,
+		"noise_radius": noise,
+		"player_hp": player_hp,
+		"worms_alive": alive_count,
+		"worms_total": worms.size(),
+		"objective": _current_objective(alive_count, buggy_pos, campaign, waypoint),
+		"notice": _radio_text,
+		"completed": completed,
+		"failed": failed,
+		"just_hit": just_hit,
+		"just_exploded": just_exploded,
+		"just_completed_mission": just_completed_no,
+		"bomb_state": String(_bomb.get("state", BombRules.STATE_IDLE)),
+		"bomb_progress": _bomb_progress,
+		"bomb_fuse_remaining": _bomb_fuse_remaining,
+		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if m2_done else 1.0,
+		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
+		"station_max_hp": float(_station.get("max_hp", StationRules.STATION_HP)),
+		"wave_num": _current_wave_index + 1,
+		"wave_total": StationRules.WAVE_SIZES.size(),
+		"radar_upgrade": m3_done,
+		"garage_repair_ready": campaign != null and campaign.garage_repair_ready and player_hp < PLAYER_MAX_HP - 0.1,
+	}
+
+
+func get_bump_positions() -> Dictionary:
+	var out: Dictionary = {}
+	for i in worms.size():
+		if i < _visuals.size():
+			out[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
+	return out
+
+
+func is_failed() -> bool:
+	return failed
+
+
+func _init_shared_roots(track: DesertTrack, world_parent: Node3D) -> void:
+	_track = track
+	_world_parent = world_parent
+
+	_zones_container = Node3D.new()
+	_zones_container.name = "MissionZones"
+	world_parent.add_child(_zones_container)
+
+	_worms_root = Node3D.new()
+	_worms_root.name = "ActiveWorms"
+	world_parent.add_child(_worms_root)
+
+	_hub_root = Node3D.new()
+	_hub_root.name = "PssHub"
+	world_parent.add_child(_hub_root)
+
+	_build_worm_visuals()
+	_build_garage_repair_ring()
+
+
+func _build_garage_repair_ring() -> void:
+	var rp := WorldRules.GARAGE_REPAIR_XZ
+	var ry := _sample_y(rp.x, rp.y)
+	_garage_ring = _make_ground_ring(
+		"GarageRepairRing",
+		WorldRules.GARAGE_REPAIR_RADIUS - 0.35,
+		WorldRules.GARAGE_REPAIR_RADIUS,
+		Color(0.32, 0.95, 0.52, 0.72),
+		Vector3(rp.x, ry + 0.10, rp.y),
+		true,
+		_hub_root
+	)
+	_garage_ring.visible = false
+
+
+func _update_hub_and_scars_visuals(campaign: CampaignRules) -> void:
+	if _garage_ring != null:
+		var show_repair := (
+			campaign != null
+			and (campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_FREEROAM)
+			and campaign.garage_repair_ready
+			and player_hp < PLAYER_MAX_HP - 0.1
+		)
+		_garage_ring.visible = show_repair
+		if show_repair:
+			var pulse := 0.96 + 0.04 * sin(_elapsed * 4.2)
+			_garage_ring.scale = Vector3(pulse, 1.0, pulse)
+
+	if _station_beacon_mat != null and campaign != null:
+		var m3_done := bool(campaign.completed_zones.get(3, false))
+		var m3_alarm := (campaign.mode == CampaignRules.MODE_TRANSIT and campaign.target_mission_no == 3) or (active and _mission_no == 3)
+		if m3_done:
+			_station_beacon_mat.albedo_color = Color(0.24, 0.90, 0.84)
+			_station_beacon_mat.emission = Color(0.20, 0.88, 0.82)
+			_station_beacon_mat.emission_energy_multiplier = 2.4
+		elif m3_alarm:
+			var destroyed := float(_station.get("hp", 0.0)) <= 0.0
+			var blink := 0.5 + 0.5 * sin(_elapsed * 6.0)
+			_station_beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
+			_station_beacon_mat.emission = Color(1.0, 0.14, 0.08)
+			_station_beacon_mat.emission_energy_multiplier = 0.2 if destroyed else lerpf(1.2, 6.2, blink)
+		else:
+			_station_beacon_mat.albedo_color = Color(0.90, 0.48, 0.16)
+			_station_beacon_mat.emission = Color(0.90, 0.42, 0.14)
+			_station_beacon_mat.emission_energy_multiplier = 1.2
+
+
+func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_elapsed = 0.0
-	_radio_queue.clear()
-	_radio_text = ""
-	_radio_timer = 0.0
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
+	if not is_retry:
+		_radio_queue.clear()
 
-	if _mission_no == 3:
+	if mission_no == 3:
 		_reset_mission3()
 		return
 
@@ -185,8 +454,10 @@ func reset() -> void:
 			_visuals[i].visible = true
 			_visuals[i].reset()
 			_visuals[i].update(w, 0.0)
+	for j in range(worms.size(), _visuals.size()):
+		_visuals[j].visible = false
 
-	if _mission_no == 2:
+	if mission_no == 2:
 		_reset_mission2()
 	else:
 		if _report_ring != null:
@@ -195,47 +466,89 @@ func reset() -> void:
 		_queue_radio(RADIO_INTRO_RHONDA, RADIO_LINE_DURATION)
 
 
-func update(
+func _apply_zone_scar(zone_no: int) -> void:
+	if zone_no == 1:
+		if _report_ring != null:
+			_report_ring.visible = false
+	elif zone_no == 2:
+		if _cave_slab != null:
+			_cave_slab.position = SLAB_DROP_LOCAL
+			_cave_slab.rotation = Vector3(0.16, 0.08, -0.14)
+		if _bomb_zone_ring != null:
+			_bomb_zone_ring.visible = false
+		if _bomb_mesh != null:
+			_bomb_mesh.visible = false
+		if _crater_ring != null:
+			_crater_ring.visible = true
+		if _clutch_glow_light != null:
+			_clutch_glow_light.visible = false
+	elif zone_no == 3:
+		if _door_ring != null:
+			_door_ring.visible = false
+
+
+func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) -> void:
+	_apply_zone_scar(finished_no)
+	var trans := campaign.complete_active_mission()
+	active = false
+	_hide_all_worms()
+	worms.clear()
+
+	if bool(trans.get("freeroam", false)):
+		_radio_queue.clear()
+		_queue_radio(RADIO_M3_VICTORY_RHONDA, RADIO_COMPLETE_DURATION)
+		_queue_radio(RADIO_M3_VICTORY_EARL, RADIO_LINE_DURATION)
+		return
+
+	var next_no := int(trans.get("next_mission_no", 0))
+	if next_no > 0:
+		ensure_zone_built(next_no, campaign)
+	_radio_queue.clear()
+	if finished_no == 1:
+		_queue_radio(RADIO_M1_TO_M2_RHONDA, RADIO_COMPLETE_DURATION)
+	elif finished_no == 2:
+		_queue_radio(RADIO_M2_BLAST_RHONDA, RADIO_COMPLETE_DURATION)
+		_queue_radio(RADIO_M2_TO_M3_TECH, RADIO_LINE_DURATION)
+
+
+func _hide_all_worms() -> void:
+	for vis in _visuals:
+		vis.reset()
+		vis.visible = false
+
+
+func _step_standard_worms(
 	delta: float,
 	buggy_pos: Vector3,
-	buggy_fwd: Vector3,
 	speed: float,
 	boosting: bool,
+	noise: float,
 	input: InputController
-) -> Dictionary:
-	_elapsed += delta
-	_step_radio(delta)
-
-	var noise := WormRules.noise_radius(speed, boosting)
-	var bump_positions: Dictionary = {}
+) -> bool:
 	var just_hit := false
-	_snapshot_worm_positions()
+	var player_state := {
+		"pos": buggy_pos,
+		"speed": speed,
+		"boosting": boosting,
+		"noise_radius": noise,
+	}
+	for i in worms.size():
+		var next_w := WormRules.step_worm(worms[i], player_state, delta)
+		if not completed and bool(next_w.get("just_attacked", false)):
+			var atk: Dictionary = next_w.get("last_attack", {})
+			if bool(atk.get("hit", false)):
+				var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
+				player_hp = maxf(0.0, player_hp - dmg)
+				just_hit = true
+				if input != null:
+					input.rumble(0.65, 0.90, 0.28)
+				if player_hp <= 0.0:
+					failed = true
+		worms[i] = next_w
+	return just_hit
 
-	if _mission_no == 3:
-		just_hit = _step_mission3(delta, buggy_pos, input)
-	elif active and not failed:
-		var player_state := {
-			"pos": buggy_pos,
-			"speed": speed,
-			"boosting": boosting,
-			"noise_radius": noise,
-		}
-		for i in worms.size():
-			var next_w := WormRules.step_worm(worms[i], player_state, delta)
-			if not completed and bool(next_w.get("just_attacked", false)):
-				var atk: Dictionary = next_w.get("last_attack", {})
-				if bool(atk.get("hit", false)):
-					var dmg := float(atk.get("damage", WormRules.DAMAGE_PER_HIT))
-					player_hp = maxf(0.0, player_hp - dmg)
-					just_hit = true
-					if input != null:
-						input.rumble(0.65, 0.90, 0.28)
-					if player_hp <= 0.0:
-						failed = true
-			worms[i] = next_w
 
-	_update_worm_headings()
-
+func _sync_worm_visuals(delta: float, buggy_pos: Vector3, bump_positions: Dictionary) -> void:
 	for i in _visuals.size():
 		if i < worms.size():
 			_visuals[i].visible = true
@@ -248,84 +561,31 @@ func update(
 		else:
 			_visuals[i].visible = false
 
-	var alive_count := _count_alive_worms()
-	var just_exploded := false
-	if _mission_no == 2:
-		var m2_res := _step_mission2(delta, buggy_pos, speed, input)
-		just_exploded = bool(m2_res["exploded"])
-		if bool(m2_res["blast_hit"]):
-			just_hit = true
-	elif _mission_no == 1:
-		_step_mission1(alive_count, buggy_pos, input)
 
-	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
-	_attach_ping_headings(pings, buggy_fwd)
-	return {
-		"mission_no": _mission_no,
-		"mission_title": _mission_title(),
-		"worms": worms,
-		"bump_positions": bump_positions,
-		"pings": pings,
-		"max_range": RADAR_MAX_RANGE,
-		"noise_radius": noise,
-		"player_hp": player_hp,
-		"worms_alive": alive_count,
-		"worms_total": worms.size(),
-		"objective": _current_objective(alive_count, buggy_pos),
-		"notice": _radio_text,
-		"completed": completed,
-		"failed": failed,
-		"just_hit": just_hit,
-		"just_exploded": just_exploded,
-		"bomb_state": String(_bomb.get("state", BombRules.STATE_IDLE)),
-		"bomb_progress": _bomb_progress,
-		"bomb_fuse_remaining": _bomb_fuse_remaining,
-		"damage_mult_reward": M2_TURRET_DAMAGE_MULT if (_mission_no == 2 and completed) else 1.0,
-		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
-		"station_max_hp": float(_station.get("max_hp", StationRules.STATION_HP)),
-		"wave_num": _current_wave_index + 1,
-		"wave_total": StationRules.WAVE_SIZES.size(),
-		"radar_upgrade": _mission_no == 3 and completed,
-	}
+func _build_mission1(parent_root: Node3D) -> void:
+	_build_ranch_gate(parent_root)
+	_build_field_funnel(parent_root)
+	_build_report_ring(parent_root)
 
 
-func get_bump_positions() -> Dictionary:
-	var out: Dictionary = {}
-	for i in worms.size():
-		if i < _visuals.size():
-			out[String(worms[i]["id"])] = _visuals[i].get_bump_world_position()
-	return out
-
-
-func is_failed() -> bool:
-	return failed
-
-
-func _build_mission1() -> void:
-	_build_ranch_gate()
-	_build_field_funnel()
-	_build_report_ring()
-
-
-func _build_mission2() -> void:
+func _build_mission2(parent_root: Node3D) -> void:
 	var zx := CAVE_ZONE_XZ.x
 	var zz := CAVE_ZONE_XZ.y
 	_cave_zone_pos = Vector3(zx, _sample_y(zx, zz), zz)
-	_build_cave_prop()
-	_build_bomb_zone_ring()
-	_build_bomb_mesh()
-	_build_blast_fx()
+	_build_cave_prop(parent_root)
+	_build_bomb_zone_ring(parent_root)
+	_build_bomb_mesh(parent_root)
+	_build_blast_fx(parent_root)
 
 
-func _build_mission3() -> void:
+func _build_mission3(parent_root: Node3D) -> void:
 	var sx := STATION_POS_XZ.x
 	var sz := STATION_POS_XZ.y
 	_station_pos = Vector3(sx, _sample_y(sx, sz), sz)
-	# Orient the station so its front door (+Z local -> rotated by PI = -Z world) faces North toward the approach road.
 	var door_z := sz - STATION_DOOR_OFFSET_Z
 	_station_door_pos = Vector3(sx, _sample_y(sx, door_z), door_z)
-	_build_station_prop()
-	_build_door_ring()
+	_build_station_prop(parent_root)
+	_build_door_ring(parent_root)
 
 
 func _reset_mission3() -> void:
@@ -369,6 +629,8 @@ func _reset_mission2() -> void:
 		_bomb_mesh.visible = false
 	if _crater_ring != null:
 		_crater_ring.visible = false
+	if _clutch_glow_light != null:
+		_clutch_glow_light.visible = true
 	if _blast_light != null:
 		_blast_light.visible = false
 		_blast_light.light_energy = 0.0
@@ -391,8 +653,6 @@ func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController
 		completed = true
 		if _report_ring != null:
 			_report_ring.visible = false
-		_radio_queue.clear()
-		_play_radio_now(RADIO_COMPLETE_RHONDA, RADIO_COMPLETE_DURATION)
 		if input != null:
 			input.rumble(0.25, 0.45, 0.22)
 
@@ -455,8 +715,6 @@ func _step_mission2(delta: float, buggy_pos: Vector3, speed: float, input: Input
 					failed = true
 			if not failed:
 				completed = true
-				_radio_queue.clear()
-				_play_radio_now(RADIO_M2_BLAST_RHONDA, RADIO_COMPLETE_DURATION)
 				if input != null and not blast_hit:
 					input.rumble(0.35, 0.65, 0.30)
 			return {"exploded": true, "blast_hit": blast_hit}
@@ -469,6 +727,8 @@ func _trigger_m2_explosion() -> void:
 		_bomb_mesh.visible = false
 	if _crater_ring != null:
 		_crater_ring.visible = true
+	if _clutch_glow_light != null:
+		_clutch_glow_light.visible = false
 
 	if _blast_light != null:
 		_blast_light.visible = true
@@ -495,11 +755,6 @@ func _trigger_m2_explosion() -> void:
 
 
 func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) -> bool:
-	var destroyed := float(_station.get("hp", 0.0)) <= 0.0
-	if _station_beacon_mat != null:
-		var pulse := 0.5 + 0.5 * sin(_elapsed * 5.2)
-		_station_beacon_mat.emission_energy_multiplier = 0.15 if destroyed else lerpf(0.9, 5.2, pulse)
-
 	if not active or failed or completed:
 		return false
 
@@ -566,8 +821,6 @@ func _step_mission3(delta: float, buggy_pos: Vector3, input: InputController) ->
 			_queue_radio(RADIO_M3_WAVE2_RHONDA, RADIO_LINE_DURATION)
 	elif bool(wave_res.get("done", false)) and not completed:
 		completed = true
-		_radio_queue.clear()
-		_play_radio_now(RADIO_M3_VICTORY_RHONDA, RADIO_COMPLETE_DURATION)
 		if input != null:
 			input.rumble(0.25, 0.45, 0.22)
 
@@ -637,12 +890,14 @@ func _worm_spawns() -> Array[Vector2]:
 	return WORM_SPAWNS_M2_XZ if _mission_no == 2 else WORM_SPAWNS_M1_XZ
 
 
-func _mission_title() -> String:
-	if _mission_no == 3:
-		return "Миссия 3: Сейсмостанция под угрозой"
-	if _mission_no == 2:
-		return "Миссия 2: Кладка в пещере"
-	return "Миссия 1: Пропавший скот"
+func _hud_title(campaign: CampaignRules) -> String:
+	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
+		var cfg := WorldRules.get_zone_config(campaign.target_mission_no)
+		return "Перегон → Миссия %d: %s" % [campaign.target_mission_no, String(cfg["title"])]
+	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
+		return "Долина Перфекшн: свободный патруль"
+	var cur_cfg := WorldRules.get_zone_config(_mission_no)
+	return "Миссия %d: %s" % [_mission_no, String(cur_cfg["title"])]
 
 
 func _count_alive_worms() -> int:
@@ -659,10 +914,23 @@ func _is_in_report_zone(buggy_pos: Vector3) -> bool:
 	return sqrt(dx * dx + dz * dz) <= REPORT_RADIUS
 
 
-func _current_objective(alive_count: int, buggy_pos: Vector3) -> String:
+func _current_objective(
+	alive_count: int,
+	buggy_pos: Vector3,
+	campaign: CampaignRules,
+	waypoint: Dictionary
+) -> String:
 	if failed:
 		var station_lost := _mission_no == 3 and float(_station.get("hp", 0.0)) <= 0.0
 		return "Станция разрушена" if station_lost else "Багги уничтожен"
+	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
+		var dist := roundi(float(waypoint.get("distance", 0.0)))
+		var sector := String(waypoint.get("sector", ""))
+		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < PLAYER_MAX_HP - 0.1) else ""
+		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
+	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
+		var m4_dist := roundi(float(waypoint.get("distance", 0.0)))
+		return "Кампания пройдена · Западный хребет (%d м)" % m4_dist
 	if completed:
 		return "Миссия выполнена"
 	if _mission_no == 3:
@@ -670,8 +938,8 @@ func _current_objective(alive_count: int, buggy_pos: Vector3) -> String:
 		return "Вернись к станции!" if outside_leash else "Защити станцию от волн грабоидов"
 	if _mission_no == 2:
 		var armed := String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
-		return "Уезжай! Бомба 10 с" if armed else "Поставь бомбу у кладки"
-	return "Вернись к воротам" if alive_count == 0 else "Уничтожь грабоидов у воронки"
+		return "Уезжай! Бомба %.0f с" % maxf(_bomb_fuse_remaining, 0.0) if armed else "Поставь бомбу у кладки [E]"
+	return "Вернись к воротам ранчо" if alive_count == 0 else "Уничтожь грабоидов у воронки"
 
 
 func _worm_face_dir(wid: String, w_pos: Vector3, buggy_pos: Vector3) -> Vector3:
@@ -759,32 +1027,23 @@ func _step_radio(delta: float) -> void:
 
 
 func _build_worm_visuals() -> void:
-	var vis_count := _max_worm_visuals()
-	for i in vis_count:
+	for i in MAX_SHARED_WORMS:
 		var vis := WormVisual.new()
 		vis.name = "WormVisual_%d" % i
 		vis.set_terrain(_track)
-		_props_root.add_child(vis)
+		vis.visible = false
+		_worms_root.add_child(vis)
 		_visuals.append(vis)
 
 
-func _max_worm_visuals() -> int:
-	if _mission_no == 3:
-		var max_sz := 0
-		for sz in StationRules.WAVE_SIZES:
-			max_sz = maxi(max_sz, sz)
-		return max_sz
-	return _worm_spawns().size()
-
-
-func _build_station_prop() -> void:
+func _build_station_prop(parent_root: Node3D) -> void:
 	_station_root = Node3D.new()
 	_station_root.name = "SeismicStation"
 	_station_root.position = _station_pos
 	_station_root.rotation.y = PI
-	_props_root.add_child(_station_root)
+	parent_root.add_child(_station_root)
 
-	var bunker := _make_prop_node("StationBunker", true, Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, _station_root, true)
+	var bunker := _make_prop_node("StationBunker", "landmarks", Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, _station_root, true)
 	bunker.name = "StationBlock"
 
 	var door_mat := StandardMaterial3D.new()
@@ -812,12 +1071,12 @@ func _build_station_prop() -> void:
 	pedestal.position = Vector3(3.2, 4.95, -1.4)
 	_station_root.add_child(pedestal)
 
-	var dish := _make_prop_node("StationDishTower", true, Vector3(3.2, 5.15, -1.4), 0.3, Vector3(1.12, 1.0, 1.12), _station_root, true)
+	var dish := _make_prop_node("StationDishTower", "landmarks", Vector3(3.2, 5.15, -1.4), 0.3, Vector3(1.12, 1.0, 1.12), _station_root, true)
 	dish.name = "AntennaMast"
 
 	var beacon_mesh := SphereMesh.new()
-	beacon_mesh.radius = 0.40
-	beacon_mesh.height = 0.80
+	beacon_mesh.radius = 0.45
+	beacon_mesh.height = 0.90
 	beacon_mesh.radial_segments = 10
 	beacon_mesh.rings = 6
 
@@ -825,7 +1084,7 @@ func _build_station_prop() -> void:
 	_station_beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
 	_station_beacon_mat.emission_enabled = true
 	_station_beacon_mat.emission = Color(1.0, 0.14, 0.08)
-	_station_beacon_mat.emission_energy_multiplier = 3.5
+	_station_beacon_mat.emission_energy_multiplier = 2.0
 	_station_beacon_mat.roughness = 0.30
 
 	var beacon := MeshInstance3D.new()
@@ -855,8 +1114,8 @@ func _build_station_prop() -> void:
 
 	var st_basis := Basis(Vector3.UP, PI)
 	if _track != null:
-		_track.register_mission_obb(_station_pos.x, _station_pos.z, 6.3, 4.9, PI)
-		_track.register_mission_obstacle(_station_pos + Vector3(0.0, 2.5, 0.0), 5.6)
+		_track.register_mission_obb(_station_pos.x, _station_pos.z, 6.3, 4.9, PI, 3)
+		_track.register_mission_obstacle(_station_pos + Vector3(0.0, 2.5, 0.0), 5.6, 3)
 
 	for entry: Array in [
 		[Vector3(-9.5, 0.0, 7.6), -0.45],
@@ -869,9 +1128,9 @@ func _build_station_prop() -> void:
 		var world_b := _station_pos + st_basis * bp
 		var ground_y := _sample_footprint_min(world_b.x, world_b.z, 1.4, 0.6)
 		var by := ground_y - _station_pos.y - 0.06
-		_make_prop_node("ConcreteBarrier", true, Vector3(bp.x, by, bp.z), b_yaw, Vector3.ONE, _station_root, true)
+		_make_prop_node("ConcreteBarrier", "landmarks", Vector3(bp.x, by, bp.z), b_yaw, Vector3.ONE, _station_root, true)
 		if _track != null:
-			_track.register_mission_obb(world_b.x, world_b.z, 1.45, 0.48, PI + b_yaw)
+			_track.register_mission_obb(world_b.x, world_b.z, 1.45, 0.48, PI + b_yaw, 3)
 
 	for entry: Array in [
 		[Vector3(-7.4, 0.0, 1.6), 0.5],
@@ -880,31 +1139,32 @@ func _build_station_prop() -> void:
 		var dp: Vector3 = entry[0]
 		var world_d := _station_pos + st_basis * dp
 		var dy := _sample_footprint_min(world_d.x, world_d.z, 0.9) - _station_pos.y - 0.06
-		_make_prop_node("BarrelCrate", false, Vector3(dp.x, dy, dp.z), float(entry[1]), Vector3.ONE * 1.1, _station_root, true)
+		_make_prop_node("BarrelCrate", "props", Vector3(dp.x, dy, dp.z), float(entry[1]), Vector3.ONE * 1.1, _station_root, true)
 		if _track != null:
-			_track.register_mission_circle(world_d.x, world_d.z, 1.0)
+			_track.register_mission_circle(world_d.x, world_d.z, 1.0, 3)
 
 	for sx: float in [-11.5, 11.5]:
 		var world_p := _station_pos + st_basis * Vector3(sx, 0.0, 10.8)
 		var py := _sample_footprint_min(world_p.x, world_p.z, 0.4) - _station_pos.y - 0.08
-		_make_prop_node("PowerPole", false, Vector3(sx, py, 10.8), 0.0, Vector3.ONE, _station_root, true)
+		_make_prop_node("PowerPole", "props", Vector3(sx, py, 10.8), 0.0, Vector3.ONE, _station_root, true)
 		if _track != null:
-			_track.register_mission_circle(world_p.x, world_p.z, 0.40)
+			_track.register_mission_circle(world_p.x, world_p.z, 0.40, 3)
 
 
-func _build_door_ring() -> void:
+func _build_door_ring(parent_root: Node3D) -> void:
 	_door_ring = _make_ground_ring(
 		"StationDoorRing",
 		StationRules.DOOR_RADIUS - 0.35,
 		StationRules.DOOR_RADIUS,
 		Color(0.28, 0.82, 1.0, 0.72),
 		_station_door_pos + Vector3(0.0, 0.10, 0.0),
-		true
+		true,
+		parent_root
 	)
 	_door_ring_mat = _door_ring.material_override as StandardMaterial3D
 
 
-func _build_cave_prop() -> void:
+func _build_cave_prop(parent_root: Node3D) -> void:
 	var into_cave := Vector3(CAVE_ZONE_XZ.x - M2_APPROACH_XZ.x, 0.0, CAVE_ZONE_XZ.y - M2_APPROACH_XZ.y).normalized()
 	var yaw := atan2(-into_cave.x, -into_cave.z)
 	var cave_basis := Basis(Vector3.UP, yaw)
@@ -913,19 +1173,18 @@ func _build_cave_prop() -> void:
 	_cave_root.name = "CaveProp"
 	_cave_root.position = _cave_zone_pos
 	_cave_root.rotation.y = yaw
-	_props_root.add_child(_cave_root)
+	parent_root.add_child(_cave_root)
 
-	_make_prop_node("CaveCliffArch", true, Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), _cave_root, true)
+	_make_prop_node("CaveCliffArch", "landmarks", Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), _cave_root, true)
 	if _track != null:
-		# Solid canyon cliff buttresses + back cave wall (center mouth pad remains drivable)
 		var l_wall := _cave_zone_pos + cave_basis * Vector3(-10.0, 0.0, -4.0)
 		var r_wall := _cave_zone_pos + cave_basis * Vector3(10.0, 0.0, -4.0)
 		var back_wall := _cave_zone_pos + cave_basis * Vector3(0.0, 0.0, -10.8)
-		_track.register_mission_obb(l_wall.x, l_wall.z, 4.6, 5.8, yaw)
-		_track.register_mission_obb(r_wall.x, r_wall.z, 4.6, 5.8, yaw)
-		_track.register_mission_obb(back_wall.x, back_wall.z, 9.6, 3.4, yaw)
+		_track.register_mission_obb(l_wall.x, l_wall.z, 4.6, 5.8, yaw, 2)
+		_track.register_mission_obb(r_wall.x, r_wall.z, 4.6, 5.8, yaw, 2)
+		_track.register_mission_obb(back_wall.x, back_wall.z, 9.6, 3.4, yaw, 2)
 
-	_cave_slab = _make_prop_node("CaveCollapseRock", true, SLAB_REST_LOCAL, 0.0, Vector3.ONE, _cave_root, true)
+	_cave_slab = _make_prop_node("CaveCollapseRock", "landmarks", SLAB_REST_LOCAL, 0.0, Vector3.ONE, _cave_root, true)
 	_cave_slab.name = "CaveSlabRoof"
 
 	for egg_cfg: Array in [[Vector3(0.0, -0.05, -4.4), 0.25, 1.15], [Vector3(3.1, -0.05, -5.8), 1.9, 0.85]]:
@@ -933,26 +1192,28 @@ func _build_cave_prop() -> void:
 		var ew := _cave_zone_pos + cave_basis * ep
 		var ey := _sample_footprint_min(ew.x, ew.z, 1.4) - _cave_zone_pos.y - 0.05
 		var esc := float(egg_cfg[2])
-		_make_prop_node("EggClutch", true, Vector3(ep.x, ey, ep.z), float(egg_cfg[1]), Vector3.ONE * esc, _cave_root, true)
+		_make_prop_node("EggClutch", "landmarks", Vector3(ep.x, ey, ep.z), float(egg_cfg[1]), Vector3.ONE * esc, _cave_root, true)
 		if _track != null:
-			_track.register_mission_circle(ew.x, ew.z, 1.5 * esc)
+			_track.register_mission_circle(ew.x, ew.z, 1.5 * esc, 2)
 
-	var egg_light := OmniLight3D.new()
-	egg_light.name = "ClutchGlowLight"
-	egg_light.light_color = Color(1.0, 0.56, 0.18)
-	egg_light.omni_range = 10.0
-	egg_light.light_energy = 1.25
-	egg_light.shadow_enabled = false
-	egg_light.position = Vector3(0.0, 1.0, -5.2)
-	_cave_root.add_child(egg_light)
+	_clutch_glow_light = OmniLight3D.new()
+	_clutch_glow_light.name = "ClutchGlowLight"
+	_clutch_glow_light.light_color = Color(1.0, 0.56, 0.18)
+	_clutch_glow_light.omni_range = 10.0
+	_clutch_glow_light.light_energy = 1.25
+	_clutch_glow_light.shadow_enabled = false
+	_clutch_glow_light.position = Vector3(0.0, 1.0, -5.2)
+	_cave_root.add_child(_clutch_glow_light)
 
-	# GeoTec abandoned survey cache outside left canyon flank
+	# GeoTec abandoned survey cache + active seismic relay probe outside left canyon flank
 	var cache_w := _cave_zone_pos + cave_basis * Vector3(-7.6, 0.0, 4.8)
-	_make_prop_node("BarrelCrate", false, Vector3(-7.6, _sample_footprint_min(cache_w.x, cache_w.z, 0.9) - _cave_zone_pos.y - 0.06, 4.8), 0.65, Vector3.ONE * 1.15, _cave_root, true)
+	_make_prop_node("BarrelCrate", "props", Vector3(-7.6, _sample_footprint_min(cache_w.x, cache_w.z, 0.9) - _cave_zone_pos.y - 0.06, 4.8), 0.65, Vector3.ONE * 1.15, _cave_root, true)
+	var relay_w := _cave_zone_pos + cave_basis * Vector3(-5.6, 0.0, 5.2)
+	_make_prop_node("GeoTecProbe", "lore", Vector3(-5.6, _sample_footprint_min(relay_w.x, relay_w.z, 0.7) - _cave_zone_pos.y - 0.04, 5.2), 0.25, Vector3.ONE, _cave_root, true)
 	if _track != null:
-		_track.register_mission_circle(cache_w.x, cache_w.z, 1.05)
+		_track.register_mission_circle(cache_w.x, cache_w.z, 1.05, 2)
+		_track.register_mission_circle(relay_w.x, relay_w.z, 0.70, 2)
 
-	# Framing canyon sandstone spires along both sides of the corridor (wide enough to preserve LOS!)
 	for spire: Array in [
 		[Vector3(-24.0, 0.0, 14.0), Vector3(1.9, 2.2, 1.7), 0.4],
 		[Vector3(24.0, 0.0, 16.0), Vector3(2.0, 2.3, 1.8), -0.6],
@@ -965,14 +1226,13 @@ func _build_cave_prop() -> void:
 		var sc: Vector3 = spire[1]
 		var w := _cave_zone_pos + cave_basis * lp
 		var ly := _sample_footprint_min(w.x, w.z, sc.x * 3.8, sc.z * 3.0) - _cave_zone_pos.y - 0.15
-		_make_prop_node("MesaButte", false, Vector3(lp.x, ly, lp.z), float(spire[2]), sc, _cave_root, false)
+		_make_prop_node("MesaButte", "props", Vector3(lp.x, ly, lp.z), float(spire[2]), sc, _cave_root, false)
 		if _track != null:
 			var spire_r := maxf(sc.x, sc.z) * 4.3
-			_track.register_mission_circle(w.x, w.z, spire_r)
+			_track.register_mission_circle(w.x, w.z, spire_r, 2)
 			if lp.z < -10.0:
-				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0)
+				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0, 2)
 
-	# Scattered talus boulders near the cave pillars
 	for boulder: Array in [
 		[Vector3(-13.5, 0.0, 2.5), "RockBoulderA", 1.35, 0.4],
 		[Vector3(13.8, 0.0, 1.8), "RockBoulderB", 1.45, -0.7],
@@ -983,23 +1243,24 @@ func _build_cave_prop() -> void:
 		var bsc := float(boulder[2])
 		var bw := _cave_zone_pos + cave_basis * bp
 		var by := _sample_footprint_min(bw.x, bw.z, bsc * 1.2) - _cave_zone_pos.y - 0.10
-		_make_prop_node(String(boulder[1]), false, Vector3(bp.x, by, bp.z), float(boulder[3]), Vector3.ONE * bsc, _cave_root, true)
+		_make_prop_node(String(boulder[1]), "props", Vector3(bp.x, by, bp.z), float(boulder[3]), Vector3.ONE * bsc, _cave_root, true)
 		if _track != null:
-			_track.register_mission_circle(bw.x, bw.z, bsc * 1.2)
+			_track.register_mission_circle(bw.x, bw.z, bsc * 1.2, 2)
 
 
-func _build_bomb_zone_ring() -> void:
+func _build_bomb_zone_ring(parent_root: Node3D) -> void:
 	_bomb_zone_ring = _make_ground_ring(
 		"BombZoneRing",
 		BombRules.ZONE_RADIUS - 0.35,
 		BombRules.ZONE_RADIUS,
 		Color(1.0, 0.72, 0.20, 0.76),
 		_cave_zone_pos + Vector3(0.0, 0.10, 0.0),
-		true
+		true,
+		parent_root
 	)
 
 
-func _build_bomb_mesh() -> void:
+func _build_bomb_mesh(parent_root: Node3D) -> void:
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.42
 	cyl.bottom_radius = 0.48
@@ -1019,10 +1280,10 @@ func _build_bomb_mesh() -> void:
 	_bomb_mesh.material_override = _bomb_mat
 	_bomb_mesh.position = _cave_zone_pos + Vector3(0.0, 0.45, 0.0)
 	_bomb_mesh.visible = false
-	_props_root.add_child(_bomb_mesh)
+	parent_root.add_child(_bomb_mesh)
 
 
-func _build_blast_fx() -> void:
+func _build_blast_fx(parent_root: Node3D) -> void:
 	_blast_light = OmniLight3D.new()
 	_blast_light.name = "BlastFlash"
 	_blast_light.light_color = Color.WHITE
@@ -1032,7 +1293,7 @@ func _build_blast_fx() -> void:
 	_blast_light.shadow_enabled = false
 	_blast_light.visible = false
 	_blast_light.position = _cave_zone_pos + Vector3(0.0, 2.5, 0.0)
-	_props_root.add_child(_blast_light)
+	parent_root.add_child(_blast_light)
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
@@ -1069,7 +1330,7 @@ func _build_blast_fx() -> void:
 	_blast_dust.draw_pass_1 = puff_mesh
 	_blast_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_blast_dust.position = _cave_zone_pos + Vector3(0.0, 0.5, 0.0)
-	_props_root.add_child(_blast_dust)
+	parent_root.add_child(_blast_dust)
 
 	_crater_ring = _make_ground_ring(
 		"BlastCraterRing",
@@ -1077,44 +1338,43 @@ func _build_blast_fx() -> void:
 		7.4,
 		Color(0.32, 0.24, 0.16, 1.0),
 		_cave_zone_pos + Vector3(0.0, 0.06, 0.0),
-		false
+		false,
+		parent_root
 	)
 	_crater_ring.scale = Vector3(1.0, 1.0, 1.0)
 
 
-func _build_ranch_gate() -> void:
+func _build_ranch_gate(parent_root: Node3D) -> void:
 	var gx := GATE_POS_XZ.x
 	var gz := GATE_POS_XZ.y
 	var gy_center := _sample_footprint_min(gx, gz, 6.2, 0.5)
-	_make_prop_node("RanchArch", true, Vector3(gx, gy_center - 0.06, gz), 0.0, Vector3.ONE, _props_root, true)
+	_make_prop_node("RanchArch", "landmarks", Vector3(gx, gy_center - 0.06, gz), 0.0, Vector3.ONE, parent_root, true)
 	if _track != null:
-		# Left and right arch posts are solid; roadway center remains open.
-		_track.register_mission_circle(gx - 6.2, gz, 0.85)
-		_track.register_mission_circle(gx + 6.2, gz, 0.85)
-		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85)
-		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85)
+		_track.register_mission_circle(gx - 6.2, gz, 0.85, 1)
+		_track.register_mission_circle(gx + 6.2, gz, 0.85, 1)
+		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85, 1)
+		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85, 1)
 
-	# Neighboring Ranch Barn, Windmill Water Tower, and yard supply drums
 	var barn_pos := Vector2(-19.5, -42.0)
-	_make_prop_node("RanchBarn", true, Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) - 0.08, barn_pos.y), 0.42, Vector3.ONE, _props_root, true)
+	_make_prop_node("RanchBarn", "landmarks", Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) - 0.08, barn_pos.y), 0.42, Vector3.ONE, parent_root, true)
 	var mill_pos := Vector2(-10.8, -48.5)
-	_make_prop_node("RanchWindmill", true, Vector3(mill_pos.x, _sample_footprint_min(mill_pos.x, mill_pos.y, 1.4) - 0.08, mill_pos.y), 0.25, Vector3.ONE, _props_root, true)
+	_make_prop_node("RanchWindmill", "landmarks", Vector3(mill_pos.x, _sample_footprint_min(mill_pos.x, mill_pos.y, 1.4) - 0.08, mill_pos.y), 0.25, Vector3.ONE, parent_root, true)
 	if _track != null:
-		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42)
+		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42, 1)
 		var porch := barn_pos + Vector2(cos(0.42), -sin(0.42)) * 6.2
-		_track.register_mission_obb(porch.x, porch.y, 1.5, 3.4, 0.42)
-		_track.register_mission_obstacle(Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) + 2.5, barn_pos.y), 5.0)
-		_track.register_mission_circle(mill_pos.x, mill_pos.y, 1.65)
-		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4)
+		_track.register_mission_obb(porch.x, porch.y, 1.5, 3.4, 0.42, 1)
+		_track.register_mission_obstacle(Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) + 2.5, barn_pos.y), 5.0, 1)
+		_track.register_mission_circle(mill_pos.x, mill_pos.y, 1.65, 1)
+		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4, 1)
 
 	for supply: Array in [
 		[Vector2(-14.0, -37.2), 0.55],
 		[Vector2(7.6, -27.5), -0.4],
 	]:
 		var sp: Vector2 = supply[0]
-		_make_prop_node("BarrelCrate", false, Vector3(sp.x, _sample_footprint_min(sp.x, sp.y, 0.8) - 0.05, sp.y), float(supply[1]), Vector3.ONE, _props_root, true)
+		_make_prop_node("BarrelCrate", "props", Vector3(sp.x, _sample_footprint_min(sp.x, sp.y, 0.8) - 0.05, sp.y), float(supply[1]), Vector3.ONE, parent_root, true)
 		if _track != null:
-			_track.register_mission_circle(sp.x, sp.y, 0.95)
+			_track.register_mission_circle(sp.x, sp.y, 0.95, 1)
 
 	var wood_mat := StandardMaterial3D.new()
 	wood_mat.albedo_color = Color(0.42, 0.29, 0.17)
@@ -1139,11 +1399,10 @@ func _build_ranch_gate() -> void:
 			var y0 := _sample_y(x0, gz)
 			var y1 := _sample_y(x1, gz)
 
-			# Break one outer fence span with a gnawed stump for Tremors lore
 			if side > 0.0 and s == 1:
-				_make_prop_node("ChewedPost", true, Vector3(x1, y1 - 0.05, gz), 0.7, Vector3.ONE, _props_root, true)
+				_make_prop_node("ChewedPost", "landmarks", Vector3(x1, y1 - 0.05, gz), 0.7, Vector3.ONE, parent_root, true)
 				if _track != null:
-					_track.register_mission_circle(x1, gz, 0.32)
+					_track.register_mission_circle(x1, gz, 0.32, 1)
 				continue
 
 			var fpost := MeshInstance3D.new()
@@ -1151,7 +1410,7 @@ func _build_ranch_gate() -> void:
 			fpost.mesh = fence_post_mesh
 			fpost.material_override = wood_mat
 			fpost.position = Vector3(x1, y1 + 0.52, gz)
-			_props_root.add_child(fpost)
+			parent_root.add_child(fpost)
 
 			var ax := minf(x0, x1)
 			var bx := maxf(x0, x1)
@@ -1164,7 +1423,7 @@ func _build_ranch_gate() -> void:
 			var mid_x := (ax + bx) * 0.5
 			var mid_y := (ay + by) * 0.5
 			if _track != null:
-				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0)
+				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0, 1)
 			for rail_h: float in [0.55, 1.12]:
 				var rail_mesh := BoxMesh.new()
 				rail_mesh.size = Vector3(span_len, 0.12, 0.10)
@@ -1174,10 +1433,10 @@ func _build_ranch_gate() -> void:
 				rail.material_override = rail_mat
 				rail.position = Vector3(mid_x, mid_y + rail_h, gz)
 				rail.rotation.z = angle
-				_props_root.add_child(rail)
+				parent_root.add_child(rail)
 
 
-func _build_field_funnel() -> void:
+func _build_field_funnel(parent_root: Node3D) -> void:
 	var fx := FUNNEL_POS_XZ.x
 	var fz := FUNNEL_POS_XZ.y
 	var fy := _sample_y(fx, fz)
@@ -1188,7 +1447,8 @@ func _build_field_funnel() -> void:
 		4.6,
 		Color(0.54, 0.41, 0.26),
 		Vector3(fx, fy, fz),
-		false
+		false,
+		parent_root
 	)
 	funnel.visible = true
 
@@ -1196,11 +1456,11 @@ func _build_field_funnel() -> void:
 		"FieldFunnelPit",
 		2.3,
 		Color(0.24, 0.18, 0.12),
-		Vector3(fx, fy, fz)
+		Vector3(fx, fy, fz),
+		parent_root
 	)
 	pit.visible = true
 
-	# Lore props around the funnel: sun-bleached cattle bones and gnawed pasture posts
 	for bone_info: Array in [
 		[Vector2(fx - 3.6, fz - 2.4), 0.4, 1.15],
 		[Vector2(fx + 4.1, fz - 1.5), 2.1, 1.0],
@@ -1209,25 +1469,34 @@ func _build_field_funnel() -> void:
 		var bp: Vector2 = bone_info[0]
 		var bsc := float(bone_info[2])
 		var by := _sample_footprint_min(bp.x, bp.y, 0.7 * bsc)
-		_make_prop_node("CattleBones", false, Vector3(bp.x, by - 0.03, bp.y), float(bone_info[1]), Vector3.ONE * bsc, _props_root, true)
+		_make_prop_node("CattleBones", "props", Vector3(bp.x, by - 0.03, bp.y), float(bone_info[1]), Vector3.ONE * bsc, parent_root, true)
 
 	for post_off: Vector2 in [Vector2(-5.2, 2.2), Vector2(4.9, -4.5)]:
 		var px := fx + post_off.x
 		var pz := fz + post_off.y
-		_make_prop_node("ChewedPost", true, Vector3(px, _sample_y(px, pz) - 0.06, pz), post_off.x, Vector3.ONE * 1.1, _props_root, true)
+		_make_prop_node("ChewedPost", "landmarks", Vector3(px, _sample_y(px, pz) - 0.06, pz), post_off.x, Vector3.ONE * 1.1, parent_root, true)
 		if _track != null:
-			_track.register_mission_circle(px, pz, 0.34)
+			_track.register_mission_circle(px, pz, 0.34, 1)
 
 	var sx := fx - 6.2
 	var sz := fz - 3.0
-	_make_prop_node("BarrelCrate", false, Vector3(sx, _sample_footprint_min(sx, sz, 0.8) - 0.05, sz), 0.85, Vector3.ONE, _props_root, true)
+	_make_prop_node("BarrelCrate", "props", Vector3(sx, _sample_footprint_min(sx, sz, 0.8) - 0.05, sz), 0.85, Vector3.ONE, parent_root, true)
 	if _track != null:
-		_track.register_mission_circle(sx, sz, 0.95)
+		_track.register_mission_circle(sx, sz, 0.95, 1)
+
+	# First GeoTec lore clue planted on the edge of the ranch funnel
+	var prx := fx + 3.8
+	var prz := fz + 3.2
+	var pry := _sample_footprint_min(prx, prz, 0.6) - 0.04
+	var clue := _make_prop_node("GeoTecProbe", "lore", Vector3(prx, pry, prz), -0.4, Vector3.ONE, parent_root, true)
+	clue.rotation.x = 0.11
+	if _track != null:
+		_track.register_mission_circle(prx, prz, 0.65, 1)
 
 
 func _make_prop_node(
 	mesh_name: String,
-	from_landmarks: bool,
+	pack: String,
 	pos: Vector3,
 	yaw: float,
 	sc: Vector3,
@@ -1237,7 +1506,12 @@ func _make_prop_node(
 	var mi := MeshInstance3D.new()
 	mi.name = mesh_name
 	if _track != null:
-		mi.mesh = _track.get_landmark_mesh(mesh_name) if from_landmarks else _track.get_prop_mesh(mesh_name)
+		if pack == "landmarks":
+			mi.mesh = _track.get_landmark_mesh(mesh_name)
+		elif pack == "lore":
+			mi.mesh = _track.get_lore_mesh(mesh_name)
+		else:
+			mi.mesh = _track.get_prop_mesh(mesh_name)
 		mi.material_override = _track.get_vcol_material()
 	mi.position = pos
 	mi.rotation.y = yaw
@@ -1251,7 +1525,7 @@ func _make_prop_node(
 	return mi
 
 
-func _build_report_ring() -> void:
+func _build_report_ring(parent_root: Node3D) -> void:
 	var gy := _sample_y(GATE_POS_XZ.x, GATE_POS_XZ.y)
 	_report_ring = _make_ground_ring(
 		"ReportZoneRing",
@@ -1259,7 +1533,8 @@ func _build_report_ring() -> void:
 		REPORT_RADIUS,
 		Color(0.32, 0.95, 0.45, 0.72),
 		Vector3(GATE_POS_XZ.x, gy + 0.10, GATE_POS_XZ.y),
-		true
+		true,
+		parent_root
 	)
 
 
@@ -1269,9 +1544,9 @@ func _make_ground_ring(
 	outer_r: float,
 	color: Color,
 	pos: Vector3,
-	unshaded_emissive: bool
+	unshaded_emissive: bool,
+	parent_root: Node3D
 ) -> MeshInstance3D:
-	# Terrain-conforming quad-strip ring so uneven dune slopes never leave floating edges.
 	const SEGS := 36
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
@@ -1319,7 +1594,7 @@ func _make_ground_ring(
 	mi.position = pos
 	mi.visible = false
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_props_root.add_child(mi)
+	parent_root.add_child(mi)
 	return mi
 
 
@@ -1327,7 +1602,8 @@ func _make_ground_disk(
 	node_name: String,
 	radius: float,
 	color: Color,
-	pos: Vector3
+	pos: Vector3,
+	parent_root: Node3D
 ) -> MeshInstance3D:
 	const SEGS := 24
 	var verts := PackedVector3Array([Vector3(0.0, 0.03, 0.0)])
@@ -1362,7 +1638,7 @@ func _make_ground_disk(
 	mi.material_override = mat
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_props_root.add_child(mi)
+	parent_root.add_child(mi)
 	return mi
 
 

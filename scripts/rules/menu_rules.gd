@@ -15,17 +15,17 @@ static func get_missions() -> Array[Dictionary]:
 		{
 			"no": 1,
 			"title": "Пропавший скот",
-			"subtitle": "Тихо отследите нору червя в песках и уничтожьте её",
+			"subtitle": "Северное ранчо Вэла: тихо отследить нору грабоидов и воронку",
 		},
 		{
 			"no": 2,
 			"title": "Кладка в пещере",
-			"subtitle": "Зачистка гнезда в каньоне и бой в тесных скалах (+50% урон турели)",
+			"subtitle": "Красный каньон: подрыв кладки у ретранслятора (+50% урон турели)",
 		},
 		{
 			"no": 3,
 			"title": "Сейсмостанция под угрозой",
-			"subtitle": "Оборона базы от волн молодых червей (апгрейд радара)",
+			"subtitle": "Южная станция PSS: оборона двери от волн стаи (апгрейд радара)",
 		},
 	]
 
@@ -66,8 +66,8 @@ func build_entries() -> Array[Dictionary]:
 		"id": "start_new",
 		"kind": "start_new",
 		"mission_no": 1,
-		"label": "Играть сначала (Миссия 1)",
-		"subtitle": "Начать кампанию с первой миссии со стартовым снаряжением",
+		"label": "Начать кампанию (Гараж PSS)",
+		"subtitle": "Единый мир без телепортов: Ранчо → Красный каньон → Сейсмостанция",
 	})
 	for mission_info in get_missions():
 		var m_no := int(mission_info["no"])
@@ -115,7 +115,7 @@ func toggle_menu() -> bool:
 	return is_open
 
 
-func start_mission_direct(mission_no: int, reset_upgrades: bool = true) -> Dictionary:
+func start_mission_direct(mission_no: int, reset_upgrades: bool = true, launch_mode: String = "debug") -> Dictionary:
 	var target := clamp_mission_no(mission_no)
 	is_open = false
 	has_active_mission = true
@@ -125,16 +125,18 @@ func start_mission_direct(mission_no: int, reset_upgrades: bool = true) -> Dicti
 		"action": "start_mission",
 		"mission_no": target,
 		"reset_upgrades": reset_upgrades,
+		"mode": launch_mode,
 	}
 
 
 func advance_mission() -> Dictionary:
 	if has_active_mission and has_next_mission(active_mission_no):
-		return start_mission_direct(active_mission_no + 1, false)
+		return start_mission_direct(active_mission_no + 1, false, "campaign")
 	return {
 		"action": "none",
 		"mission_no": active_mission_no,
 		"reset_upgrades": false,
+		"mode": "campaign",
 	}
 
 
@@ -156,4 +158,5 @@ func activate_entry(index: int) -> Dictionary:
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}
-	return start_mission_direct(int(chosen["mission_no"]), true)
+	var launch_mode := "campaign" if kind == "start_new" else "debug"
+	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)

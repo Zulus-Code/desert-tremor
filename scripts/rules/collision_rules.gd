@@ -5,13 +5,14 @@ extends RefCounted
 const BUGGY_RADIUS := 1.15
 
 
-static func make_circle(cx: float, cz: float, radius: float, is_mission: bool = false) -> Dictionary:
+static func make_circle(cx: float, cz: float, radius: float, is_mission: bool = false, zone_id: int = 0) -> Dictionary:
 	return {
 		"kind": "circle",
 		"cx": cx,
 		"cz": cz,
 		"radius": maxf(radius, 0.1),
 		"mission": is_mission,
+		"zone_id": zone_id,
 	}
 
 
@@ -21,7 +22,8 @@ static func make_obb(
 	hx: float,
 	hz: float,
 	yaw_rad: float,
-	is_mission: bool = false
+	is_mission: bool = false,
+	zone_id: int = 0
 ) -> Dictionary:
 	return {
 		"kind": "obb",
@@ -32,7 +34,16 @@ static func make_obb(
 		"cos_y": cos(yaw_rad),
 		"sin_y": sin(yaw_rad),
 		"mission": is_mission,
+		"zone_id": zone_id,
 	}
+
+
+static func filter_out_zone(colliders: Array[Dictionary], zone_id: int) -> Array[Dictionary]:
+	var kept: Array[Dictionary] = []
+	for col in colliders:
+		if int(col.get("zone_id", 0)) != zone_id:
+			kept.append(col)
+	return kept
 
 
 static func resolve_buggy_collisions(

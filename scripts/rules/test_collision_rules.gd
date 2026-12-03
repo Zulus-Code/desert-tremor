@@ -13,6 +13,7 @@ func _init() -> void:
 	_test_circle_collision_and_head_on_stop()
 	_test_obb_rotation_and_sliding()
 	_test_corner_multi_pass_separation()
+	_test_zone_collider_filtering()
 	if _fails == 0:
 		print("ALL COLLISION RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -59,3 +60,14 @@ func _test_corner_multi_pass_separation() -> void:
 	var dist_circle := Vector2(out_p.x, out_p.z).distance_to(Vector2(-0.6, -4.2))
 	_check(dist_circle >= 1.0 + CollisionRules.BUGGY_RADIUS - 0.02, "corner multi-pass clears circle obstacle")
 	_check(out_p.x >= -1.0 + CollisionRules.BUGGY_RADIUS - 0.02, "corner multi-pass clears OBB")
+
+
+func _test_zone_collider_filtering() -> void:
+	var cols: Array[Dictionary] = [
+		CollisionRules.make_circle(0.0, 0.0, 1.0, false, 0),
+		CollisionRules.make_circle(0.0, -26.0, 1.0, true, 1),
+		CollisionRules.make_obb(98.0, -52.0, 4.0, 4.0, 0.0, true, 2),
+	]
+	var kept := CollisionRules.filter_out_zone(cols, 2)
+	_check(kept.size() == 2, "filter_out_zone removes only target zone colliders")
+	_check(int(kept[0]["zone_id"]) == 0 and int(kept[1]["zone_id"]) == 1, "filter_out_zone preserves base and other zone colliders")

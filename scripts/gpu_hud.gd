@@ -71,6 +71,7 @@ class _ReticleOverlay extends Control:
 
 class _RadarWidget extends Control:
 	var pings: Array = []
+	var waypoint: Dictionary = {}
 	var max_range := 60.0
 	var pulse_time := 0.0
 	var upgrade_enabled := false
@@ -120,6 +121,27 @@ class _RadarWidget extends Control:
 				draw_line(dot_pos - h_dir * dot_r, dot_pos - h_dir * (dot_r + 6.0), col, 2.0)
 			draw_circle(dot_pos, dot_r, col)
 
+		if bool(waypoint.get("active", false)):
+			var wp_dist := float(waypoint.get("distance", 0.0))
+			var wp_ang := deg_to_rad(float(waypoint.get("angle_deg", 0.0)))
+			var wp_dir := Vector2(sin(wp_ang), -cos(wp_ang))
+			var wp_perp := Vector2(-wp_dir.y, wp_dir.x)
+			var wp_r := clampf(wp_dist / maxf(max_range, 1.0), 0.14, 1.0) * radius
+			var wp_tip := center + wp_dir * (wp_r + 2.0)
+			var wp_col := Color(0.35, 0.90, 0.84, 0.92) if String(waypoint.get("kind", "zone")) == "sector_teaser" else Color(1.0, 0.80, 0.24, 0.96)
+			var wp_pulse := 1.0 + 0.18 * sin(pulse_time * 5.0)
+			var chev := PackedVector2Array([
+				wp_tip + wp_dir * (4.5 * wp_pulse),
+				wp_tip - wp_dir * (4.5 * wp_pulse) + wp_perp * (5.0 * wp_pulse),
+				wp_tip - wp_dir * (4.5 * wp_pulse) - wp_perp * (5.0 * wp_pulse),
+			])
+			draw_colored_polygon(chev, wp_col)
+			var font := ThemeDB.fallback_font
+			if font != null:
+				var d_txt := "%d м" % roundi(wp_dist)
+				var tsize := font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
+				draw_string(font, Vector2(center.x - tsize.x * 0.5, size.y - 10.0), d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, wp_col)
+
 
 func _ready() -> void:
 	layer = 10
@@ -132,7 +154,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _radar != null and _radar.visible:
 		_radar.pulse_time += delta
-		if not _radar.pings.is_empty():
+		if not _radar.pings.is_empty() or bool(_radar.waypoint.get("active", false)):
 			_radar.queue_redraw()
 	_accum += delta
 	if _accum >= UPDATE_INTERVAL:
@@ -280,11 +302,12 @@ func _build_ui() -> void:
 	add_child(_radar)
 
 
-func set_radar(pings: Array, max_range: float) -> void:
+func set_radar(pings: Array, max_range: float, waypoint: Dictionary = {}) -> void:
 	if _radar == null:
 		return
 	_radar.visible = true
 	_radar.pings = pings
+	_radar.waypoint = waypoint
 	_radar.max_range = maxf(max_range, 1.0)
 	_radar.queue_redraw()
 
@@ -353,40 +376,56 @@ func set_combat_status(
 	var hp_pct := clampi(roundi(player_hp), 0, 100)
 	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
 	var mission_no := int(extra.get("mission_no", 1))
+	var campaign_mode := String(extra.get("campaign_mode", CampaignRules.MODE_ACTIVE))
 	var bomb_state := String(extra.get("bomb_state", ""))
 	var bomb_line := ""
-	if bomb_state == BombRules.STATE_ARMED:
+	if campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_ARMED:
 		bomb_line = "\nБомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
 	var station_line := ""
-	if mission_no == 3:
+	if campaign_mode == CampaignRules.MODE_ACTIVE and mission_no == 3:
 		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
 		var st_max := maxf(float(extra.get("station_max_hp", StationRules.STATION_HP)), 1.0)
 		var st_pct := clampi(roundi((st_hp / st_max) * 100.0), 0, 100)
 		var wave_num := int(extra.get("wave_num", 1))
 		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
 		station_line = "\nВолна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct]
-	_mission_label.text = "%s\nЦель: %s\nЧерви: %d/%d · Броня: %d%% · Шум: %d м%s%s" % [
-		title, objective, worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line, station_line
-	]
+	var status_row := ""
+	if campaign_mode == CampaignRules.MODE_ACTIVE:
+		status_row = "Черви: %d/%d · Броня: %d%% · Шум: %d м%s%s" % [
+			worms_alive, worms_total, hp_pct, roundi(noise_m), bomb_line, station_line
+		]
+	else:
+		status_row = "Броня: %d%% · Шум: %d м" % [hp_pct, roundi(noise_m)]
+	_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, status_row]
 	if _bomb_bar != null:
-		var placing := bomb_state == BombRules.STATE_PLACING
+		var placing := campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_PLACING
 		_bomb_bar.visible = placing
 		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
 
 	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
-	if victory:
-		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		var next_no := MenuRules.next_mission_no(mission_no)
-		var header := "МИССИЯ ВЫПОЛНЕНА! [Enter] — Миссия %d · %s — повтор · [Esc] — меню" % [next_no, restart_btn] if next_no > 0 else "ВСЕ МИССИИ ПРОЙДЕНЫ! %s — повтор · [Esc] — меню" % restart_btn
-		_notice_label.text = header if notice.is_empty() else "%s\n%s" % [header, notice]
-	elif defeat:
+	if defeat:
 		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
 		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
 		var defeat_title := "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
-		_notice_label.text = "%s — %s для рестарта · [Esc] — меню" % [defeat_title, restart_btn]
+		_notice_label.text = "%s — %s для рестарта зоны · [Esc] — меню" % [defeat_title, restart_btn]
+	elif victory and campaign_mode == CampaignRules.MODE_ACTIVE:
+		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
+		_notice_label.text = notice if not notice.is_empty() else "МИССИЯ ВЫПОЛНЕНА! [Enter] — цель на радаре · [Esc] — меню"
 	else:
-		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
+		_notice_label.add_theme_color_override("font_color", _radio_speaker_color(notice))
 		_notice_label.text = notice
+
+
+func _radio_speaker_color(notice: String) -> Color:
+	if notice.begins_with("Ронда:"):
+		return Color(0.48, 0.92, 0.90)
+	if notice.begins_with("Вэл:"):
+		return Color(1.0, 0.80, 0.36)
+	if notice.begins_with("Эрл:"):
+		return Color(1.0, 0.60, 0.30)
+	if notice.begins_with("Техник:"):
+		return Color(0.62, 0.86, 1.0)
+	return Color(1.0, 0.76, 0.32)
 
 
 func update_reticle(camera: Camera3D, weapon_info: Dictionary, device: String) -> void:
