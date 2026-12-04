@@ -673,6 +673,7 @@ func update(
 		"armor_upgrade": m4_done,
 		"geotec_upgrade": m5_done,
 		"decoys": _decoys,
+		"decoy_pings": HudRules.relative_radar_pings(_decoys, buggy_pos, buggy_fwd, eff_radar_range),
 		"decoy_cooldown": _decoy_cooldown,
 		"decoy_max_cooldown": WormRules.DECOY_COOLDOWN,
 		"decoy_active": not _decoys.is_empty(),

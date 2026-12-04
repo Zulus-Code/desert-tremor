@@ -490,7 +490,17 @@ func _process(delta: float) -> void:
 			weapon_info = turret.step(dt, rig, track, input, turret_targets, bump_positions)
 
 	if hud != null:
-		hud.set_drive_status(_speed, on_track, input.active_device, _boost_cd, boosting)
+		var on_road := track.is_on_track(_pos.x, _pos.z)
+		var on_rock := WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
+		hud.set_drive_status(
+			_speed,
+			on_road,
+			input.active_device,
+			_boost_cd,
+			boosting,
+			BOOST_COOLDOWN * _boost_cd_mult,
+			on_rock
+		)
 		if not mission_info.is_empty():
 			if bool(mission_info.get("radar_upgrade", false)):
 				hud.set_radar_upgrade(true)
@@ -501,7 +511,10 @@ func _process(delta: float) -> void:
 				mission_info["pings"],
 				float(mission_info["max_range"]),
 				mission_info.get("waypoint", {}) as Dictionary,
-				float(mission_info.get("radar_jam", 0.0))
+				float(mission_info.get("radar_jam", 0.0)),
+				float(mission_info.get("noise_radius", 0.0)),
+				on_rock,
+				mission_info.get("decoy_pings", []) as Array
 			)
 			hud.set_compass_and_map(
 				mission_info.get("nav_markers", []) as Array,

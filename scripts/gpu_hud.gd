@@ -23,7 +23,30 @@ var _context_center: CenterContainer
 var _context_panel: PanelContainer
 var _context_label: Label
 var _drive_box: VBoxContainer
-var _drive_label: Label
+var _buggy_panel: PanelContainer
+var _gear_panel: PanelContainer
+var _gear_style: StyleBoxFlat
+var _gear_lbl: Label
+var _speed_val_lbl: Label
+var _surface_panel: PanelContainer
+var _surface_style: StyleBoxFlat
+var _surface_lbl: Label
+var _armor_val_lbl: Label
+var _armor_bar: ProgressBar
+var _armor_fill: StyleBoxFlat
+var _noise_val_lbl: Label
+var _noise_bar: ProgressBar
+var _noise_fill: StyleBoxFlat
+var _boost_slot_panel: PanelContainer
+var _boost_slot_style: StyleBoxFlat
+var _boost_slot_lbl: Label
+var _boost_slot_bar: ProgressBar
+var _boost_slot_fill: StyleBoxFlat
+var _decoy_slot_panel: PanelContainer
+var _decoy_slot_style: StyleBoxFlat
+var _decoy_slot_lbl: Label
+var _decoy_slot_bar: ProgressBar
+var _decoy_slot_fill: StyleBoxFlat
 var _reticle: _ReticleOverlay
 var _radar: _RadarWidget
 var _compass_panel: PanelContainer
@@ -47,8 +70,7 @@ var _dialog_next_btn: Button
 var _portraits: Dictionary = {}
 
 var _outro_hud_hidden := false
-var _last_drive_text := "N · 0 км/ч · ТРАССА\nРывок: ГОТОВ [Shift]"
-var _last_vehicle_line := "Броня: 100% · Шум: 0 м\nПриманка [G]: ГОТОВА"
+var _last_on_rock := false
 
 
 class _ReticleOverlay extends Control:
@@ -383,42 +405,134 @@ static func nav_kind_color(kind: String) -> Color:
 
 class _RadarWidget extends Control:
 	var pings: Array = []
+	var decoy_pings: Array = []
 	var waypoint: Dictionary = {}
 	var max_range := 60.0
+	var noise_m := 0.0
+	var on_rock := false
 	var pulse_time := 0.0
 	var upgrade_enabled := false
 	var jam_level := 0.0
 
 	func _draw() -> void:
-		var radius := minf(size.x, size.y) * 0.5 - 6.0
+		var radius := minf(size.x, size.y) * 0.5 - 14.0
 		var center := size * 0.5
 		var jammed := jam_level > 0.01
-		draw_circle(center, radius, Color(0.09, 0.05, 0.05, 0.74) if jammed else Color(0.05, 0.07, 0.08, 0.70))
-		var rim_col := Color(1.0, 0.34, 0.18, 0.65) if jammed else Color(0.70, 0.76, 0.72, 0.38)
-		draw_arc(center, radius, 0.0, TAU, 48, rim_col, 1.8 if jammed else 1.5)
+		_draw_casing(center, radius, jammed)
+		_draw_sonar_sweep(center, radius, jammed)
+		_draw_noise_overlay(center, radius)
+		if jammed:
+			_draw_jam_fx(center, radius)
+		_draw_decoy_pings(center, radius)
+		_draw_worm_pings(center, radius, jammed)
+		_draw_center_buggy(center, jammed)
+		_draw_waypoint(center, radius)
+
+	func _draw_casing(center: Vector2, radius: float, jammed: bool) -> void:
+		var outer_r := radius + 8.0
+		draw_circle(center, outer_r, Color(0.05, 0.07, 0.08, 0.90))
+		var casing_col := Color(1.0, 0.34, 0.20, 0.80) if jammed else (Color(0.32, 0.90, 0.84, 0.72) if upgrade_enabled else Color(0.84, 0.68, 0.32, 0.62))
+		draw_arc(center, outer_r, 0.0, TAU, 56, casing_col, 2.2)
+
+		var dial_bg := Color(0.09, 0.04, 0.04, 0.90) if jammed else Color(0.04, 0.08, 0.07, 0.88)
+		draw_circle(center, radius, dial_bg)
+		draw_arc(center, radius, 0.0, TAU, 56, Color(casing_col.r, casing_col.g, casing_col.b, 0.45), 1.4)
+
+		for idx in 12:
+			var ang := float(idx) * (TAU / 12.0)
+			var dir := Vector2(sin(ang), -cos(ang))
+			var inner_len := 6.0 if idx % 3 == 0 else 3.2
+			var tick_col := Color(casing_col.r, casing_col.g, casing_col.b, 0.82 if idx % 3 == 0 else 0.42)
+			draw_line(center + dir * (radius - inner_len), center + dir * (radius + 2.0), tick_col, 1.8 if idx % 3 == 0 else 1.1)
 
 		for ring_m: float in [20.0, 40.0, 60.0]:
 			if ring_m <= max_range:
 				var rr := (ring_m / max_range) * radius
-				var alpha := 0.24 if ring_m < max_range else 0.40
-				draw_arc(center, rr, 0.0, TAU, 48, Color(0.58, 0.72, 0.62, alpha), 1.0)
+				var r_alpha := 0.20 if ring_m < max_range else 0.34
+				draw_arc(center, rr, 0.0, TAU, 48, Color(0.46, 0.80, 0.68, r_alpha), 1.0)
 
-		if jammed:
-			for j_idx in 4:
-				var a0 := pulse_time * (2.6 if j_idx % 2 == 0 else -1.9) + float(j_idx) * 1.6
-				var j_r := radius * (0.42 + 0.16 * float(j_idx))
-				draw_arc(center, j_r, a0, a0 + 0.85, 16, Color(1.0, 0.36, 0.18, 0.42 * jam_level), 2.0)
+		draw_line(center + Vector2(-radius, 0.0), center + Vector2(radius, 0.0), Color(0.46, 0.80, 0.68, 0.14), 1.0)
+		draw_line(center + Vector2(0.0, -radius), center + Vector2(0.0, radius), Color(0.46, 0.80, 0.68, 0.14), 1.0)
 
-		draw_line(center + Vector2(-radius, 0.0), center + Vector2(radius, 0.0), Color(0.58, 0.72, 0.62, 0.14), 1.0)
-		draw_line(center + Vector2(0.0, -radius), center + Vector2(0.0, radius), Color(0.58, 0.72, 0.62, 0.14), 1.0)
+		var font := ThemeDB.fallback_font
+		if font != null:
+			var scale_txt := "%d м%s" % [roundi(max_range), " · PSS+" if upgrade_enabled else ""]
+			var badge_col := Color(0.38, 0.94, 0.88, 0.88) if upgrade_enabled else Color(0.84, 0.82, 0.72, 0.80)
+			if not jammed:
+				var ssz := font.get_string_size(scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				draw_string(font, Vector2(center.x - ssz.x * 0.5, 13.0), scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, badge_col)
 
-		var tri := PackedVector2Array([
-			center + Vector2(0.0, -6.0),
-			center + Vector2(4.2, 4.0),
-			center + Vector2(-4.2, 4.0),
-		])
-		draw_colored_polygon(tri, Color(0.88, 0.96, 0.90, 0.90))
+	func _draw_sonar_sweep(center: Vector2, radius: float, jammed: bool) -> void:
+		var sweep_ang := fmod(pulse_time * 1.45, TAU)
+		var base_col := Color(1.0, 0.34, 0.18) if jammed else (Color(0.32, 0.94, 0.88) if upgrade_enabled else Color(0.42, 0.90, 0.56))
+		for s in 5:
+			var a0 := sweep_ang - float(s + 1) * 0.14
+			var a1 := sweep_ang - float(s) * 0.14
+			var alpha := 0.16 * (1.0 - float(s) / 5.0)
+			var pts := PackedVector2Array([center])
+			for k in 5:
+				var ak := lerpf(a0, a1, float(k) / 4.0) - PI * 0.5
+				pts.append(center + Vector2(cos(ak), sin(ak)) * radius)
+			draw_colored_polygon(pts, Color(base_col.r, base_col.g, base_col.b, alpha))
+		var ray_dir := Vector2(sin(sweep_ang), -cos(sweep_ang))
+		draw_line(center, center + ray_dir * radius, Color(base_col.r, base_col.g, base_col.b, 0.52), 1.6)
 
+	func _draw_noise_overlay(center: Vector2, radius: float) -> void:
+		var n_norm := HudRules.radar_noise_radius_norm(noise_m, max_range, on_rock)
+		if on_rock:
+			draw_arc(center, 11.0, 0.0, TAU, 18, Color(0.36, 0.94, 0.72, 0.65), 1.4)
+			return
+		if n_norm <= 0.01:
+			return
+		var tier := HudRules.noise_tier(noise_m, false)
+		var n_col := HudRules.noise_color(tier)
+		var rr := clampf(n_norm, 0.05, 1.0) * radius
+		draw_circle(center, rr, Color(n_col.r, n_col.g, n_col.b, 0.09))
+		for seg in 16:
+			var a0 := float(seg) * (TAU / 16.0) + pulse_time * 0.25
+			draw_arc(center, rr, a0, a0 + (TAU / 32.0), 4, Color(n_col.r, n_col.g, n_col.b, 0.72), 1.4)
+
+	func _draw_jam_fx(center: Vector2, radius: float) -> void:
+		for j_idx in 4:
+			var a0 := pulse_time * (2.6 if j_idx % 2 == 0 else -1.9) + float(j_idx) * 1.6
+			var j_r := radius * (0.38 + 0.17 * float(j_idx))
+			draw_arc(center, j_r, a0, a0 + 0.85, 16, Color(1.0, 0.36, 0.18, 0.45 * jam_level), 2.0)
+		for band in 3:
+			var y_off := fmod(pulse_time * 42.0 + float(band) * 44.0, radius * 1.6) - radius * 0.8
+			var half_w := sqrt(maxf(radius * radius - y_off * y_off, 0.0)) * 0.9
+			draw_line(
+				center + Vector2(-half_w, y_off),
+				center + Vector2(half_w, y_off),
+				Color(1.0, 0.40, 0.20, 0.28 * jam_level),
+				1.5
+			)
+		var jfont := ThemeDB.fallback_font
+		if jfont != null:
+			var jtxt := "ЭМ-ПОМЕХИ"
+			var jsz := jfont.get_string_size(jtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			draw_string(jfont, Vector2(center.x - jsz.x * 0.5, 13.0), jtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.44, 0.24, 0.95))
+
+	func _draw_decoy_pings(center: Vector2, radius: float) -> void:
+		for item in decoy_pings:
+			if not (item is Dictionary):
+				continue
+			var dp := item as Dictionary
+			var dist := float(dp.get("distance", max_range))
+			var r_norm := clampf(dist / maxf(max_range, 1.0), 0.0, 1.0)
+			var ang_rad := deg_to_rad(float(dp.get("angle_deg", 0.0)))
+			var p := center + Vector2(sin(ang_rad), -cos(ang_rad)) * (r_norm * radius)
+			var d_col := Color(0.24, 0.96, 0.90, 0.95)
+			var wave := fposmod(pulse_time * 1.35, 1.0)
+			draw_arc(p, 4.0 + 7.5 * wave, 0.0, TAU, 18, Color(d_col.r, d_col.g, d_col.b, 0.72 * (1.0 - wave)), 1.5)
+			var dia := PackedVector2Array([
+				p + Vector2(0.0, -4.5),
+				p + Vector2(4.5, 0.0),
+				p + Vector2(0.0, 4.5),
+				p + Vector2(-4.5, 0.0),
+			])
+			draw_colored_polygon(dia, d_col)
+
+	func _draw_worm_pings(center: Vector2, radius: float, jammed: bool) -> void:
 		for item in pings:
 			if not (item is Dictionary):
 				continue
@@ -432,47 +546,50 @@ class _RadarWidget extends Control:
 				var p_col := Color(1.0, 0.38, 0.22, 0.45 + 0.35 * sin(pulse_time * 16.0))
 				draw_arc(dot_pos, 4.2, 0.0, TAU, 14, p_col, 1.5)
 				continue
-			var col := Color(1.0, 0.88, 0.22).lerp(Color(1.0, 0.20, 0.14), strength)
-			var dot_r := lerpf(3.2, 7.2, strength)
+			var col := Color(1.0, 0.88, 0.24).lerp(Color(1.0, 0.22, 0.14), strength)
+			var dot_r := lerpf(3.0, 6.4, strength)
 			var phase := String(ping.get("phase", WormRules.PHASE_DORMANT))
 			if phase != WormRules.PHASE_DORMANT:
-				var pulse := 1.0 + 0.26 * sin(pulse_time * 7.0)
+				var pulse := 1.0 + 0.24 * sin(pulse_time * 7.0)
 				dot_r *= pulse
-				if phase == WormRules.PHASE_ATTACK:
-					draw_arc(dot_pos, dot_r + 3.5, 0.0, TAU, 20, Color(1.0, 0.25, 0.12, 0.75), 1.5)
+				if phase == WormRules.PHASE_ATTACK or phase == WormRules.PHASE_VULNERABLE:
+					draw_arc(dot_pos, dot_r + 3.6, 0.0, TAU, 20, Color(1.0, 0.26, 0.14, 0.82), 1.6)
 			if upgrade_enabled and not jammed and ping.has("heading"):
 				var h_rad := deg_to_rad(float(ping["heading"]))
 				var h_dir := Vector2(sin(h_rad), -cos(h_rad))
-				draw_line(dot_pos - h_dir * dot_r, dot_pos - h_dir * (dot_r + 6.0), col, 2.0)
+				draw_line(dot_pos - h_dir * dot_r, dot_pos - h_dir * (dot_r + 6.5), col, 2.0)
 			draw_circle(dot_pos, dot_r, col)
 
-		if jammed:
-			var jfont := ThemeDB.fallback_font
-			if jfont != null:
-				var jtxt := "ПОМЕХИ"
-				var jsz := jfont.get_string_size(jtxt, HORIZONTAL_ALIGNMENT_CENTER, -1, 11)
-				draw_string(jfont, Vector2(center.x - jsz.x * 0.5, 16.0), jtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.42, 0.22, 0.92))
+	func _draw_center_buggy(center: Vector2, jammed: bool) -> void:
+		var tri := PackedVector2Array([
+			center + Vector2(0.0, -6.5),
+			center + Vector2(4.4, 4.5),
+			center + Vector2(-4.4, 4.5),
+		])
+		draw_colored_polygon(tri, Color(0.95, 0.72, 0.56) if jammed else Color(0.90, 0.98, 0.94, 0.96))
 
-		if bool(waypoint.get("active", false)):
-			var wp_dist := float(waypoint.get("distance", 0.0))
-			var wp_ang := deg_to_rad(float(waypoint.get("angle_deg", 0.0)))
-			var wp_dir := Vector2(sin(wp_ang), -cos(wp_ang))
-			var wp_perp := Vector2(-wp_dir.y, wp_dir.x)
-			var wp_r := clampf(wp_dist / maxf(max_range, 1.0), 0.14, 1.0) * radius
-			var wp_tip := center + wp_dir * (wp_r + 2.0)
-			var wp_col := Color(0.35, 0.90, 0.84, 0.92) if String(waypoint.get("kind", "zone")) == "sector_teaser" else Color(1.0, 0.80, 0.24, 0.96)
-			var wp_pulse := 1.0 + 0.18 * sin(pulse_time * 5.0)
-			var chev := PackedVector2Array([
-				wp_tip + wp_dir * (4.5 * wp_pulse),
-				wp_tip - wp_dir * (4.5 * wp_pulse) + wp_perp * (5.0 * wp_pulse),
-				wp_tip - wp_dir * (4.5 * wp_pulse) - wp_perp * (5.0 * wp_pulse),
-			])
-			draw_colored_polygon(chev, wp_col)
-			var font := ThemeDB.fallback_font
-			if font != null:
-				var d_txt := "%d м" % roundi(wp_dist)
-				var tsize := font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 12)
-				draw_string(font, Vector2(center.x - tsize.x * 0.5, size.y - 10.0), d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, wp_col)
+	func _draw_waypoint(center: Vector2, radius: float) -> void:
+		if not bool(waypoint.get("active", false)):
+			return
+		var wp_dist := float(waypoint.get("distance", 0.0))
+		var wp_ang := deg_to_rad(float(waypoint.get("angle_deg", 0.0)))
+		var wp_dir := Vector2(sin(wp_ang), -cos(wp_ang))
+		var wp_perp := Vector2(-wp_dir.y, wp_dir.x)
+		var wp_r := clampf(wp_dist / maxf(max_range, 1.0), 0.16, 1.0) * (radius + 3.0)
+		var wp_tip := center + wp_dir * wp_r
+		var wp_col := Color(0.35, 0.90, 0.84, 0.94) if String(waypoint.get("kind", "zone")) == "sector_teaser" else Color(1.0, 0.82, 0.24, 0.98)
+		var wp_pulse := 1.0 + 0.16 * sin(pulse_time * 5.0)
+		var chev := PackedVector2Array([
+			wp_tip + wp_dir * (5.0 * wp_pulse),
+			wp_tip - wp_dir * (4.0 * wp_pulse) + wp_perp * (5.0 * wp_pulse),
+			wp_tip - wp_dir * (4.0 * wp_pulse) - wp_perp * (5.0 * wp_pulse),
+		])
+		draw_colored_polygon(chev, wp_col)
+		var font := ThemeDB.fallback_font
+		if font != null:
+			var d_txt := "%d м" % roundi(wp_dist)
+			var tsize := font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+			draw_string(font, Vector2(center.x - tsize.x * 0.5, size.y - 4.0), d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, wp_col)
 
 
 func _ready() -> void:
@@ -493,8 +610,7 @@ func _load_portraits() -> void:
 func _process(delta: float) -> void:
 	if _radar != null and _radar.visible:
 		_radar.pulse_time += delta
-		if not _radar.pings.is_empty() or bool(_radar.waypoint.get("active", false)) or _radar.jam_level > 0.01:
-			_radar.queue_redraw()
+		_radar.queue_redraw()
 	if _compass != null and _compass_panel != null and _compass_panel.visible:
 		_compass.pulse_time += delta
 		if not _compass.markers.is_empty():
@@ -605,18 +721,7 @@ func _build_ui() -> void:
 	_drive_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(_drive_box)
 
-	var drive_panel := PanelContainer.new()
-	drive_panel.name = "DrivePanel"
-	drive_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	drive_panel.add_theme_stylebox_override("panel", style.duplicate())
-	_drive_box.add_child(drive_panel)
-
-	_drive_label = Label.new()
-	_drive_label.name = "DriveLabel"
-	_drive_label.add_theme_font_size_override("font_size", 17)
-	_drive_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
-	_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
-	drive_panel.add_child(_drive_label)
+	_build_buggy_cluster(style)
 
 	_context_center = CenterContainer.new()
 	_context_center.name = "ContextPromptCenter"
@@ -658,14 +763,14 @@ func _build_ui() -> void:
 
 	_radar = _RadarWidget.new()
 	_radar.name = "SeismicRadar"
-	_radar.custom_minimum_size = Vector2(172.0, 172.0)
-	_radar.size = Vector2(172.0, 172.0)
+	_radar.custom_minimum_size = Vector2(204.0, 204.0)
+	_radar.size = Vector2(204.0, 204.0)
 	_radar.anchor_left = 1.0
 	_radar.anchor_top = 1.0
 	_radar.anchor_right = 1.0
 	_radar.anchor_bottom = 1.0
-	_radar.offset_left = -188.0
-	_radar.offset_top = -188.0
+	_radar.offset_left = -220.0
+	_radar.offset_top = -220.0
 	_radar.offset_right = -16.0
 	_radar.offset_bottom = -16.0
 	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -673,13 +778,231 @@ func _build_ui() -> void:
 	add_child(_radar)
 
 
-func set_radar(pings: Array, max_range: float, waypoint: Dictionary = {}, jam_level: float = 0.0) -> void:
+func _build_buggy_cluster(base_style: StyleBoxFlat) -> void:
+	_buggy_panel = PanelContainer.new()
+	_buggy_panel.name = "BuggyClusterPanel"
+	_buggy_panel.custom_minimum_size = Vector2(318.0, 0.0)
+	var cluster_st := base_style.duplicate() as StyleBoxFlat
+	cluster_st.bg_color = Color(0.06, 0.08, 0.10, 0.86)
+	cluster_st.border_color = Color(0.96, 0.74, 0.34, 0.36)
+	cluster_st.set_corner_radius_all(8)
+	cluster_st.content_margin_left = 14
+	cluster_st.content_margin_right = 14
+	cluster_st.content_margin_top = 10
+	cluster_st.content_margin_bottom = 10
+	_buggy_panel.add_theme_stylebox_override("panel", cluster_st)
+	_drive_box.add_child(_buggy_panel)
+
+	var col := VBoxContainer.new()
+	col.name = "BuggyClusterCol"
+	col.add_theme_constant_override("separation", 7)
+	_buggy_panel.add_child(col)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	col.add_child(top_row)
+
+	_gear_panel = PanelContainer.new()
+	_gear_panel.name = "GearBadge"
+	_gear_panel.custom_minimum_size = Vector2(32.0, 30.0)
+	_gear_style = StyleBoxFlat.new()
+	_gear_style.bg_color = Color(0.12, 0.15, 0.20, 0.95)
+	_gear_style.border_color = Color(0.98, 0.78, 0.34, 0.55)
+	_gear_style.set_border_width_all(1)
+	_gear_style.set_corner_radius_all(5)
+	_gear_panel.add_theme_stylebox_override("panel", _gear_style)
+	top_row.add_child(_gear_panel)
+
+	_gear_lbl = Label.new()
+	_gear_lbl.text = "N"
+	_gear_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_gear_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_gear_lbl.add_theme_font_size_override("font_size", 17)
+	_gear_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+	_gear_panel.add_child(_gear_lbl)
+
+	_speed_val_lbl = Label.new()
+	_speed_val_lbl.name = "SpeedValueLabel"
+	_speed_val_lbl.text = "0"
+	_speed_val_lbl.add_theme_font_size_override("font_size", 26)
+	_speed_val_lbl.add_theme_color_override("font_color", Color(0.96, 0.96, 0.92))
+	top_row.add_child(_speed_val_lbl)
+
+	var unit_lbl := Label.new()
+	unit_lbl.text = "км/ч"
+	unit_lbl.size_flags_vertical = Control.SIZE_SHRINK_END
+	unit_lbl.add_theme_font_size_override("font_size", 12)
+	unit_lbl.add_theme_color_override("font_color", Color(0.72, 0.74, 0.70))
+	top_row.add_child(unit_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(spacer)
+
+	_surface_panel = PanelContainer.new()
+	_surface_panel.name = "SurfaceBadge"
+	_surface_style = StyleBoxFlat.new()
+	_surface_style.bg_color = Color(0.11, 0.16, 0.22, 0.92)
+	_surface_style.border_color = Color(0.62, 0.82, 0.96, 0.55)
+	_surface_style.set_border_width_all(1)
+	_surface_style.set_corner_radius_all(5)
+	_surface_style.content_margin_left = 10
+	_surface_style.content_margin_right = 10
+	_surface_style.content_margin_top = 3
+	_surface_style.content_margin_bottom = 3
+	_surface_panel.add_theme_stylebox_override("panel", _surface_style)
+	top_row.add_child(_surface_panel)
+
+	_surface_lbl = Label.new()
+	_surface_lbl.name = "SurfaceLabel"
+	_surface_lbl.text = "ТРАССА"
+	_surface_lbl.add_theme_font_size_override("font_size", 13)
+	_surface_lbl.add_theme_color_override("font_color", Color(0.62, 0.82, 0.96))
+	_surface_panel.add_child(_surface_lbl)
+
+	var armor_row := _make_gauge_row("ArmorGauge", "БРОНЯ", 7.0)
+	_armor_val_lbl = armor_row["val"] as Label
+	_armor_bar = armor_row["bar"] as ProgressBar
+	_armor_fill = armor_row["fill"] as StyleBoxFlat
+	_armor_val_lbl.text = "100/100"
+	_armor_bar.value = 1.0
+	col.add_child(armor_row["root"] as Control)
+
+	var noise_row := _make_gauge_row("NoiseGauge", "ВИБРАЦИЯ", 6.0)
+	_noise_val_lbl = noise_row["val"] as Label
+	_noise_bar = noise_row["bar"] as ProgressBar
+	_noise_fill = noise_row["fill"] as StyleBoxFlat
+	_noise_val_lbl.text = "0 м · ТИХО"
+	_noise_bar.value = 0.05
+	col.add_child(noise_row["root"] as Control)
+
+	var slots_row := HBoxContainer.new()
+	slots_row.name = "ModuleSlotsRow"
+	slots_row.add_theme_constant_override("separation", 8)
+	col.add_child(slots_row)
+
+	var boost_slot := _make_module_tile("BoostSlot", "[Shift] РЫВОК")
+	_boost_slot_panel = boost_slot["panel"] as PanelContainer
+	_boost_slot_style = boost_slot["style"] as StyleBoxFlat
+	_boost_slot_lbl = boost_slot["label"] as Label
+	_boost_slot_bar = boost_slot["bar"] as ProgressBar
+	_boost_slot_fill = boost_slot["fill"] as StyleBoxFlat
+	slots_row.add_child(_boost_slot_panel)
+
+	var decoy_slot := _make_module_tile("DecoySlot", "[G] ПРИМАНКА")
+	_decoy_slot_panel = decoy_slot["panel"] as PanelContainer
+	_decoy_slot_style = decoy_slot["style"] as StyleBoxFlat
+	_decoy_slot_lbl = decoy_slot["label"] as Label
+	_decoy_slot_bar = decoy_slot["bar"] as ProgressBar
+	_decoy_slot_fill = decoy_slot["fill"] as StyleBoxFlat
+	slots_row.add_child(_decoy_slot_panel)
+
+
+func _make_gauge_row(row_name: String, caption: String, bar_height: float) -> Dictionary:
+	var box := VBoxContainer.new()
+	box.name = row_name
+	box.add_theme_constant_override("separation", 2)
+
+	var hdr := HBoxContainer.new()
+	box.add_child(hdr)
+
+	var cap_lbl := Label.new()
+	cap_lbl.text = caption
+	cap_lbl.add_theme_font_size_override("font_size", 11)
+	cap_lbl.add_theme_color_override("font_color", Color(0.72, 0.74, 0.70))
+	hdr.add_child(cap_lbl)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(sp)
+
+	var val_lbl := Label.new()
+	val_lbl.name = row_name + "Value"
+	val_lbl.add_theme_font_size_override("font_size", 12)
+	val_lbl.add_theme_color_override("font_color", Color(0.94, 0.94, 0.90))
+	hdr.add_child(val_lbl)
+
+	var bar := ProgressBar.new()
+	bar.name = row_name + "Bar"
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0.0, bar_height)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.14, 0.16, 0.19, 0.92)
+	bg.set_corner_radius_all(3)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.36, 0.90, 0.56, 0.95)
+	fill.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(bar)
+
+	return {"root": box, "val": val_lbl, "bar": bar, "fill": fill}
+
+
+func _make_module_tile(tile_name: String, initial_txt: String) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.name = tile_name
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.10, 0.12, 0.15, 0.92)
+	st.border_color = Color(0.96, 0.78, 0.34, 0.45)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(5)
+	st.content_margin_left = 8
+	st.content_margin_right = 8
+	st.content_margin_top = 4
+	st.content_margin_bottom = 5
+	panel.add_theme_stylebox_override("panel", st)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 3)
+	panel.add_child(col)
+
+	var lbl := Label.new()
+	lbl.text = initial_txt
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(0.95, 0.94, 0.88))
+	col.add_child(lbl)
+
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 1.0
+	bar.value = 1.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0.0, 4.0)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.16, 0.18, 0.22, 0.92)
+	bg.set_corner_radius_all(2)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(1.0, 0.78, 0.28, 0.95)
+	fill.set_corner_radius_all(2)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fill)
+	col.add_child(bar)
+
+	return {"panel": panel, "style": st, "label": lbl, "bar": bar, "fill": fill}
+
+
+func set_radar(
+	pings: Array,
+	max_range: float,
+	waypoint: Dictionary = {},
+	jam_level: float = 0.0,
+	noise_m: float = 0.0,
+	on_rock: bool = false,
+	decoy_pings: Array = []
+) -> void:
 	if _radar == null:
 		return
 	_radar.visible = not _outro_hud_hidden
 	_radar.pings = pings
+	_radar.decoy_pings = decoy_pings
 	_radar.waypoint = waypoint
 	_radar.max_range = maxf(max_range, 1.0)
+	_radar.noise_m = maxf(noise_m, 0.0)
+	_radar.on_rock = on_rock
 	_radar.jam_level = clampf(jam_level, 0.0, 1.0)
 	_radar.queue_redraw()
 
@@ -1035,22 +1358,61 @@ func set_drive_status(
 	on_track: bool,
 	device: String = "kbm",
 	boost_cd: float = 0.0,
-	boosting: bool = false
+	boosting: bool = false,
+	boost_max_cd: float = 2.5,
+	on_rock: bool = false
 ) -> void:
+	_last_on_rock = on_rock
 	if _corner_hint_label != null:
 		_corner_hint_label.text = "[LB] Карта  ·  [Start] Меню" if device == "gamepad" else "[M] Карта  ·  [Esc] Меню"
 	var kmh := roundi(absf(speed_mps) * 3.6)
 	var gear := "R" if speed_mps < -0.3 else ("D" if speed_mps > 0.3 else "N")
-	var surface := "ТРАССА" if on_track else "ПЕСОК"
-	var boost_key := "[RB]" if device == "gamepad" else "[Shift]"
-	var boost_line := "Рывок: ГОТОВ %s" % boost_key
-	if boosting:
-		boost_line = "Рывок: АКТИВЕН (шум++)"
-	elif boost_cd > 0.05:
-		boost_line = "Рывок: %.1f с" % boost_cd
-	_last_drive_text = "%s · %d км/ч · %s\n%s" % [gear, kmh, surface, boost_line]
-	if _drive_label != null:
-		_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
+	if _gear_lbl != null:
+		_gear_lbl.text = gear
+		var gcol := Color(1.0, 0.44, 0.32) if gear == "R" else (Color(0.45, 0.96, 0.62) if gear == "D" else Color(0.84, 0.86, 0.88))
+		_gear_lbl.add_theme_color_override("font_color", gcol)
+	if _speed_val_lbl != null:
+		_speed_val_lbl.text = "%d" % kmh
+
+	var surf := HudRules.surface_tag(on_track, on_rock)
+	var surf_col := HudRules.surface_color(surf)
+	if _surface_lbl != null:
+		_surface_lbl.text = surf
+		_surface_lbl.add_theme_color_override("font_color", surf_col)
+	if _surface_style != null:
+		_surface_style.border_color = Color(surf_col.r, surf_col.g, surf_col.b, 0.70)
+
+	var boost_key := "RB" if device == "gamepad" else "Shift"
+	var st := HudRules.module_slot_state(boosting, boost_cd, boost_max_cd)
+	var boost_txt := "[%s] ГОТОВ" % boost_key
+	var b_col := Color(1.0, 0.82, 0.32)
+	if bool(st["active"]):
+		boost_txt = "[%s] АКТИВЕН" % boost_key
+		b_col = Color(0.38, 0.96, 0.92)
+	elif not bool(st["ready"]):
+		boost_txt = "[%s] %.1f с" % [boost_key, float(st["cooldown"])]
+		b_col = Color(0.68, 0.72, 0.76)
+	_apply_module_tile(_boost_slot_lbl, _boost_slot_bar, _boost_slot_fill, _boost_slot_style, boost_txt, float(st["fill_ratio"]), b_col)
+
+
+func _apply_module_tile(
+	lbl: Label,
+	bar: ProgressBar,
+	fill_st: StyleBoxFlat,
+	box_st: StyleBoxFlat,
+	text_val: String,
+	fill_ratio: float,
+	col: Color
+) -> void:
+	if lbl != null:
+		lbl.text = text_val
+		lbl.add_theme_color_override("font_color", col)
+	if bar != null:
+		bar.value = fill_ratio
+	if fill_st != null:
+		fill_st.bg_color = Color(col.r, col.g, col.b, 0.95)
+	if box_st != null:
+		box_st.border_color = Color(col.r, col.g, col.b, 0.65 if fill_ratio >= 0.99 else 0.24)
 
 
 func _format_context_prompt(code: String, device: String) -> String:
@@ -1168,17 +1530,44 @@ func set_combat_status(
 	var hp_cur := clampi(roundi(player_hp), 0, roundi(max_hp))
 	var max_hp_i := roundi(max_hp)
 	var has_armor := bool(extra.get("armor_upgrade", false))
-	var armor_tag := " [+БРОНЯ]" if has_armor else ""
-	var armor_str := "%d/%d%s" % [hp_cur, max_hp_i, armor_tag] if max_hp_i > 100 else "%d%%%s" % [clampi(roundi(player_hp), 0, 100), armor_tag]
+	var a_ratio := HudRules.armor_ratio(player_hp, max_hp)
+	var a_col := HudRules.armor_color(a_ratio)
+	if _armor_val_lbl != null:
+		var badge := " · БРОНЯ M4" if has_armor else ""
+		_armor_val_lbl.text = "%d/%d%s" % [hp_cur, max_hp_i, badge]
+		_armor_val_lbl.add_theme_color_override("font_color", Color(0.56, 0.92, 1.0) if has_armor and a_ratio >= 0.60 else a_col)
+	if _armor_bar != null:
+		_armor_bar.value = a_ratio
+	if _armor_fill != null:
+		_armor_fill.bg_color = Color(0.34, 0.86, 0.96, 0.95) if has_armor and a_ratio >= 0.60 else Color(a_col.r, a_col.g, a_col.b, 0.95)
+
 	var campaign_mode := String(extra.get("campaign_mode", CampaignRules.MODE_ACTIVE))
-	var rock_tag := " · СКАЛА" if (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false))) else ""
+	var on_rock := _last_on_rock or (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false)))
+	var n_tier := HudRules.noise_tier(noise_m, on_rock)
+	var n_col := HudRules.noise_color(n_tier)
+	var n_lbl := HudRules.noise_tier_label(n_tier, on_rock)
+	if _noise_val_lbl != null:
+		_noise_val_lbl.text = "0 м · СКАЛА" if on_rock else "%d м · %s" % [roundi(noise_m), n_lbl]
+		_noise_val_lbl.add_theme_color_override("font_color", n_col)
+	if _noise_bar != null:
+		_noise_bar.value = 0.04 if on_rock else maxf(0.04, HudRules.noise_ratio(noise_m, HudRules.RADAR_DEFAULT_RANGE_M))
+	if _noise_fill != null:
+		_noise_fill.bg_color = Color(n_col.r, n_col.g, n_col.b, 0.95)
+
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
+	var decoy_max_cd := float(extra.get("decoy_max_cooldown", WormRules.DECOY_COOLDOWN))
 	var decoy_active := bool(extra.get("decoy_active", false))
 	var decoy_btn := "D↓" if device == "gamepad" else "G"
-	var decoy_txt := "Приманка: АКТИВНА" if decoy_active else ("Приманка: %.0f с" % ceilf(decoy_cd) if decoy_cd > 0.1 else "Приманка [%s]: ГОТОВА" % decoy_btn)
-	_last_vehicle_line = "Броня: %s · Шум: %d м%s\n%s" % [armor_str, roundi(noise_m), rock_tag, decoy_txt]
-	if _drive_label != null:
-		_drive_label.text = _last_drive_text + "\n" + _last_vehicle_line
+	var d_st := HudRules.module_slot_state(decoy_active, decoy_cd, decoy_max_cd)
+	var decoy_txt := "Приманка [%s]" % decoy_btn
+	var d_col := Color(0.28, 0.94, 0.88)
+	if bool(d_st["active"]):
+		decoy_txt = "Приманка: АКТИВНА"
+		d_col = Color(0.24, 1.0, 0.90)
+	elif not bool(d_st["ready"]):
+		decoy_txt = "[%s] %.0f с" % [decoy_btn, ceilf(float(d_st["cooldown"]))]
+		d_col = Color(0.68, 0.72, 0.76)
+	_apply_module_tile(_decoy_slot_lbl, _decoy_slot_bar, _decoy_slot_fill, _decoy_slot_style, decoy_txt, float(d_st["fill_ratio"]), d_col)
 
 	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
 	var mission_no := int(extra.get("mission_no", 1))
