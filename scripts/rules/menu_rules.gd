@@ -134,7 +134,7 @@ func _append_net_entries(entries: Array[Dictionary]) -> void:
 		"kind": "net_host",
 		"mission_no": active_mission_no,
 		"label": "Сетевая охота: создать игру",
-		"subtitle": "Вы — хост, друзья подключаются к вашему адресу (до 4 охотников)",
+		"subtitle": "Вы — хост; с полем Relay — через ваш сервер, без проброса портов",
 	})
 	entries.append({
 		"id": "net_join",

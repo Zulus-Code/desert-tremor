@@ -56,6 +56,7 @@ func setup(track: DesertTrack, turret: Turret, session: NetSession, rig_factory:
 	_turret.worm_damaged.connect(_on_local_worm_damaged)
 	_session.peer_joined.connect(_on_peer_joined)
 	_session.peer_left.connect(_on_peer_left)
+	_session.relay_status.connect(_on_relay_status)
 	for i in CoopRules.MAX_WORM_SLOTS:
 		var vis := WormVisual.new()
 		vis.name = "NetWorm_%d" % i
@@ -193,12 +194,19 @@ func step(dt: float, local: Dictionary) -> Dictionary:
 		"worms_alive": alive,
 		"worms_total": worms.size(),
 		"just_hit": _local_hp < prev_hp - 0.01,
-		"mission_title": "Сетевая охота · охотников: %d/%d" % [_session.roster.size(), CoopRules.MAX_PLAYERS],
+		"mission_title": _title_text(),
 		"objective": _objective_text(),
 		"notice": _notice,
 		"net_status": _status_text(noise),
 		"campaign_mode": CoopRules.MODE_NET_HUNT,
 	}
+
+
+func _title_text() -> String:
+	var title := "Сетевая охота · охотников: %d/%d" % [_session.roster.size(), CoopRules.MAX_PLAYERS]
+	if not _session.public_address.is_empty():
+		title += " · адрес для друзей: %s" % _session.public_address
+	return title
 
 
 func _objective_text() -> String:
@@ -549,6 +557,11 @@ func _on_peer_left(peer_id: int, player_name: String) -> void:
 	_free_remote(peer_id)
 	_poses.erase(peer_id)
 	_lives.erase(peer_id)
+
+
+func _on_relay_status(text: String, _ok: bool) -> void:
+	if active:
+		_post_notice(text)
 
 
 func _on_local_shot(start_pos: Vector3, end_pos: Vector3) -> void:

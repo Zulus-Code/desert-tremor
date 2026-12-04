@@ -46,7 +46,10 @@ pre-commit run --hook-stage pre-push --all-files                              # 
 - `scripts/net_hunt.gd` — co-op free hunt (`NetHunt`): host-authoritative worms/armour/kills, pose streaming, remote buggies
 - `scripts/rules/coop_rules.gd` — pure co-op rules: worm target choice, bite splash, spawns, respawn, packed snapshots, address parsing
 - `scripts/rules/` — pure logic (`lock_rules.gd`) and headless unit tests (`test_combat_rules.gd`)
-- `tools/net_smoke.gd`, `tools/net_smoke.sh` — two-process localhost co-op smoke test (host + client drive, shoot, sync)
+- `scripts/relay_link.gd` — host side of the UDP relay (`RelayLink`): control link + per-friend loopback bridges to the ENet server
+- `scripts/rules/relay_rules.gd` — pure relay wire format, `key@host[:port]` parsing, friends' address
+- `tools/relay/desert_relay.py` — stdlib-only UDP relay for a VPS (+ `test_desert_relay.py`, `desert-relay.service`)
+- `tools/net_smoke.gd`, `tools/net_smoke.sh` — two-process localhost co-op smoke test (host + client drive, shoot, sync; `--relay` routes through the relay)
 - `assets/models/chaborz.glb` — Chaborz M-3 3D model
 - `assets/textures/camo_noise_3d.res` — pre-baked 3D camo noise texture
 
@@ -58,7 +61,8 @@ pre-commit run --hook-stage pre-push --all-files                              # 
 - **RPC paths:** `NetSession` and `NetHunt` must stay direct children of `Main` named `NetSession` / `NetHunt` on every peer.
 - **Protocol:** bump `CoopRules.PROTOCOL_VERSION` whenever an RPC signature or snapshot layout changes; mismatched peers are rejected with a readable reason.
 - **Single-player stays untouched:** in a session `Mission` is idle (`CampaignRules.MODE_MENU`) and `NetHunt` drives worms, HUD and turret targets.
-- **Manual check:** `tools/net_smoke.sh` (host + client on localhost, ~25 s) after touching networking.
+- **Relay:** with a relay spec the host's ENet server binds `127.0.0.1:RelayRules.LOCAL_SERVER_PORT` and `RelayLink` bridges each relayed friend through its own loopback socket. The relay never parses ENet. Its wire format lives twice — `desert_relay.py` and `RelayRules` — keep both and their tests in step.
+- **Manual check:** `tools/net_smoke.sh` and `tools/net_smoke.sh 20 --relay` (host + client on localhost, ~25 s) after touching networking.
 
 ## Hard Contracts
 

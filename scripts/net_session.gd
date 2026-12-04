@@ -7,8 +7,12 @@ signal session_started(is_host: bool, slot: int)
 signal session_ended(reason: String)
 signal peer_joined(peer_id: int, joined_name: String, slot: int)
 signal peer_left(peer_id: int, left_name: String)
+## Relay link news for the host: ok=false while the link is down.
+signal relay_status(text: String, ok: bool)
 
 var local_name := "Охотник"
+## Address friends should type when hosting through the relay ("" when hosting directly).
+var public_address := ""
 var local_slot := -1
 ## peer_id -> {"name": String, "slot": int}
 var roster: Dictionary = {}
@@ -16,6 +20,7 @@ var roster: Dictionary = {}
 const JOIN_TIMEOUT_SEC := 10.0
 
 var _peer: ENetMultiplayerPeer
+var _relay: RelayLink
 var _joining := false
 var _join_wait := 0.0
 
@@ -29,6 +34,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _relay != null:
+		_relay.poll(delta)
 	if not _joining:
 		return
 	_join_wait += delta
@@ -52,15 +59,36 @@ func local_peer_id() -> int:
 	return multiplayer.get_unique_id() if _peer != null else 1
 
 
-func host(port: int, wanted_name: String) -> String:
+## Opens the lobby. `relay_text` is "key@host[:port]" to host through tools/relay, or "" for a direct host.
+func host(port: int, wanted_name: String, relay_text: String = "") -> String:
 	leave("")
+	var spec := RelayRules.parse_spec(relay_text)
+	if not bool(spec["ok"]):
+		return String(spec["error"])
+	var use_relay := bool(spec["enabled"])
 	local_name = CoopRules.sanitize_name(wanted_name, "Хост")
 	_peer = ENetMultiplayerPeer.new()
+	var listen_port := port
+	if use_relay:
+		# Friends arrive through the relay bridge only, so the real server hides on loopback.
+		_peer.set_bind_ip("127.0.0.1")
+		listen_port = RelayRules.LOCAL_SERVER_PORT
 	# One spare ENet slot so a fifth hunter gets a readable "lobby full" instead of a silent timeout.
-	var err := _peer.create_server(port, CoopRules.MAX_PLAYERS)
+	var err := _peer.create_server(listen_port, CoopRules.MAX_PLAYERS)
 	if err != OK:
 		_peer = null
-		return "Не удалось открыть порт %d (ошибка %d)" % [port, err]
+		return "Не удалось открыть порт %d (ошибка %d)" % [listen_port, err]
+	if use_relay:
+		_relay = RelayLink.new()
+		_relay.linked.connect(_on_relay_linked)
+		_relay.failed.connect(_on_relay_failed)
+		_relay.lost.connect(_on_relay_lost)
+		var relay_err := _relay.start(spec, listen_port)
+		if not relay_err.is_empty():
+			_relay = null
+			_peer.close()
+			_peer = null
+			return relay_err
 	multiplayer.multiplayer_peer = _peer
 	local_slot = 0
 	roster = {1: {"name": local_name, "slot": 0}}
@@ -88,6 +116,10 @@ func join(address_text: String, wanted_name: String) -> String:
 ## Drops the connection. A non-empty reason is reported through session_ended.
 func leave(reason: String) -> void:
 	var was_live := _peer != null
+	if _relay != null:
+		_relay.stop()
+		_relay = null
+	public_address = ""
 	if _peer != null:
 		_peer.close()
 	_peer = null
@@ -105,6 +137,19 @@ func player_name(peer_id: int) -> String:
 
 func player_slot(peer_id: int) -> int:
 	return int((roster.get(peer_id, {}) as Dictionary).get("slot", -1))
+
+
+func _on_relay_linked(address_for_friends: String) -> void:
+	public_address = address_for_friends
+	relay_status.emit("Relay на связи — друзьям адрес %s" % address_for_friends, true)
+
+
+func _on_relay_failed(reason: String) -> void:
+	leave(reason)
+
+
+func _on_relay_lost() -> void:
+	relay_status.emit("Связь с relay пропала — пробую восстановить…", false)
 
 
 func _on_peer_connected(_peer_id: int) -> void:

@@ -206,10 +206,11 @@ func _make_detached_rig() -> BuggyRig:
 	return new_rig
 
 
-## `godot --path . -- --host [--name=Max]` or `-- --join=1.2.3.4[:port] [--name=Petya]`.
+## `godot --path . -- --host [--relay=key@vps] [--name=Max]` or `-- --join=1.2.3.4[:port] [--name=Petya]`.
 func _apply_cmdline_net() -> void:
 	var player := ""
 	var join_addr := ""
+	var relay := ""
 	var want_host := false
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--host":
@@ -218,17 +219,21 @@ func _apply_cmdline_net() -> void:
 			join_addr = arg.substr(7)
 		elif arg.begins_with("--name="):
 			player = arg.substr(7)
+		elif arg.begins_with("--relay="):
+			relay = arg.substr(8)
 	if want_host:
-		_net_host(player)
+		_net_host(player, relay)
 	elif not join_addr.is_empty():
 		_net_join(join_addr, player)
 
 
-func _net_host(player: String) -> void:
+func _net_host(player: String, relay: String) -> void:
 	_leave_single_player()
-	var err := net_session.host(CoopRules.DEFAULT_PORT, player)
-	if not err.is_empty() and game_menu != null:
-		game_menu.leave_net(err, true)
+	var err := net_session.host(CoopRules.DEFAULT_PORT, player, relay)
+	if not err.is_empty():
+		print("NetSession not started: ", err)
+		if game_menu != null:
+			game_menu.leave_net(err, true)
 
 
 func _net_join(address: String, player: String) -> void:
@@ -321,7 +326,7 @@ func _on_menu_action(action: Dictionary) -> void:
 		input.suppress_combat_until_release()
 		return
 	if kind == "net_host":
-		_net_host(game_menu.get_player_name())
+		_net_host(game_menu.get_player_name(), game_menu.get_relay_spec())
 		return
 	if kind == "net_join":
 		_net_join(game_menu.get_join_address(), game_menu.get_player_name())
