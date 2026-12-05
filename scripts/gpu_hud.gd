@@ -1442,6 +1442,8 @@ func _mission_progress_detail(
 	extra: Dictionary
 ) -> String:
 	var bomb_state := String(extra.get("bomb_state", ""))
+	if campaign_mode == CoopRules.MODE_NET_HUNT:
+		return "Черви: %d · %s" % [worms_alive, String(extra.get("net_status", ""))]
 	if campaign_mode == CampaignRules.MODE_CLEANUP:
 		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
 		return "Осталось особей: %d/%d" % [worms_alive, c_tot]

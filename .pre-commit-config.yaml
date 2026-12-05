@@ -184,6 +184,35 @@ repos:
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
+      - id: coop-rule-tests
+        name: Headless co-op rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_coop_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: relay-rule-tests
+        name: Headless relay rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_relay_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: relay-server-tests
+        name: Relay server unit tests
+        language: system
+        stages: [pre-commit]
+        files: ^tools/relay/
+        pass_filenames: false
+        entry: python3 -m unittest discover -s tools/relay
       - id: gdlint
         name: GDScript lint (gdtoolkit)
         language: system
@@ -376,3 +405,33 @@ repos:
           bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_hud_rules.gd 2>&1);
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: coop-rule-tests-push
+        name: Headless co-op rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_coop_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: relay-rule-tests-push
+        name: Headless relay rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_relay_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: relay-server-tests-push
+        name: Relay server unit tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: ^tools/relay/
+        pass_filenames: false
+        entry: python3 -m unittest discover -s tools/relay

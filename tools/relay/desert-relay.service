@@ -1,0 +1,27 @@
+# systemd unit for the co-op relay. Install:
+#   sudo install -D -m 0755 desert_relay.py /opt/desert-relay/desert_relay.py
+#   sudo install -m 0644 desert-relay.service /etc/systemd/system/
+#   echo 'DESERT_RELAY_KEY=change-me' | sudo tee /etc/desert-relay.env && sudo chmod 600 /etc/desert-relay.env
+#   sudo systemctl daemon-reload && sudo systemctl enable --now desert-relay
+[Unit]
+Description=Desert Tremor co-op UDP relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/desert-relay.env
+ExecStart=/usr/bin/python3 /opt/desert-relay/desert_relay.py --game-port 24680 --control-port 24681
+Restart=on-failure
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
