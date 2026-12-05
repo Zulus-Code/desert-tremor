@@ -300,6 +300,28 @@ func shows_net_fields() -> bool:
 	return not net_active and subpage == "" and not victory_screen
 
 
+## Main poster backdrop is shown exclusively on boot/main menu, never on in-game pause/victory.
+func is_title_mode() -> bool:
+	return is_open and not has_active_mission and not net_active and not victory_screen
+
+
+## Symbolic surface mode used by GameMenu layout/chrome switching and unit tests.
+func menu_surface_mode() -> String:
+	if not is_open:
+		return "closed"
+	if subpage == "controls":
+		return "controls"
+	if subpage == "earl_shop":
+		return "shop"
+	if subpage == "contract_board":
+		return "board"
+	if victory_screen:
+		return "victory"
+	if is_title_mode():
+		return "title"
+	return "pause"
+
+
 func _append_net_entries(entries: Array[Dictionary]) -> void:
 	if victory_screen:
 		return

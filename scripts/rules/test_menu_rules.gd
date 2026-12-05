@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_campaign_progression_preserves_upgrades()
 	_test_net_hunt_entries()
 	_test_contract_board_navigation_preserves_indices()
+	_test_title_mode_poster_and_surface_transitions()
 	if _fails == 0:
 		print("ALL MENU RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -271,3 +272,23 @@ func _test_contract_board_navigation_preserves_indices() -> void:
 	_check(menu.is_open and menu.subpage == "contract_board", "world trigger opens Contract Board directly")
 	var back_world := menu.activate_entry(5)
 	_check(String(back_world["action"]) == "resume" and not menu.is_open, "Back from world-opened board resumes driving cleanly")
+
+
+func _test_title_mode_poster_and_surface_transitions() -> void:
+	var menu := MenuRules.new()
+	_check(menu.is_title_mode() and menu.menu_surface_mode() == "title", "boot opens directly in title mode with poster active")
+	_check(menu.move_selection(1) == 1 and menu.is_title_mode(), "title navigation stays inside title mode")
+
+	var open_ctrl := menu.activate_selected()
+	_check(String(open_ctrl["action"]) == "subpage" and menu.menu_surface_mode() == "controls" and menu.is_title_mode(), "controls from boot keeps title poster behind subpage")
+	menu.toggle_menu()
+	_check(menu.menu_surface_mode() == "title", "Esc from title controls returns to title screen")
+
+	menu.activate_entry(0)
+	_check(not menu.is_title_mode() and menu.menu_surface_mode() == "closed", "starting game hides title screen cleanly")
+
+	menu.toggle_menu()
+	_check(not menu.is_title_mode() and menu.menu_surface_mode() == "pause", "in-game pause never enables title poster")
+
+	var to_title := menu.activate_entry(4)
+	_check(String(to_title["action"]) == "main_menu" and menu.is_title_mode() and menu.menu_surface_mode() == "title", "Main Menu restores title mode and poster")

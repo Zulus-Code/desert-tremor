@@ -678,8 +678,10 @@ class _RadarWidget extends Control:
 		var font := ThemeDB.fallback_font
 		if font != null:
 			var d_txt := "%d м" % roundi(wp_dist)
-			var tsize := font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
-			draw_string(font, Vector2(center.x - tsize.x * 0.5, size.y - 4.0), d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, wp_col)
+			var tsize := font.get_string_size(d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+			var dy := center.y + radius - 6.0
+			draw_rect(Rect2(center.x - tsize.x * 0.5 - 4.0, dy - 10.0, tsize.x + 8.0, 12.0), Color(0.03, 0.05, 0.05, 0.85))
+			draw_string(font, Vector2(center.x - tsize.x * 0.5, dy), d_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, wp_col)
 
 
 func _ready() -> void:
