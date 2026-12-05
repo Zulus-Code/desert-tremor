@@ -161,13 +161,8 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 			"label": "В главное меню",
 			"subtitle": "Завершить текущий выезд",
 		})
-	entries.append({
-		"id": "quit",
-		"kind": "quit",
-		"mission_no": 0,
-		"label": "Выход из игры",
-		"subtitle": "Закрыть «Дрожь пустыни»",
-	})
+	if not net_active:
+		_append_net_entries(entries)
 
 	if allow_debug and not net_active:
 		for mission_info in get_missions():
@@ -179,8 +174,13 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 				"label": "Миссия %d: %s" % [m_no, String(mission_info["title"])],
 				"subtitle": String(mission_info["subtitle"]),
 			})
-	if not net_active:
-		_append_net_entries(entries)
+	entries.append({
+		"id": "quit",
+		"kind": "quit",
+		"mission_no": 0,
+		"label": "Выход из игры",
+		"subtitle": "Закрыть «Дрожь пустыни»",
+	})
 	return entries
 
 

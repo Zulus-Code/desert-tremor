@@ -27,12 +27,12 @@ func _test_release_menu_hides_debug_missions() -> void:
 	var menu := MenuRules.new()
 	_check(menu.is_open and not menu.dev_mode, "menu starts open with dev_mode disabled by default")
 	var entries := menu.build_entries()
-	_check(entries.size() == 5, "clean title menu has Start Game, Controls, Quit, and 2 network entries (got %d)" % entries.size())
+	_check(entries.size() == 5, "clean title menu has Start Game, Controls, 2 network entries, and Quit (got %d)" % entries.size())
 	_check(String(entries[0]["kind"]) == "start_new", "first title entry starts campaign")
 	_check(String(entries[1]["kind"]) == "controls", "second title entry opens controls")
-	_check(String(entries[2]["kind"]) == "quit", "third title entry quits game")
-	_check(String(entries[3]["kind"]) == "net_host", "fourth title entry hosts network hunt")
-	_check(String(entries[4]["kind"]) == "net_join", "fifth title entry joins network hunt")
+	_check(String(entries[2]["kind"]) == "net_host", "third title entry hosts network hunt")
+	_check(String(entries[3]["kind"]) == "net_join", "fourth title entry joins network hunt")
+	_check(String(entries[4]["kind"]) == "quit", "fifth title entry quits game at the bottom")
 	for e in entries:
 		_check(String(e["kind"]) != "test", "release menu exposes zero debug test entries")
 	_check(MenuRules.get_missions().size() == MenuRules.MISSION_COUNT, "mission catalog matches count")
@@ -60,15 +60,16 @@ func _test_start_and_pause_and_controls_flow() -> void:
 	_check(int(start_res["mission_no"]) == 1 and bool(start_res["reset_upgrades"]), "campaign starts clean at M1")
 	_check(not menu.is_open and menu.has_active_mission, "menu closes on launch")
 
-	# Reopen pause -> Resume, Restart Checkpoint, Start Over, Controls, Main Menu, Quit, Net Host, Net Join.
+	# Reopen pause -> Resume, Restart Checkpoint, Start Over, Controls, Main Menu, Net Host, Net Join, Quit.
 	_check(menu.toggle_menu(), "Esc opens pause menu during gameplay")
 	var paused := menu.build_entries()
 	_check(paused.size() == 8, "pause menu exposes 6 player entries + 2 network entries (got %d)" % paused.size())
 	_check(String(paused[0]["kind"]) == "resume", "Resume is first in pause menu")
 	_check(String(paused[1]["kind"]) == "restart_checkpoint", "Restart Checkpoint available during active campaign")
 	_check(String(paused[4]["kind"]) == "main_menu", "Main Menu exit option available during active campaign")
-	_check(String(paused[6]["kind"]) == "net_host", "Net Host available when not in network session")
-	_check(String(paused[7]["kind"]) == "net_join", "Net Join available when not in network session")
+	_check(String(paused[5]["kind"]) == "net_host", "Net Host available when not in network session")
+	_check(String(paused[6]["kind"]) == "net_join", "Net Join available when not in network session")
+	_check(String(paused[7]["kind"]) == "quit", "Quit is last in pause menu")
 
 	var res_cp := menu.activate_entry(1)
 	_check(String(res_cp["action"]) == "restart_checkpoint" and not menu.is_open, "Restart Checkpoint emits action and unpauses")
@@ -76,7 +77,7 @@ func _test_start_and_pause_and_controls_flow() -> void:
 	menu.toggle_menu()
 	var back_title := menu.activate_entry(4)
 	_check(String(back_title["action"]) == "main_menu" and menu.is_open and not menu.has_active_mission, "Main Menu returns cleanly to title menu")
-	var quit_res := menu.activate_entry(2)
+	var quit_res := menu.activate_entry(4)
 	_check(String(quit_res["action"]) == "quit", "Quit emits quit action")
 
 
