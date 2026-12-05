@@ -51,7 +51,32 @@ func handle_back() -> bool:
 		_rebuild_buttons()
 		_sync_visibility()
 		return true
+	if rules.subpage == "contract_board":
+		_emit_action(rules.activate_entry(maxi(0, rules.build_entries().size() - 1)))
+		return true
 	return false
+
+
+func sync_contract_state(campaign: CampaignRules) -> void:
+	if campaign == null:
+		return
+	rules.set_contract_state(
+		campaign.get_contract_board(),
+		campaign.credits,
+		campaign.contracts_completed,
+		campaign.last_contract_report,
+		campaign.is_contract_mode()
+	)
+	if rules.is_open:
+		_rebuild_buttons()
+
+
+func open_contract_board(campaign: CampaignRules, from_world: bool = false, status_text: String = "") -> void:
+	sync_contract_state(campaign)
+	rules.open_contract_board(from_world)
+	_rebuild_buttons()
+	set_status(status_text)
+	_sync_visibility()
 
 
 func is_open() -> bool:
@@ -337,6 +362,10 @@ func _rebuild_buttons() -> void:
 
 	if rules.subpage == "controls":
 		_buttons_box.add_child(_build_controls_card())
+	elif rules.subpage == "contract_board":
+		_buttons_box.add_child(_build_contract_board_header())
+	if _panel != null:
+		_panel.custom_minimum_size = Vector2(700.0, 0.0) if rules.subpage == "contract_board" else Vector2(620.0, 0.0)
 
 	var entries := rules.build_entries()
 	var added_test_header := false
@@ -433,18 +462,84 @@ func _build_controls_card() -> Control:
 	return card
 
 
-func _entry_label_color(kind: String) -> Color:
-	if kind == "freeroam_explore":
-		return Color(0.45, 0.96, 0.62)
-	if kind == "start_new" or kind == "resume":
-		return Color(1.0, 0.86, 0.48)
-	if kind == "controls":
-		return Color(0.56, 0.88, 1.0)
-	if kind == "net_host" or kind == "net_join" or kind == "net_leave":
-		return Color(0.45, 0.92, 0.90)
-	if kind == "quit":
-		return Color(0.95, 0.56, 0.50)
-	return Color(0.95, 0.94, 0.90)
+func _build_contract_board_header() -> Control:
+	var card := PanelContainer.new()
+	card.name = "ContractBoardHeader"
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.08, 0.11, 0.14, 0.96)
+	st.border_color = Color(0.40, 0.86, 0.84, 0.55)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(8)
+	st.content_margin_left = 16
+	st.content_margin_right = 16
+	st.content_margin_top = 12
+	st.content_margin_bottom = 12
+	card.add_theme_stylebox_override("panel", st)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	card.add_child(col)
+
+	var top_row := HBoxContainer.new()
+	col.add_child(top_row)
+
+	var hdr := Label.new()
+	hdr.text = "ДОСКА ЗАКАЗОВ PSS · ГАРАЖ"
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_theme_font_size_override("font_size", 15)
+	hdr.add_theme_color_override("font_color", Color(0.45, 0.92, 0.90))
+	top_row.add_child(hdr)
+
+	var bank_lbl := Label.new()
+	bank_lbl.name = "ContractCreditsLabel"
+	bank_lbl.text = "Счёт: %d кр.  ·  Закрыто: %d" % [rules.credits, rules.contracts_completed]
+	bank_lbl.add_theme_font_size_override("font_size", 14)
+	bank_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.36))
+	top_row.add_child(bank_lbl)
+
+	if not rules.last_contract_report.is_empty():
+		var rep := rules.last_contract_report
+		var rep_lbl := Label.new()
+		rep_lbl.name = "ContractReportLabel"
+		rep_lbl.text = "Отчёт принят: %s (%s) · +%d кр." % [
+			String(rep.get("title", "Контракт")),
+			String(rep.get("zone_title", "")),
+			int(rep.get("reward", 0)),
+		]
+		rep_lbl.add_theme_font_size_override("font_size", 13)
+		rep_lbl.add_theme_color_override("font_color", Color(0.42, 0.96, 0.56))
+		col.add_child(rep_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "Выберите заказ (сложность: зелёный / жёлтый / красный). Возврат в Гараж PSS закрывает отчёт."
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub_lbl.add_theme_font_size_override("font_size", 12)
+	sub_lbl.add_theme_color_override("font_color", Color(0.80, 0.82, 0.78))
+	col.add_child(sub_lbl)
+	return card
+
+
+func _entry_label_color(kind: String, entry: Dictionary = {}) -> Color:
+	var col := Color(0.95, 0.94, 0.90)
+	if kind == "contract_accept":
+		var diff := String(entry.get("difficulty", ContractRules.DIFF_GREEN))
+		if diff == ContractRules.DIFF_RED:
+			col = Color(1.0, 0.44, 0.34)
+		elif diff == ContractRules.DIFF_YELLOW:
+			col = Color(1.0, 0.84, 0.34)
+		else:
+			col = Color(0.45, 0.96, 0.58)
+	elif kind == "contract_board" or kind == "net_host" or kind == "net_join" or kind == "net_leave":
+		col = Color(0.45, 0.92, 0.90)
+	elif kind == "contract_reroll" or kind == "controls":
+		col = Color(0.56, 0.88, 1.0)
+	elif kind == "freeroam_explore":
+		col = Color(0.45, 0.96, 0.62)
+	elif kind == "start_new" or kind == "resume":
+		col = Color(1.0, 0.86, 0.48)
+	elif kind == "quit":
+		col = Color(0.95, 0.56, 0.50)
+	return col
 
 
 func _create_entry_button(entry: Dictionary, index: int) -> Button:
@@ -475,7 +570,7 @@ func _create_entry_button(entry: Dictionary, index: int) -> Button:
 	main_lbl.text = String(entry["label"])
 	main_lbl.add_theme_font_size_override("font_size", 17)
 	var kind := String(entry["kind"])
-	main_lbl.add_theme_color_override("font_color", _entry_label_color(kind))
+	main_lbl.add_theme_color_override("font_color", _entry_label_color(kind, entry))
 	text_box.add_child(main_lbl)
 
 	var sub_text := String(entry.get("subtitle", ""))

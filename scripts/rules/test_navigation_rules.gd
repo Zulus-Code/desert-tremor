@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_compass_projection_and_clamping()
 	_test_world_to_map_norm()
 	_test_contextual_nav_markers()
+	_test_contract_nav_markers()
 	if _fails == 0:
 		print("ALL NAVIGATION RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -183,3 +184,29 @@ func _test_contextual_nav_markers() -> void:
 		"fwd_xz": Vector2(0.0, -1.0),
 	})
 	_check(peace_nav.is_empty(), "peaceful post-victory freeroam adds no threat markers")
+
+
+func _test_contract_nav_markers() -> void:
+	var transit := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_CONTRACT_TRANSIT,
+		"pos_xz": WorldRules.GARAGE_REPAIR_XZ,
+		"fwd_xz": Vector2(0.0, -1.0),
+		"waypoint": {"active": true, "title": "Разведка", "sector": "Соляные равнины", "world_xz": WorldRules.ZONE_SALT_FLATS_XZ},
+	})
+	_check(transit.size() == 1 and String(transit[0]["id"]) == "contract_zone", "contract transit points to contract zone")
+
+	var recon := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_CONTRACT_ACTIVE,
+		"contract_archetype": ContractRules.ARCH_RECON,
+		"contract_center_xz": WorldRules.ZONE_MINE_XZ,
+		"pos_xz": WorldRules.ZONE_MINE_XZ + Vector2(0.0, 20.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+	})
+	_check(recon.size() == 1 and String(recon[0]["short_label"]) == "СКАН", "active recon points to scan center")
+
+	var ret := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_CONTRACT_RETURN,
+		"pos_xz": WorldRules.ZONE_RANCH_XZ,
+		"fwd_xz": Vector2(0.0, 1.0),
+	})
+	_check(ret.size() == 1 and String(ret[0]["kind"]) == NavigationRules.KIND_RETURN and String(ret[0]["short_label"]) == "ОТЧЁТ", "contract return guides green marker back to PSS Garage")

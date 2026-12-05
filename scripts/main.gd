@@ -129,6 +129,21 @@ func _step_atmosphere(dt: float, in_menu: bool) -> void:
 		in_transit,
 		in_menu
 	)
+	if not in_menu and campaign.is_contract_mode():
+		var c_rules := campaign.active_contract.get("rules", {}) as Dictionary
+		var night_scale := float(c_rules.get("night_ambient_scale", 1.0))
+		var vis_m := float(c_rules.get("visibility_m", 950.0))
+		if night_scale < 0.99:
+			target["ambient_energy"] = float(target["ambient_energy"]) * night_scale
+			target["sun_energy"] = float(target["sun_energy"]) * night_scale
+			target["sun_pitch_deg"] = lerpf(float(target["sun_pitch_deg"]), -8.0, 0.75)
+			target["sky_top"] = (target["sky_top"] as Color).lerp(Color(0.03, 0.05, 0.12), 0.78)
+			target["sky_horizon"] = (target["sky_horizon"] as Color).lerp(Color(0.14, 0.16, 0.24), 0.78)
+			target["fog_color"] = (target["fog_color"] as Color).lerp(Color(0.10, 0.12, 0.18), 0.78)
+		if vis_m < 500.0:
+			target["fog_density"] = maxf(float(target["fog_density"]), 1.8 / maxf(vis_m, 60.0))
+			if vis_m <= 200.0:
+				target["fog_color"] = (target["fog_color"] as Color).lerp(Color(0.76, 0.60, 0.38), 0.55)
 	_atmo_current = WorldRules.smooth_atmosphere(_atmo_current, target, dt)
 	_apply_atmosphere_dict(_atmo_current)
 
@@ -308,56 +323,57 @@ func _build_menu() -> void:
 
 func _on_menu_action(action: Dictionary) -> void:
 	var kind := String(action.get("action", "none"))
-	if kind == "resume":
-		if hud != null:
-			hud.set_menu_mode(false)
-		if mission != null:
-			mission.set_radio_paused(false)
-		input.suppress_combat_until_release()
-		return
-	if kind == "explore_freeroam":
-		_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, -0.35)
-		if turret != null:
-			turret.reset()
-		if hud != null:
-			hud.set_menu_mode(false)
-		if mission != null:
-			mission.set_radio_paused(false)
-		input.suppress_combat_until_release()
-		return
-	if kind == "restart_checkpoint":
-		_restart_from_checkpoint(_is_net_on())
-		if hud != null:
-			hud.set_world_map_open(false)
-			hud.set_menu_mode(false)
-		if mission != null:
-			mission.set_radio_paused(false)
-		input.suppress_combat_until_release()
-		return
-	if kind == "main_menu":
-		_return_to_main_menu()
-		return
-	if kind == "quit":
-		if mission != null:
-			mission.cleanup()
-		get_tree().quit()
-		return
-	if kind == "net_host":
-		_net_host(game_menu.get_player_name(), game_menu.get_relay_spec())
-		return
-	if kind == "net_join":
-		_net_join(game_menu.get_join_address(), game_menu.get_player_name())
-		return
-	if kind == "net_leave":
-		net_session.leave("")
-		_end_net_view("Вы покинули сетевую охоту", false)
-		return
-	if kind == "start_mission":
-		_start_mission(
-			int(action.get("mission_no", 1)),
-			bool(action.get("reset_upgrades", true)),
-			String(action.get("mode", "debug"))
-		)
+	match kind:
+		"resume":
+			if hud != null:
+				hud.set_menu_mode(false)
+			if mission != null:
+				mission.set_radio_paused(false)
+			input.suppress_combat_until_release()
+		"reroll_contracts":
+			campaign.reroll_contract_board()
+			if game_menu != null:
+				game_menu.sync_contract_state(campaign)
+		"start_contract":
+			_start_contract(action.get("contract", {}) as Dictionary)
+		"explore_freeroam":
+			_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, -0.35)
+			if turret != null:
+				turret.reset()
+			if game_menu != null:
+				game_menu.sync_contract_state(campaign)
+			if hud != null:
+				hud.set_menu_mode(false)
+			if mission != null:
+				mission.set_radio_paused(false)
+			input.suppress_combat_until_release()
+		"restart_checkpoint":
+			_restart_from_checkpoint(_is_net_on())
+			if hud != null:
+				hud.set_world_map_open(false)
+				hud.set_menu_mode(false)
+			if mission != null:
+				mission.set_radio_paused(false)
+			input.suppress_combat_until_release()
+		"main_menu":
+			_return_to_main_menu()
+		"quit":
+			if mission != null:
+				mission.cleanup()
+			get_tree().quit()
+		"net_host":
+			_net_host(game_menu.get_player_name(), game_menu.get_relay_spec())
+		"net_join":
+			_net_join(game_menu.get_join_address(), game_menu.get_player_name())
+		"net_leave":
+			net_session.leave("")
+			_end_net_view("Вы покинули сетевую охоту", false)
+		"start_mission":
+			_start_mission(
+				int(action.get("mission_no", 1)),
+				bool(action.get("reset_upgrades", true)),
+				String(action.get("mode", "debug"))
+			)
 
 
 func _return_to_main_menu() -> void:
@@ -417,6 +433,24 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 
 	if game_menu != null:
 		game_menu.mark_mission_started(_active_mission_no, reset_upgrades)
+		game_menu.sync_contract_state(campaign)
+	input.suppress_combat_until_release()
+
+
+func _start_contract(contract: Dictionary) -> void:
+	var cfg := campaign.start_contract(contract)
+	_place_buggy_at(cfg["spawn_pos"] as Vector2, float(cfg["spawn_yaw"]))
+	if turret != null:
+		turret.reset()
+	if hud != null:
+		hud.set_world_map_open(false)
+		hud.set_menu_mode(false)
+	if mission != null:
+		mission.start_contract_transit(track, self, campaign, contract)
+		mission.set_radio_paused(false)
+	if game_menu != null:
+		game_menu.sync_contract_state(campaign)
+		game_menu.close_menu()
 	input.suppress_combat_until_release()
 
 
@@ -477,6 +511,7 @@ func _process(delta: float) -> void:
 			hud.set_world_map_open(false)
 			input.suppress_combat_until_release()
 			return
+		game_menu.sync_contract_state(campaign)
 		var now_open := game_menu.toggle_menu(_menu_status_text())
 		if hud != null:
 			hud.set_menu_mode(now_open)
@@ -507,6 +542,23 @@ func _process(delta: float) -> void:
 
 	if input.restart_pressed:
 		_restart_from_checkpoint(net_on)
+		return
+
+	if (
+		not net_on
+		and input.use_pressed
+		and game_menu != null
+		and not campaign.is_contract_mode()
+		and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT)
+		and WorldRules.is_in_garage_pad(Vector2(_pos.x, _pos.z))
+	):
+		if hud != null:
+			hud.set_world_map_open(false)
+			hud.set_menu_mode(true)
+		if mission != null:
+			mission.set_radio_paused(true)
+		game_menu.open_contract_board(campaign, true)
+		input.suppress_combat_until_release()
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
@@ -588,6 +640,8 @@ func _process(delta: float) -> void:
 				hud.set_menu_mode(true)
 			game_menu.open_victory("🏆 ДОЛИНА ПЕРФЕКШН ЗАЧИЩЕНА НА 100%!\nМатка и кладка уничтожены, беглые особи добиты (3/3).")
 			return
+		if bool(mission_info.get("reported_contract", false)) and game_menu != null:
+			game_menu.sync_contract_state(campaign)
 		if bool(mission_info.get("just_exploded", false)):
 			_cam_shake = 0.55
 		elif bool(mission_info.get("just_hit", false)):
@@ -762,6 +816,9 @@ func _update_driving(dt: float, on_track: bool) -> void:
 	_steer_deg = DrivingRules.step_steer_angle(_steer_deg, steer_input, _speed, dt)
 
 	var max_fwd := MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND
+	if not _is_net_on() and campaign.is_contract_mode():
+		var c_rules := campaign.active_contract.get("rules", {}) as Dictionary
+		max_fwd *= float(c_rules.get("storm_drag_mult", 1.0))
 	var boosting := _boost_active > 0.0
 	var prev_speed := _speed
 	if throttle > 0.02:

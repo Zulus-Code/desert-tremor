@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_out_of_order_zone_is_ignored()
 	_test_garage_repair_and_checkpoint_restart()
 	_test_debug_launch_keeps_teleport_and_history()
+	_test_contract_lifecycle_transit_active_return_report()
 	if _fails == 0:
 		print("ALL CAMPAIGN RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -127,3 +128,34 @@ func _test_debug_launch_keeps_teleport_and_history() -> void:
 	_check(bool(dbg["teleport"]) and c.mode == CampaignRules.MODE_ACTIVE, "debug menu launch keeps intentional teleport")
 	_check(c.target_mission_no == 4 and bool(c.completed_zones.get(1, false)) and bool(c.completed_zones.get(2, false)) and bool(c.completed_zones.get(3, false)), "debug M4 marks M1-M3 complete for world consistency")
 	_check(not c.has_armor_upgrade(), "debug M4 starts without M4 armor reward until finished")
+
+
+func _test_contract_lifecycle_transit_active_return_report() -> void:
+	var c := CampaignRules.new()
+	var start_seed := c.board_seed
+	var board := c.get_contract_board()
+	_check(board.size() == 3, "campaign board generates 3 contracts")
+	var picked := board[1]
+	var reward := int(picked["reward"])
+	var center := picked["center_xz"] as Vector2
+
+	var sc := c.start_contract(picked)
+	_check(c.mode == CampaignRules.MODE_CONTRACT_TRANSIT and c.is_contract_mode(), "start_contract enters contract transit mode")
+	_check((sc["spawn_pos"] as Vector2).is_equal_approx(WorldRules.GARAGE_REPAIR_XZ), "contract departure spawns at PSS Garage")
+
+	var wp_out := c.get_transit_waypoint(WorldRules.GARAGE_REPAIR_XZ, Vector2(0.0, -1.0))
+	_check(bool(wp_out["active"]) and (wp_out["world_xz"] as Vector2).is_equal_approx(center), "transit waypoint points to contract zone center")
+
+	var s_enter := c.step_position(center, 100.0)
+	_check(bool(s_enter["activated_contract"]) and c.mode == CampaignRules.MODE_CONTRACT_ACTIVE, "entering contract zone activates encounter")
+
+	var obj_done := c.complete_contract_objective()
+	_check(int(obj_done["reward"]) == reward and c.mode == CampaignRules.MODE_CONTRACT_RETURN, "completing contract transitions to garage return")
+	var wp_back := c.get_transit_waypoint(center, Vector2(0.0, 1.0))
+	_check(bool(wp_back["active"]) and (wp_back["world_xz"] as Vector2).is_equal_approx(WorldRules.GARAGE_REPAIR_XZ), "return waypoint guides back to PSS Garage")
+
+	var s_rep := c.step_position(WorldRules.GARAGE_REPAIR_XZ, 75.0, 100.0)
+	var rep := s_rep["reported_contract"] as Dictionary
+	_check(int(rep.get("reward", 0)) == reward and c.credits == reward, "reporting at PSS Garage credits exact contract reward")
+	_check(c.contracts_completed == 1 and c.board_seed == start_seed + 1, "report advances board seed and completed counter")
+	_check(c.mode == CampaignRules.MODE_FREEROAM and c.active_contract.is_empty(), "reporting cleanly returns player to garage freeroam")

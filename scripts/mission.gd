@@ -195,6 +195,18 @@ var _outro_timer := 0.0
 var _just_won_pending := false
 var _victory_ready := false
 
+var _contract_root: Node3D
+var _contract_site: Dictionary = {}
+var _contract_center_pos := Vector3.ZERO
+var _contract_approach_xz := Vector2.ZERO
+var _contract_bomb: Dictionary = BombRules.make_bomb()
+var _contract_recon_progress := 0.0
+var _contract_defense_timer := 0.0
+var _contract_station_hp := StationRules.STATION_HP
+var _contract_too_loud := false
+var _contract_notice_toast := ""
+const CONTRACT_ZONE_ID := 100
+
 
 func start_world_campaign(
 	track: DesertTrack,
@@ -258,6 +270,110 @@ func ensure_zone_built(zone_no: int, campaign: CampaignRules) -> void:
 			_apply_zone_scar(zone_no)
 
 
+func start_contract_transit(
+	track: DesertTrack,
+	world_parent: Node3D,
+	campaign: CampaignRules,
+	contract: Dictionary
+) -> void:
+	if _zones_container == null:
+		cleanup()
+		_init_shared_roots(track, world_parent)
+	else:
+		_clear_contract_zone()
+		_clear_radio_state()
+	player_hp = _max_hp(campaign)
+	failed = false
+	completed = false
+	active = false
+	_mission_no = 0
+	_hide_all_worms()
+	worms.clear()
+
+	_contract_root = Node3D.new()
+	_contract_root.name = "ContractZone"
+	_zones_container.add_child(_contract_root)
+
+	var arch := String(contract.get("archetype", ContractRules.ARCH_CLEAR))
+	var center_xz := contract.get("center_xz", WorldRules.ZONE_RANCH_XZ) as Vector2
+	var sp_cfg := contract.get("site_params", {}) as Dictionary
+	_contract_approach_xz = sp_cfg.get("approach_xz", center_xz + Vector2(0.0, 44.0)) as Vector2
+	_contract_center_pos = Vector3(center_xz.x, _sample_y(center_xz.x, center_xz.y), center_xz.y)
+	_contract_site = build_contract_site(arch, center_xz, _contract_root, CONTRACT_ZONE_ID)
+	var b_ring := _contract_site.get("bomb_zone_ring", null) as MeshInstance3D
+	if b_ring != null:
+		b_ring.visible = true
+	var r_ring := _contract_site.get("report_ring", null) as MeshInstance3D
+	if r_ring != null:
+		r_ring.visible = false
+	_contract_bomb = BombRules.make_bomb()
+	_bomb_progress = 0.0
+	_bomb_fuse_remaining = 0.0
+	_contract_recon_progress = 0.0
+	_contract_defense_timer = ContractRules.DEFENSE_HOLD_SEC
+	_contract_station_hp = StationRules.STATION_HP
+	_contract_too_loud = false
+	_contract_notice_toast = ""
+	var ztitle := String(contract.get("zone_title", ""))
+	var atitle := String(contract.get("archetype_title", "Контракт"))
+	var reward := int(contract.get("reward", 0))
+	_queue_radio_entry("rhonda", "Заказ принят: %s (%s). Награда %d кр. Выезжай по маяку." % [atitle, ztitle, reward], RADIO_LINE_DURATION)
+
+
+func _clear_contract_zone() -> void:
+	if _contract_root != null and is_instance_valid(_contract_root):
+		var parent := _contract_root.get_parent()
+		if parent != null:
+			parent.remove_child(_contract_root)
+		_contract_root.queue_free()
+	_contract_root = null
+	_contract_site.clear()
+	_contract_bomb = BombRules.make_bomb()
+	_contract_recon_progress = 0.0
+	_contract_defense_timer = 0.0
+	_contract_station_hp = StationRules.STATION_HP
+	_contract_too_loud = false
+	if _track != null:
+		_track.clear_zone_obstacles(CONTRACT_ZONE_ID)
+
+
+func _activate_contract(campaign: CampaignRules) -> void:
+	if campaign == null or campaign.active_contract.is_empty():
+		return
+	var c := campaign.active_contract
+	var arch := String(c.get("archetype", ContractRules.ARCH_CLEAR))
+	var rules := c.get("rules", {}) as Dictionary
+	var center_xz := c.get("center_xz", Vector2.ZERO) as Vector2
+	active = true
+	completed = false
+	failed = false
+	_acid_spits.clear()
+	_acid_pools.clear()
+	_sync_m4_acid_fx()
+	_contract_bomb = BombRules.make_bomb()
+	_bomb_progress = 0.0
+	_bomb_fuse_remaining = 0.0
+	_contract_recon_progress = 0.0
+	_contract_defense_timer = ContractRules.DEFENSE_HOLD_SEC
+	_contract_station_hp = StationRules.STATION_HP
+	_contract_too_loud = false
+	var wlist := build_contract_worms(
+		center_xz,
+		int(rules.get("worm_count", 3)),
+		float(rules.get("spitter_share", 0.25)),
+		float(rules.get("worm_hp_mult", 1.0)),
+		int(rules.get("elite_count", 0))
+	)
+	_spawn_worm_batch(wlist)
+	var b_ring := _contract_bomb_ring()
+	if b_ring != null:
+		b_ring.visible = (arch == ContractRules.ARCH_BOMB or arch == ContractRules.ARCH_NEST)
+	var b_mesh := _contract_site.get("bomb_mesh", null) as MeshInstance3D
+	if b_mesh != null:
+		b_mesh.visible = false
+	_queue_radio_entry("val", "%s · зона на связи! %s" % [String(c.get("zone_short", "Сектор")), String(c.get("objective_hint", ""))], RADIO_LINE_DURATION)
+
+
 func activate_zone(mission_no: int, campaign: CampaignRules) -> void:
 	ensure_zone_built(mission_no, campaign)
 	_mission_no = mission_no
@@ -275,6 +391,8 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_outro_timer = 0.0
 	_just_won_pending = false
 	_victory_ready = false
+	_clear_contract_zone()
+	_contract_notice_toast = ""
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
 	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
 	_clear_radio_state()
@@ -289,6 +407,11 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
 		_hide_all_worms()
 		worms.clear()
+		return
+	if campaign != null and campaign.is_contract_mode():
+		if _contract_root == null and _zones_container != null:
+			start_contract_transit(_track, _world_parent, campaign, campaign.active_contract)
+		_activate_contract(campaign)
 		return
 	if active:
 		ensure_zone_built(_mission_no, campaign)
@@ -484,6 +607,8 @@ func cleanup() -> void:
 	_outro_timer = 0.0
 	_just_won_pending = false
 	_victory_ready = false
+	_clear_contract_zone()
+	_contract_notice_toast = ""
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -521,7 +646,24 @@ func update(
 		var act_no := int(step_events.get("activated_mission", 0))
 		if act_no > 0:
 			activate_zone(act_no, campaign)
-		if bool(step_events.get("garage_repaired", false)):
+		if bool(step_events.get("activated_contract", false)):
+			_activate_contract(campaign)
+		var rep := step_events.get("reported_contract", {}) as Dictionary
+		if not rep.is_empty():
+			player_hp = _max_hp(campaign)
+			_decoy_cooldown = 0.0
+			active = false
+			completed = false
+			_hide_all_worms()
+			worms.clear()
+			_clear_contract_zone()
+			var r_val := int(rep.get("reward", 0))
+			var tot := int(rep.get("credits_total", 0))
+			_contract_notice_toast = "Контракт закрыт: +%d кр. (счёт: %d кр.)" % [r_val, tot]
+			_queue_radio_entry("earl", "Отчёт принят, Барсук! +%d кр., на счёте %d кр. На доске новые заказы ([E])." % [r_val, tot], RADIO_LINE_DURATION)
+			if input != null:
+				input.rumble(0.22, 0.42, 0.18)
+		elif bool(step_events.get("garage_repaired", false)):
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
 			_queue_dialog_beat("garage_repair", RADIO_LINE_DURATION)
@@ -537,7 +679,11 @@ func update(
 	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
 	_sync_turret_targets_in()
 
+	var is_contract := campaign != null and campaign.is_contract_mode()
+	var c_rules := campaign.active_contract.get("rules", {}) as Dictionary if is_contract else {}
 	var noise := WormRules.noise_radius(speed, boosting) * WorldRules.tunnel_noise_multiplier(buggy_pos.x, buggy_pos.z)
+	if is_contract:
+		noise *= float(c_rules.get("noise_mult", 1.0))
 	var bump_positions: Dictionary = {}
 	var just_hit := false
 	var just_exploded := false
@@ -545,7 +691,13 @@ func update(
 	_snapshot_worm_positions()
 
 	var cleanup_combat := not _outro_active and campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP
-	if active and not failed:
+	if active and is_contract and not failed:
+		var spd_mult := float(c_rules.get("worm_speed_mult", 1.0))
+		just_hit = _step_contract_worms(delta * spd_mult, buggy_pos, speed, boosting, noise, c_rules, input, campaign)
+		if not _acid_spits.is_empty() or not _acid_pools.is_empty():
+			if _step_m4_acid(delta, buggy_pos, input, campaign):
+				just_hit = true
+	elif active and not failed:
 		if _mission_no == 6:
 			just_hit = _step_mission6_combat(delta, buggy_pos, speed, boosting, noise, input, campaign)
 		elif _mission_no == 3:
@@ -569,6 +721,11 @@ func update(
 	var alive_count := _count_alive_worms()
 	if cleanup_combat and not failed:
 		_step_finale_cleanup(alive_count, campaign, input)
+	elif active and is_contract and not failed:
+		var c_res := _step_contract_active(delta, buggy_pos, speed, noise, alive_count, input, campaign)
+		just_exploded = bool(c_res.get("exploded", false))
+		if bool(c_res.get("blast_hit", false)):
+			just_hit = true
 	elif active:
 		if _mission_no == 6:
 			var m6_res := _step_mission6_bomb(delta, buggy_pos, speed, input, campaign)
@@ -597,9 +754,12 @@ func update(
 			just_completed_no = _mission_no
 			_on_campaign_mission_finished(just_completed_no, campaign)
 
-	var jam := MineRules.jam_level(_m5_generator) if (active and _mission_no == 5) else 0.0
-	var eff_radar_range := MineRules.active_radar_range(jam, RADAR_MAX_RANGE)
-	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, RADAR_MAX_RANGE)
+	var jam := MineRules.jam_level(_m5_generator) if (active and not is_contract and _mission_no == 5) else 0.0
+	var base_radar_range := float(c_rules.get("radar_range_m", RADAR_MAX_RANGE)) if is_contract else RADAR_MAX_RANGE
+	if is_contract:
+		jam = clampf(float(c_rules.get("jam_level", 0.0)), 0.0, 1.0)
+	var eff_radar_range := MineRules.active_radar_range(jam, base_radar_range)
+	var pings := WormRules.radar_pings(worms, buggy_pos, buggy_fwd, base_radar_range)
 	_attach_ping_headings(pings, buggy_fwd)
 	pings = MineRules.apply_radar_jam(pings, jam, _elapsed)
 	var buggy_pos2 := Vector2(buggy_pos.x, buggy_pos.z)
@@ -610,7 +770,7 @@ func update(
 	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
 	var m5_done := (campaign != null and campaign.has_geotec_upgrade()) or (_mission_no == 5 and completed)
 	max_hp = _max_hp(campaign)
-	var bomb_st := _m4_bomb_state_hud if _mission_no == 4 else String((_m6_bomb if _mission_no == 6 else _bomb).get("state", BombRules.STATE_IDLE))
+	var bomb_st := _m4_bomb_state_hud if (not is_contract and _mission_no == 4) else String((_contract_bomb if is_contract else (_m6_bomb if _mission_no == 6 else _bomb)).get("state", BombRules.STATE_IDLE))
 	var nav_payload := _build_navigation_payload(buggy_pos2, buggy_fwd2, alive_count, bomb_st, max_hp, m4_done, waypoint, campaign)
 	var objective_str := _current_objective(alive_count, buggy_pos, campaign, waypoint)
 	var turret_targets := _build_turret_targets(bump_positions)
@@ -689,6 +849,16 @@ func update(
 		"cleanup_remaining": campaign.cleanup_remaining if campaign != null else 0,
 		"cleanup_total": CampaignRules.CLEANUP_TOTAL,
 		"campaign_won": campaign != null and campaign.campaign_won,
+		"credits": campaign.credits if campaign != null else 0,
+		"contracts_completed": campaign.contracts_completed if campaign != null else 0,
+		"contract_archetype": String(campaign.active_contract.get("archetype", "")) if is_contract else "",
+		"contract_recon_progress": _contract_recon_progress,
+		"contract_defense_remaining": _contract_defense_timer,
+		"contract_station_hp": _contract_station_hp,
+		"contract_too_loud": _contract_too_loud,
+		"contract_reward": int(campaign.active_contract.get("reward", 0)) if is_contract else 0,
+		"last_contract_report": campaign.last_contract_report if campaign != null else {},
+		"reported_contract": not (step_events.get("reported_contract", {}) as Dictionary).is_empty(),
 		"context_prompt": _context_prompt_code(buggy_pos, speed, bomb_st, campaign),
 	}
 
@@ -699,16 +869,30 @@ func _context_prompt_code(
 	bomb_st: String,
 	campaign: CampaignRules
 ) -> String:
+	var code := ""
 	if _outro_active:
-		return "skip_outro"
-	if failed:
-		return "restart"
-	if bomb_st == BombRules.STATE_PLACING:
-		return "placing_bomb"
-	if _is_in_unplanted_bomb_zone(buggy_pos):
+		code = "skip_outro"
+	elif failed:
+		code = "restart"
+	elif bomb_st == BombRules.STATE_PLACING:
+		code = "placing_bomb"
+	elif campaign != null and campaign.mode == CampaignRules.MODE_CONTRACT_ACTIVE:
+		code = _contract_context_prompt_code(buggy_pos, speed, campaign)
+	elif _is_in_unplanted_bomb_zone(buggy_pos):
+		code = "stop_to_plant" if absf(speed) > BombRules.SAFE_SPEED else "place_bomb"
+	elif campaign != null and not campaign.is_contract_mode() and WorldRules.is_in_garage_pad(Vector2(buggy_pos.x, buggy_pos.z)) and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT):
+		code = "open_contract_board"
+	elif campaign != null and (campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CONTRACT_TRANSIT or campaign.mode == CampaignRules.MODE_CONTRACT_RETURN):
+		code = "transit_route"
+	return code
+
+
+func _contract_context_prompt_code(buggy_pos: Vector3, speed: float, campaign: CampaignRules) -> String:
+	var arch := String(campaign.active_contract.get("archetype", ""))
+	if arch == ContractRules.ARCH_RECON and _xz_distance(buggy_pos, _contract_center_pos) <= ContractRules.RECON_SCAN_RADIUS:
+		return "recon_too_loud" if _contract_too_loud else "scan_recon"
+	if (arch == ContractRules.ARCH_BOMB or arch == ContractRules.ARCH_NEST) and String(_contract_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _contract_center_pos) <= BombRules.ZONE_RADIUS:
 		return "stop_to_plant" if absf(speed) > BombRules.SAFE_SPEED else "place_bomb"
-	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
-		return "transit_route"
 	return ""
 
 
@@ -787,6 +971,8 @@ func _build_navigation_payload(
 			})
 	var door_xz := Vector2(_station_door_pos.x, _station_door_pos.z)
 	var outside := _mission_no == 3 and active and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
+	var c_arch := String(campaign.active_contract.get("archetype", "")) if (campaign != null and campaign.is_contract_mode()) else ""
+	var c_center := campaign.active_contract.get("center_xz", Vector2.ZERO) as Vector2 if (campaign != null and campaign.is_contract_mode()) else Vector2.ZERO
 	var markers := NavigationRules.build_nav_markers({
 		"mode": camp_mode,
 		"mission_no": _mission_no,
@@ -810,6 +996,9 @@ func _build_navigation_payload(
 		"m6_stage": _m6_stage,
 		"cleanup_targets": cleanup_targets,
 		"waypoint": waypoint,
+		"contract_archetype": c_arch,
+		"contract_center_xz": c_center,
+		"contract_approach_xz": _contract_approach_xz,
 	})
 	return {
 		"nav_markers": markers,
@@ -891,9 +1080,11 @@ func _update_hub_and_scars_visuals(campaign: CampaignRules) -> void:
 	if _garage_ring != null:
 		var show_repair := (
 			campaign != null
-			and (campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_FREEROAM)
-			and campaign.garage_repair_ready
-			and player_hp < max_hp - 0.1
+			and (
+				campaign.mode == CampaignRules.MODE_CONTRACT_RETURN
+				or campaign.mode == CampaignRules.MODE_FREEROAM
+				or (campaign.mode == CampaignRules.MODE_TRANSIT and campaign.garage_repair_ready and player_hp < max_hp - 0.1)
+			)
 		)
 		_garage_ring.visible = show_repair
 		if show_repair:
@@ -1578,6 +1769,8 @@ func _reset_mission6() -> void:
 	_outro_timer = 0.0
 	_just_won_pending = false
 	_victory_ready = false
+	_clear_contract_zone()
+	_contract_notice_toast = ""
 
 	if _m6_nest_mesh != null:
 		_m6_nest_mesh.visible = true
@@ -1604,7 +1797,21 @@ func _reset_mission6() -> void:
 	_queue_dialog_beat("m6_start", RADIO_LINE_DURATION)
 
 
+func _ensure_visual_pool(needed: int) -> void:
+	if _worms_root == null:
+		return
+	while _visuals.size() < needed:
+		var idx := _visuals.size()
+		var vis := WormVisual.new()
+		vis.name = "WormVisual_%d" % idx
+		vis.set_terrain(_track)
+		vis.visible = false
+		_worms_root.add_child(vis)
+		_visuals.append(vis)
+
+
 func _spawn_worm_batch(list: Array[Dictionary]) -> void:
+	_ensure_visual_pool(list.size())
 	worms.clear()
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
@@ -2099,37 +2306,70 @@ func _step_mission2(
 	input: InputController,
 	campaign: CampaignRules = null
 ) -> Dictionary:
-	if _bomb_zone_ring != null and _bomb_zone_ring.visible:
+	var res := _step_single_bomb_site(
+		_bomb,
+		_cave_zone_pos,
+		_bomb_zone_ring,
+		_bomb_mesh,
+		_bomb_mat,
+		delta,
+		buggy_pos,
+		speed,
+		input,
+		campaign
+	)
+	if bool(res.get("exploded", false)):
+		_trigger_m2_explosion()
+		if not failed:
+			completed = true
+			if input != null and not bool(res.get("blast_hit", false)):
+				input.rumble(0.35, 0.65, 0.30)
+	return res
+
+
+func _step_single_bomb_site(
+	bomb_dict: Dictionary,
+	target_pos: Vector3,
+	zone_ring: MeshInstance3D,
+	bomb_mesh: MeshInstance3D,
+	bomb_mat: StandardMaterial3D,
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	input: InputController,
+	campaign: CampaignRules
+) -> Dictionary:
+	if zone_ring != null and zone_ring.visible:
 		var pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
-		_bomb_zone_ring.scale = Vector3(pulse, 1.0, pulse)
+		zone_ring.scale = Vector3(pulse, 1.0, pulse)
 
 	if not active or failed or completed:
 		return {"exploded": false, "blast_hit": false}
 
-	var state := String(_bomb.get("state", BombRules.STATE_IDLE))
+	var state := String(bomb_dict.get("state", BombRules.STATE_IDLE))
 	if state == BombRules.STATE_IDLE:
 		_bomb_progress = 0.0
 		_bomb_fuse_remaining = 0.0
 		if input != null and input.use_held:
-			if BombRules.start_place(_bomb, buggy_pos, _cave_zone_pos, absf(speed)):
+			if BombRules.start_place(bomb_dict, buggy_pos, target_pos, absf(speed)):
 				input.rumble(0.15, 0.22, 0.08)
 		return {"exploded": false, "blast_hit": false}
 
 	if state == BombRules.STATE_PLACING:
 		if input == null or not input.use_held:
-			BombRules.cancel_place(_bomb)
+			BombRules.cancel_place(bomb_dict)
 			_bomb_progress = 0.0
 			return {"exploded": false, "blast_hit": false}
 
-		var place_res := BombRules.step_place(_bomb, buggy_pos, _cave_zone_pos, delta, absf(speed))
+		var place_res := BombRules.step_place(bomb_dict, buggy_pos, target_pos, delta, absf(speed))
 		var status := String(place_res.get("status", BombRules.STATUS_CANCELLED))
 		if status == BombRules.STATUS_ARMED:
 			_bomb_progress = 1.0
 			_bomb_fuse_remaining = BombRules.FUSE_SEC
-			if _bomb_zone_ring != null:
-				_bomb_zone_ring.visible = false
-			if _bomb_mesh != null:
-				_bomb_mesh.visible = true
+			if zone_ring != null:
+				zone_ring.visible = false
+			if bomb_mesh != null:
+				bomb_mesh.visible = true
 			if input != null:
 				input.rumble(0.32, 0.55, 0.18)
 		elif status == BombRules.STATUS_CANCELLED:
@@ -2139,26 +2379,155 @@ func _step_mission2(
 		return {"exploded": false, "blast_hit": false}
 
 	if state == BombRules.STATE_ARMED:
-		var fuse_res := BombRules.step_fuse(_bomb, delta)
+		var fuse_res := BombRules.step_fuse(bomb_dict, delta)
 		_bomb_fuse_remaining = float(fuse_res.get("remaining", 0.0))
-		if _bomb_mat != null:
+		if bomb_mat != null:
 			var blink := 0.5 + 0.5 * sin(_elapsed * 14.0)
-			_bomb_mat.emission_energy_multiplier = lerpf(1.2, 4.2, blink)
+			bomb_mat.emission_energy_multiplier = lerpf(1.2, 4.2, blink)
 		if bool(fuse_res.get("exploded", false)):
-			_trigger_m2_explosion()
-			var blast_dmg := BombRules.blast_damage(buggy_pos, _cave_zone_pos)
+			var blast_dmg := BombRules.blast_damage(buggy_pos, target_pos)
 			var blast_hit := blast_dmg > 0.0
 			if blast_hit:
 				_apply_player_damage(blast_dmg, campaign, input)
 				if input != null:
 					input.rumble(0.85, 1.0, 0.45)
-			if not failed:
-				completed = true
-				if input != null and not blast_hit:
-					input.rumble(0.35, 0.65, 0.30)
 			return {"exploded": true, "blast_hit": blast_hit}
 
 	return {"exploded": false, "blast_hit": false}
+
+
+func _contract_bomb_ring() -> MeshInstance3D:
+	if _contract_site.has("ring"):
+		return _contract_site["ring"] as MeshInstance3D
+	return _contract_site.get("bomb_zone_ring", null) as MeshInstance3D
+
+
+func _step_contract_worms(
+	step_dt: float,
+	buggy_pos: Vector3,
+	speed: float,
+	boosting: bool,
+	noise: float,
+	c_rules: Dictionary,
+	input: InputController,
+	campaign: CampaignRules
+) -> bool:
+	var just_hit := false
+	var noise_limit := float(c_rules.get("noise_limit_m", 0.0))
+	_contract_too_loud = noise_limit > 0.0 and noise > noise_limit
+	var arch := String(campaign.active_contract.get("archetype", "")) if campaign != null else ""
+	var focus_target := _contract_center_pos if arch == ContractRules.ARCH_DEFENSE else buggy_pos
+	var player_state := {
+		"pos": focus_target if arch == ContractRules.ARCH_DEFENSE else buggy_pos,
+		"speed": speed,
+		"boosting": boosting,
+		"noise_radius": noise,
+		"on_rock": WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
+		"decoys": _decoys,
+	}
+	for i in worms.size():
+		if _contract_too_loud and String(worms[i].get("phase", "")) == WormRules.PHASE_DORMANT:
+			worms[i]["phase"] = WormRules.PHASE_APPROACH
+		var next_w := WormRules.step_worm(worms[i], player_state, step_dt, Callable(), _decoys)
+		if not completed and bool(next_w.get("just_attacked", false)):
+			var atk := next_w.get("last_attack", {}) as Dictionary
+			if arch == ContractRules.ARCH_DEFENSE and String(atk.get("kind", "bite")) != "acid_spit":
+				_contract_station_hp = maxf(0.0, _contract_station_hp - 16.0)
+				if _contract_station_hp <= 0.0:
+					failed = true
+			elif _apply_worm_attack(atk, next_w, buggy_pos, input, campaign):
+				just_hit = true
+		worms[i] = next_w
+	return just_hit
+
+
+func _step_contract_active(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	noise: float,
+	alive_count: int,
+	input: InputController,
+	campaign: CampaignRules
+) -> Dictionary:
+	if campaign == null or campaign.active_contract.is_empty():
+		return {"exploded": false, "blast_hit": false}
+	var arch := String(campaign.active_contract.get("archetype", ContractRules.ARCH_CLEAR))
+	var res := {"exploded": false, "blast_hit": false}
+	if arch == ContractRules.ARCH_BOMB or arch == ContractRules.ARCH_NEST:
+		res = _step_single_bomb_site(
+			_contract_bomb,
+			_contract_center_pos,
+			_contract_bomb_ring(),
+			_contract_site.get("bomb_mesh", null) as MeshInstance3D,
+			_contract_site.get("bomb_mat", null) as StandardMaterial3D,
+			delta,
+			buggy_pos,
+			speed,
+			input,
+			campaign
+		)
+		if bool(res.get("exploded", false)):
+			_trigger_contract_blast(arch)
+			if not failed:
+				_finish_contract_objective(campaign, input)
+		return res
+
+	if arch == ContractRules.ARCH_DEFENSE:
+		_contract_defense_timer = maxf(0.0, _contract_defense_timer - delta)
+		if _contract_station_hp <= 0.0:
+			failed = true
+			return res
+		if _contract_defense_timer <= 0.0 or alive_count == 0:
+			_finish_contract_objective(campaign, input)
+		return res
+
+	if arch == ContractRules.ARCH_RECON:
+		var rules := campaign.active_contract.get("rules", {}) as Dictionary
+		var limit := float(rules.get("noise_limit_m", 32.0))
+		var in_ring := _xz_distance(buggy_pos, _contract_center_pos) <= ContractRules.RECON_SCAN_RADIUS
+		if in_ring and (limit <= 0.0 or noise <= limit):
+			_contract_recon_progress = minf(1.0, _contract_recon_progress + delta / ContractRules.RECON_SCAN_SEC)
+		if _contract_recon_progress >= 1.0:
+			_finish_contract_objective(campaign, input)
+		return res
+
+	if alive_count == 0:
+		_finish_contract_objective(campaign, input)
+	return res
+
+
+func _trigger_contract_blast(arch: String) -> void:
+	var b_mesh := _contract_site.get("bomb_mesh", null) as MeshInstance3D
+	if b_mesh != null:
+		b_mesh.visible = false
+	var fx := _contract_site.get("fx", {}) as Dictionary
+	var crater := fx.get("crater", null) as MeshInstance3D
+	if crater != null:
+		crater.visible = true
+	var dust := fx.get("dust", null) as GPUParticles3D
+	if dust != null:
+		dust.restart()
+		dust.emitting = true
+	if arch == ContractRules.ARCH_NEST:
+		var nm := _contract_site.get("nest_mesh", null) as MeshInstance3D
+		var nc := _contract_site.get("nest_collapsed", null) as MeshInstance3D
+		if nm != null:
+			nm.visible = false
+		if nc != null:
+			nc.visible = true
+
+
+func _finish_contract_objective(campaign: CampaignRules, input: InputController) -> void:
+	completed = true
+	active = false
+	_hide_all_worms()
+	worms.clear()
+	var res := campaign.complete_contract_objective()
+	var reward := int(res.get("reward", 0))
+	_queue_radio_entry("rhonda", "Цель контракта выполнена! Возвращайся в Гараж PSS за наградой (%d кр.)." % reward, RADIO_LINE_DURATION)
+	if input != null:
+		input.rumble(0.28, 0.50, 0.24)
 
 
 func _step_mission4(
@@ -2752,12 +3121,17 @@ func _worm_spawns() -> Array[Vector2]:
 
 
 func _hud_title(campaign: CampaignRules) -> String:
+	if campaign != null and campaign.is_contract_mode():
+		var c := campaign.active_contract
+		return "Контракт · %s (%s)" % [String(c.get("archetype_title", "Заказ")), String(c.get("difficulty_title", ""))]
 	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
 		var cfg := WorldRules.get_zone_config(campaign.target_mission_no)
 		return "Перегон → Миссия %d: %s" % [campaign.target_mission_no, String(cfg["title"])]
 	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
 		return "Финал · Зачистка долины (6/6)"
 	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
+		if campaign.credits > 0:
+			return "Гараж PSS · Кредиты: %d кр." % campaign.credits
 		return "Долина Перфекшн · Зачищено 100%"
 	var cur_cfg := WorldRules.get_zone_config(_mission_no)
 	return "Миссия %d: %s" % [_mission_no, String(cur_cfg["title"])]
@@ -2783,23 +3157,43 @@ func _current_objective(
 	campaign: CampaignRules,
 	waypoint: Dictionary
 ) -> String:
+	var txt := ""
 	if failed:
 		var station_lost := _mission_no == 3 and float(_station.get("hp", 0.0)) <= 0.0
-		return "Станция разрушена" if station_lost else "Багги уничтожен"
-	if campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
+		txt = "Станция разрушена" if station_lost else "Багги уничтожен"
+	elif campaign != null and campaign.is_contract_mode():
+		txt = _contract_objective(campaign, waypoint)
+	elif campaign != null and campaign.mode == CampaignRules.MODE_TRANSIT:
 		var dist := roundi(float(waypoint.get("distance", 0.0)))
 		var sector := String(waypoint.get("sector", ""))
 		var repair_hint := " · Гараж PSS: ремонт" if (campaign.garage_repair_ready and player_hp < _max_hp(campaign) - 0.1) else ""
-		return "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
-	if campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
-		return "Добить последних оторвавшихся особей: осталось %d/%d" % [alive_count, CampaignRules.CLEANUP_TOTAL]
-	if campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
+		txt = "Доберись до зоны (%s, %d м)%s" % [sector, dist, repair_hint]
+	elif campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP:
+		txt = "Добить последних оторвавшихся особей: осталось %d/%d" % [alive_count, CampaignRules.CLEANUP_TOTAL]
+	elif campaign != null and campaign.mode == CampaignRules.MODE_FREEROAM:
 		if _outro_active:
-			return "Долина зачищена на 100%! ([Enter] — к экрану победы)"
-		return "Мирная долина · Свободная езда (Esc — меню / переигрывание)"
-	if completed:
-		return "Миссия выполнена"
-	return _active_mission_objective(alive_count, buggy_pos)
+			txt = "Долина зачищена на 100%! ([Enter] — к экрану победы)"
+		elif not _contract_notice_toast.is_empty():
+			txt = "%s · [E] у Гаража PSS — Доска заказов" % _contract_notice_toast
+		else:
+			txt = "Свободная охота · [E] у Гаража PSS или [Esc] — Доска заказов"
+	elif completed:
+		txt = "Миссия выполнена"
+	else:
+		txt = _active_mission_objective(alive_count, buggy_pos)
+	return txt
+
+
+func _contract_objective(campaign: CampaignRules, waypoint: Dictionary) -> String:
+	if campaign.mode == CampaignRules.MODE_CONTRACT_TRANSIT:
+		var dist := roundi(float(waypoint.get("distance", 0.0)))
+		var zname := String(campaign.active_contract.get("zone_title", ""))
+		return "Выезд к зоне контракта (%s, %d м)" % [zname, dist]
+	if campaign.mode == CampaignRules.MODE_CONTRACT_RETURN:
+		var rdist := roundi(float(waypoint.get("distance", 0.0)))
+		var reward := int(campaign.active_contract.get("reward", 0))
+		return "Сдай отчёт в Гараже PSS (%d м · +%d кр.)" % [rdist, reward]
+	return String(campaign.active_contract.get("objective_hint", "Выполни условия контракта"))
 
 
 func _m6_objective(alive_count: int) -> String:
@@ -3333,7 +3727,7 @@ func build_clear_site(
 	}
 
 
-func build_recon_site(parent_root: Node3D, center_xz: Vector2, zone_id: int = 100) -> Dictionary:
+func _build_recon_site(parent_root: Node3D, center_xz: Vector2, zone_id: int = 100) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "ReconSurveySite"
 	parent_root.add_child(root)
@@ -3377,7 +3771,7 @@ func build_contract_site(
 		ContractRules.ARCH_DEFENSE:
 			return build_defense_site(parent_root, center_xz, STATION_DOOR_OFFSET_Z, zone_id)
 		ContractRules.ARCH_RECON:
-			return build_recon_site(parent_root, center_xz, zone_id)
+			return _build_recon_site(parent_root, center_xz, zone_id)
 		ContractRules.ARCH_NEST:
 			return build_nest_site(parent_root, center_xz, zone_id)
 		ContractRules.ARCH_ELITE:

@@ -1483,19 +1483,55 @@ func _format_context_prompt(code: String, device: String) -> String:
 	var use_btn := "[X]" if device == "gamepad" else "[E]"
 	var restart_btn := "[Back]" if device == "gamepad" else "[Backspace]"
 	var menu_btn := "[Start]" if device == "gamepad" else "[Esc]"
-	if code == "place_bomb":
-		return "Удерживайте %s — установить заряд" % use_btn
-	if code == "placing_bomb":
-		return "Идёт установка заряда (%s)..." % use_btn
-	if code == "stop_to_plant":
-		return "Остановите багги в зоне, чтобы установить заряд %s" % use_btn
-	if code == "transit_route":
-		return "[Enter] Отметить цель на радаре" if device != "gamepad" else ""
-	if code == "skip_outro":
-		return "[Enter] К экрану победы" if device != "gamepad" else ""
-	if code == "restart":
-		return "%s — рестарт этапа  ·  %s — меню" % [restart_btn, menu_btn]
-	return ""
+	var msg := ""
+	match code:
+		"open_contract_board":
+			msg = "Нажмите %s — Доска заказов PSS" % use_btn
+		"scan_recon":
+			msg = "Сканирование зоны: удерживайтесь в кольце без лишнего шума..."
+		"recon_too_loud":
+			msg = "ШУМ ПРЕВЫШЕН — снизьте скорость для сканирования!"
+		"place_bomb":
+			msg = "Удерживайте %s — установить заряд" % use_btn
+		"placing_bomb":
+			msg = "Идёт установка заряда (%s)..." % use_btn
+		"stop_to_plant":
+			msg = "Остановите багги в зоне, чтобы установить заряд %s" % use_btn
+		"transit_route":
+			msg = "[Enter] Отметить цель на радаре" if device != "gamepad" else ""
+		"skip_outro":
+			msg = "[Enter] К экрану победы" if device != "gamepad" else ""
+		"restart":
+			msg = "%s — рестарт этапа  ·  %s — меню" % [restart_btn, menu_btn]
+	return msg
+
+
+func _contract_progress_detail(
+	campaign_mode: String,
+	worms_alive: int,
+	worms_total: int,
+	bomb_state: String,
+	extra: Dictionary
+) -> String:
+	if campaign_mode == CampaignRules.MODE_CONTRACT_TRANSIT:
+		return "Выезд по контракту · Награда: +%d кр." % int(extra.get("contract_reward", 0))
+	if campaign_mode == CampaignRules.MODE_CONTRACT_RETURN:
+		return "Контракт выполнен · Сдай отчёт в Гараже PSS (+%d кр.)" % int(extra.get("contract_reward", 0))
+	var arch := String(extra.get("contract_archetype", ""))
+	if arch == ContractRules.ARCH_RECON:
+		var pct := clampi(roundi(float(extra.get("contract_recon_progress", 0.0)) * 100.0), 0, 100)
+		var loud := " · ШУМ ПРЕВЫШЕН!" if bool(extra.get("contract_too_loud", false)) else ""
+		return "Скан: %d%%%s" % [pct, loud]
+	if arch == ContractRules.ARCH_DEFENSE:
+		var sec_rem := maxi(0, ceili(float(extra.get("contract_defense_remaining", 0.0))))
+		var st_hp := float(extra.get("contract_station_hp", StationRules.STATION_HP))
+		var st_pct := clampi(roundi((st_hp / maxf(StationRules.STATION_HP, 1.0)) * 100.0), 0, 100)
+		return "Оборона: %d с · Периметр %d%%" % [sec_rem, st_pct]
+	if arch == ContractRules.ARCH_BOMB or arch == ContractRules.ARCH_NEST:
+		if bomb_state == BombRules.STATE_ARMED:
+			return "Бомба: %.1f с" % float(extra.get("bomb_fuse_remaining", 0.0))
+		return "Черви: %d/%d · Установи заряд [E]" % [worms_alive, worms_total]
+	return "Цели: %d/%d" % [worms_alive, worms_total]
 
 
 func _mission_progress_detail(
@@ -1512,7 +1548,13 @@ func _mission_progress_detail(
 		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
 		return "Осталось особей: %d/%d" % [worms_alive, c_tot]
 	if campaign_mode == CampaignRules.MODE_FREEROAM:
+		var cr := int(extra.get("credits", 0))
+		var cnt := int(extra.get("contracts_completed", 0))
+		if cr > 0 or cnt > 0:
+			return "Закрыто контрактов: %d · Счёт: %d кр." % [cnt, cr]
 		return "Секторы: 6/6 · Долина чиста на 100%"
+	if campaign_mode == CampaignRules.MODE_CONTRACT_TRANSIT or campaign_mode == CampaignRules.MODE_CONTRACT_RETURN or campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE:
+		return _contract_progress_detail(campaign_mode, worms_alive, worms_total, bomb_state, extra)
 	if campaign_mode != CampaignRules.MODE_ACTIVE:
 		return ""
 
@@ -1648,7 +1690,8 @@ func set_combat_status(
 			_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, detail]
 
 	if _bomb_bar != null:
-		var placing := campaign_mode == CampaignRules.MODE_ACTIVE and bomb_state == BombRules.STATE_PLACING
+		var bomb_hud_active := campaign_mode == CampaignRules.MODE_ACTIVE or campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE
+		var placing := bomb_hud_active and bomb_state == BombRules.STATE_PLACING
 		_bomb_bar.visible = placing
 		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
 

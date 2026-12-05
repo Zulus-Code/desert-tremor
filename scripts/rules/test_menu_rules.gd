@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_victory_screen_and_peaceful_resume()
 	_test_campaign_progression_preserves_upgrades()
 	_test_net_hunt_entries()
+	_test_contract_board_navigation_preserves_indices()
 	if _fails == 0:
 		print("ALL MENU RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -224,3 +225,39 @@ func _test_net_hunt_entries() -> void:
 	for e in menu.build_entries():
 		_check(not String(e["kind"]).begins_with("net_"), "victory screen stays focused on the ending")
 	_check(not menu.shows_net_fields(), "victory screen hides net connection fields")
+
+
+func _test_contract_board_navigation_preserves_indices() -> void:
+	var menu := MenuRules.new()
+	var board := ContractRules.generate_board(2301)
+	menu.set_contract_state(board, 320, 1, {"title": "Зачистка сектора", "zone_title": "Ранчо Вэла", "reward": 320}, false)
+
+	# Post-M6 freeroam opens Contract Board after Resume without disturbing active campaign pause (8 items).
+	menu.start_mission_direct(6, false, "campaign")
+	menu.open_victory()
+	menu.activate_selected()
+	menu.open_menu()
+	var freeroam_entries := menu.build_entries()
+	_check(String(freeroam_entries[0]["kind"]) == "resume", "freeroam pause keeps Resume first")
+	_check(String(freeroam_entries[1]["kind"]) == "contract_board", "post-M6 freeroam offers Contract Board right after Resume")
+
+	var sub_act := menu.activate_entry(1)
+	_check(String(sub_act["action"]) == "subpage" and menu.subpage == "contract_board", "Contract Board opens subpage cleanly")
+	_check(not menu.shows_net_fields(), "Contract Board hides net host/join fields")
+	var cards := menu.build_entries()
+	_check(cards.size() == 5, "Contract Board shows 3 contracts + Reroll + Back")
+	_check(String(cards[0]["kind"]) == "contract_accept" and String(cards[2]["kind"]) == "contract_accept", "first 3 board items are selectable contracts")
+	_check(String(cards[3]["kind"]) == "contract_reroll", "fourth board item rerolls contracts")
+	_check(String(cards[4]["kind"]) == "contract_back", "fifth board item backs out of board")
+
+	var reroll := menu.activate_entry(3)
+	_check(String(reroll["action"]) == "reroll_contracts", "reroll button emits reroll_contracts action")
+
+	var start_res := menu.activate_entry(1)
+	_check(String(start_res["action"]) == "start_contract" and not menu.is_open and menu.in_contract, "picking a contract starts contract mode and closes menu")
+
+	# Direct world access ([E] at Garage PSS) closes straight back to driving on Back / Esc.
+	menu.open_contract_board(true)
+	_check(menu.is_open and menu.subpage == "contract_board", "world trigger opens Contract Board directly")
+	var back_world := menu.activate_entry(4)
+	_check(String(back_world["action"]) == "resume" and not menu.is_open, "Back from world-opened board resumes driving cleanly")

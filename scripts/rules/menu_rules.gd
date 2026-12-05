@@ -9,6 +9,10 @@ const _RESUME_ACTIONS := {
 	"restart_checkpoint": "restart_checkpoint",
 }
 
+## Доска заказов открывается:
+## 1) После победы в Миссии 6 (freeroam / campaign_won) пунктом меню «Доска заказов PSS»;
+## 2) Непосредственно у площадки Гаража PSS в мире клавишей [E] (также в --dev меню),
+##    при этом индексы корневого (5), победного (4) и паузы активной кампании (8) из #15 не меняются.
 var is_open := true
 var has_active_mission := false
 var active_mission_no := 1
@@ -18,6 +22,12 @@ var victory_screen := false
 var dev_mode := false
 var subpage := ""
 var net_active := false
+var board_contracts: Array[Dictionary] = []
+var credits := 0
+var contracts_completed := 0
+var last_contract_report: Dictionary = {}
+var in_contract := false
+var _opened_board_from_world := false
 
 
 static func get_missions() -> Array[Dictionary]:
@@ -89,6 +99,48 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 		})
 		return entries
 
+	if subpage == "contract_board":
+		if board_contracts.is_empty():
+			board_contracts = ContractRules.generate_board(2301)
+		for i in board_contracts.size():
+			var c := board_contracts[i]
+			var mods: Array = c.get("modifier_titles", [])
+			var mod_txt := ", ".join(mods) if not mods.is_empty() else "Стандарт"
+			entries.append({
+				"id": "contract_%d" % i,
+				"kind": "contract_accept",
+				"contract_idx": i,
+				"contract": c,
+				"mission_no": active_mission_no,
+				"difficulty": String(c.get("difficulty", ContractRules.DIFF_GREEN)),
+				"reward": int(c.get("reward", 0)),
+				"label": "[%s] %s · %s (+%d кр.)" % [
+					String(c.get("difficulty_title", "")),
+					String(c.get("archetype_title", "")),
+					String(c.get("zone_short", "")),
+					int(c.get("reward", 0)),
+				],
+				"subtitle": "%s · %d м · Мод.: %s" % [
+					String(c.get("zone_title", "")),
+					int(c.get("distance_m", 0)),
+					mod_txt,
+				],
+			})
+		entries.append({
+			"id": "contract_reroll",
+			"kind": "contract_reroll",
+			"mission_no": active_mission_no,
+			"label": "Обновить доску заказов",
+			"subtitle": "Запросить 3 новых контракта PSS",
+		})
+		entries.append({
+			"id": "contract_back",
+			"kind": "contract_back",
+			"mission_no": active_mission_no,
+			"label": "Назад",
+			"subtitle": "Вернуться в гараж" if _opened_board_from_world else "Вернуться в меню",
+		})
+		return entries
 	if victory_screen:
 		entries.append({
 			"id": "explore_freeroam",
@@ -117,8 +169,16 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 			"label": res_label,
 			"subtitle": res_sub,
 		})
+		if not net_active and (campaign_won or in_contract):
+			entries.append({
+				"id": "contract_board",
+				"kind": "contract_board",
+				"mission_no": active_mission_no,
+				"label": "Доска заказов PSS",
+				"subtitle": "Выбрать контракт на выезд · Счёт: %d кр." % credits,
+			})
 		if not net_active:
-			if not campaign_won:
+			if not campaign_won and not in_contract:
 				entries.append({
 					"id": "restart_checkpoint",
 					"kind": "restart_checkpoint",
@@ -165,6 +225,14 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 		_append_net_entries(entries)
 
 	if allow_debug and not net_active:
+		if not (has_active_mission and (campaign_won or in_contract)):
+			entries.append({
+				"id": "contract_board",
+				"kind": "contract_board",
+				"mission_no": active_mission_no,
+				"label": "Доска заказов PSS (тест)",
+				"subtitle": "3 детерминированных контракта · Счёт: %d кр." % credits,
+			})
 		for mission_info in get_missions():
 			var m_no := int(mission_info["no"])
 			entries.append({
@@ -257,10 +325,33 @@ func set_selected_index(index: int) -> int:
 	return selected_index
 
 
+func set_contract_state(
+	contracts: Array[Dictionary],
+	cur_credits: int,
+	completed_cnt: int,
+	report: Dictionary,
+	contract_active: bool
+) -> void:
+	board_contracts = contracts.duplicate(true)
+	credits = cur_credits
+	contracts_completed = completed_cnt
+	last_contract_report = report.duplicate(true)
+	in_contract = contract_active
+
+
+func open_contract_board(from_world: bool = false) -> void:
+	is_open = true
+	victory_screen = false
+	subpage = "contract_board"
+	_opened_board_from_world = from_world
+	selected_index = 0
+
+
 func open_menu() -> void:
 	is_open = true
 	victory_screen = false
 	subpage = ""
+	_opened_board_from_world = false
 	selected_index = 0
 
 
@@ -270,6 +361,7 @@ func open_victory() -> void:
 	campaign_won = true
 	victory_screen = true
 	subpage = ""
+	_opened_board_from_world = false
 	selected_index = 0
 
 
@@ -284,8 +376,10 @@ func return_to_main_menu() -> void:
 	has_active_mission = false
 	active_mission_no = 1
 	campaign_won = false
+	in_contract = false
 	victory_screen = false
 	subpage = ""
+	_opened_board_from_world = false
 	selected_index = 0
 
 
@@ -296,6 +390,13 @@ func toggle_menu() -> bool:
 	if subpage == "controls":
 		subpage = ""
 		selected_index = 0
+		return is_open
+	if subpage == "contract_board":
+		subpage = ""
+		selected_index = 0
+		if _opened_board_from_world and has_active_mission:
+			_opened_board_from_world = false
+			is_open = false
 		return is_open
 	# Stay in the menu when no mission has started yet so Esc cannot drop into empty desert.
 	if has_active_mission:
@@ -351,6 +452,8 @@ func activate_entry(index: int) -> Dictionary:
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}
+	if kind.begins_with("contract_"):
+		return _activate_contract_entry(kind, chosen)
 	if kind == "controls" or kind == "controls_back":
 		subpage = "controls" if kind == "controls" else ""
 		selected_index = 0
@@ -364,3 +467,31 @@ func activate_entry(index: int) -> Dictionary:
 		return {"action": kind, "mission_no": active_mission_no, "reset_upgrades": false}
 	var launch_mode := "campaign" if kind == "start_new" else "debug"
 	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)
+
+
+func _activate_contract_entry(kind: String, chosen: Dictionary) -> Dictionary:
+	if kind == "contract_board":
+		_opened_board_from_world = false
+		subpage = "contract_board"
+		selected_index = 0
+		return {"action": "subpage", "subpage": subpage}
+	if kind == "contract_back":
+		var from_world := _opened_board_from_world
+		_opened_board_from_world = false
+		subpage = ""
+		selected_index = 0
+		if from_world and has_active_mission:
+			is_open = false
+			return {"action": "resume", "mission_no": active_mission_no, "reset_upgrades": false}
+		return {"action": "subpage", "subpage": ""}
+	if kind == "contract_reroll":
+		return {"action": "reroll_contracts"}
+	var c_dict := (chosen.get("contract", {}) as Dictionary).duplicate(true)
+	is_open = false
+	has_active_mission = true
+	in_contract = true
+	victory_screen = false
+	subpage = ""
+	_opened_board_from_world = false
+	selected_index = 0
+	return {"action": "start_contract", "contract": c_dict}

@@ -3,6 +3,10 @@ extends RefCounted
 ## Pure deterministic contract generator, archetype×zone matrix, and modifier rule resolution.
 
 const BOARD_SIZE := 3
+const ZONE_TRIGGER_RADIUS := 44.0
+const RECON_SCAN_RADIUS := 10.5
+const RECON_SCAN_SEC := 6.0
+const DEFENSE_HOLD_SEC := 22.0
 
 const ARCH_CLEAR := "clear"
 const ARCH_BOMB := "bomb"

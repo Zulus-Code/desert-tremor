@@ -7,6 +7,9 @@ const MODE_TRANSIT := "transit"
 const MODE_ACTIVE := "active"
 const MODE_CLEANUP := "cleanup"
 const MODE_FREEROAM := "freeroam"
+const MODE_CONTRACT_TRANSIT := "contract_transit"
+const MODE_CONTRACT_ACTIVE := "contract_active"
+const MODE_CONTRACT_RETURN := "contract_return"
 const ARMOR_HP_BONUS := 50.0
 const ARMOR_DAMAGE_MULT := 0.65
 const CLEANUP_TOTAL := 3
@@ -19,6 +22,74 @@ var built_zones: Dictionary = {}
 var garage_repair_ready := false
 var cleanup_remaining := 0
 var campaign_won := false
+var credits := 0
+var contracts_completed := 0
+var board_seed := 2301
+var active_contract: Dictionary = {}
+var last_contract_report: Dictionary = {}
+
+
+func is_contract_mode() -> bool:
+	return mode == MODE_CONTRACT_TRANSIT or mode == MODE_CONTRACT_ACTIVE or mode == MODE_CONTRACT_RETURN
+
+
+func get_contract_board() -> Array[Dictionary]:
+	return ContractRules.generate_board(board_seed)
+
+
+func reroll_contract_board() -> Array[Dictionary]:
+	board_seed += 1
+	return get_contract_board()
+
+
+func start_contract(contract: Dictionary) -> Dictionary:
+	active_contract = contract.duplicate(true)
+	last_contract_report.clear()
+	mode = MODE_CONTRACT_TRANSIT
+	is_debug_teleport = false
+	garage_repair_ready = false
+	var center := active_contract.get("center_xz", WorldRules.ZONE_RANCH_XZ) as Vector2
+	var sp := WorldRules.GARAGE_REPAIR_XZ
+	return {
+		"mode": mode,
+		"contract": active_contract,
+		"spawn_pos": sp,
+		"spawn_yaw": WorldRules.facing_yaw(sp, center),
+		"teleport": false,
+	}
+
+
+func complete_contract_objective() -> Dictionary:
+	if mode != MODE_CONTRACT_ACTIVE:
+		return {"mode": mode, "reward": 0}
+	mode = MODE_CONTRACT_RETURN
+	garage_repair_ready = true
+	return {
+		"mode": mode,
+		"reward": int(active_contract.get("reward", 0)),
+	}
+
+
+func complete_contract_report() -> Dictionary:
+	if active_contract.is_empty():
+		return {}
+	var reward := int(active_contract.get("reward", 0))
+	credits += reward
+	contracts_completed += 1
+	board_seed += 1
+	last_contract_report = {
+		"id": String(active_contract.get("id", "")),
+		"title": String(active_contract.get("archetype_title", "Контракт")),
+		"zone_title": String(active_contract.get("zone_title", "")),
+		"difficulty_title": String(active_contract.get("difficulty_title", "")),
+		"reward": reward,
+		"credits_total": credits,
+		"contracts_completed": contracts_completed,
+	}
+	active_contract.clear()
+	garage_repair_ready = false
+	mode = MODE_FREEROAM
+	return last_contract_report.duplicate(true)
 
 
 func start_campaign() -> Dictionary:
@@ -29,6 +100,10 @@ func start_campaign() -> Dictionary:
 	garage_repair_ready = false
 	cleanup_remaining = 0
 	campaign_won = false
+	credits = 0
+	contracts_completed = 0
+	active_contract.clear()
+	last_contract_report.clear()
 	var cfg := WorldRules.get_zone_config(1)
 	return {
 		"mode": mode,
@@ -101,11 +176,21 @@ func zones_to_preload(pos_xz: Vector2) -> Array[int]:
 func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> Dictionary:
 	var preload_list := zones_to_preload(pos_xz)
 	var activated_no := 0
+	var activated_contract := false
+	var reported_contract: Dictionary = {}
 	var repaired := false
 
 	if mode == MODE_TRANSIT and WorldRules.is_in_zone_trigger(target_mission_no, pos_xz):
 		mode = MODE_ACTIVE
 		activated_no = target_mission_no
+	elif mode == MODE_CONTRACT_TRANSIT and not active_contract.is_empty():
+		var c_center := active_contract.get("center_xz", Vector2.ZERO) as Vector2
+		if pos_xz.distance_to(c_center) <= ContractRules.ZONE_TRIGGER_RADIUS:
+			mode = MODE_CONTRACT_ACTIVE
+			activated_contract = true
+	elif mode == MODE_CONTRACT_RETURN and WorldRules.is_in_garage_pad(pos_xz):
+		reported_contract = complete_contract_report()
+		repaired = player_hp < max_hp - 0.1
 
 	if (mode == MODE_TRANSIT or mode == MODE_CLEANUP or mode == MODE_FREEROAM) and garage_repair_ready:
 		if player_hp < max_hp - 0.1 and WorldRules.is_in_garage_pad(pos_xz):
@@ -115,6 +200,8 @@ func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> 
 	return {
 		"preload_zones": preload_list,
 		"activated_mission": activated_no,
+		"activated_contract": activated_contract,
+		"reported_contract": reported_contract,
 		"garage_repaired": repaired,
 		"mode": mode,
 		"target_mission_no": target_mission_no,
@@ -164,6 +251,17 @@ func update_cleanup_count(alive_count: int) -> Dictionary:
 
 
 func restart_checkpoint() -> Dictionary:
+	if is_contract_mode() and not active_contract.is_empty():
+		var c_center := active_contract.get("center_xz", Vector2.ZERO) as Vector2
+		var sp_cfg := active_contract.get("site_params", {}) as Dictionary
+		var app := sp_cfg.get("approach_xz", c_center + Vector2(0.0, 44.0)) as Vector2
+		mode = MODE_CONTRACT_ACTIVE
+		return {
+			"mission_no": 1,
+			"spawn_pos": app,
+			"spawn_yaw": WorldRules.facing_yaw(app, c_center),
+			"contract_retry": true,
+		}
 	if mode == MODE_CLEANUP:
 		return {
 			"mission_no": 6,
@@ -201,6 +299,32 @@ func get_transit_waypoint(pos_xz: Vector2, fwd_xz: Vector2) -> Dictionary:
 			"angle_deg": float(bd["angle_deg"]),
 			"distance": float(bd["distance"]),
 			"kind": "zone",
+		}
+	if mode == MODE_CONTRACT_TRANSIT and not active_contract.is_empty():
+		var wp := active_contract.get("center_xz", Vector2.ZERO) as Vector2
+		var c_bd := WorldRules.bearing_and_distance(pos_xz, fwd_xz, wp)
+		return {
+			"active": true,
+			"mission_no": 0,
+			"title": String(active_contract.get("archetype_title", "Контракт")),
+			"sector": String(active_contract.get("zone_title", "")),
+			"world_xz": wp,
+			"angle_deg": float(c_bd["angle_deg"]),
+			"distance": float(c_bd["distance"]),
+			"kind": "contract_zone",
+		}
+	if mode == MODE_CONTRACT_RETURN and not active_contract.is_empty():
+		var wp := WorldRules.GARAGE_REPAIR_XZ
+		var r_bd := WorldRules.bearing_and_distance(pos_xz, fwd_xz, wp)
+		return {
+			"active": true,
+			"mission_no": 0,
+			"title": "Отчёт: Гараж PSS",
+			"sector": "Гараж PSS",
+			"world_xz": wp,
+			"angle_deg": float(r_bd["angle_deg"]),
+			"distance": float(r_bd["distance"]),
+			"kind": "contract_return",
 		}
 	if mode == MODE_CLEANUP:
 		var list := BossRules.get_cleanup_stragglers()

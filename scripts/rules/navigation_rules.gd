@@ -133,12 +133,78 @@ static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
 				"priority": i,
 			})
 		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_CONTRACT_TRANSIT:
+		var wp := ctx.get("waypoint", {}) as Dictionary
+		if bool(wp.get("active", false)):
+			raw_markers.append({
+				"id": "contract_zone",
+				"label": "%s · %s" % [String(wp.get("title", "Контракт")), String(wp.get("sector", ""))],
+				"short_label": "ЗАКАЗ",
+				"kind": KIND_OBJECTIVE,
+				"world_xz": wp.get("world_xz", Vector2.ZERO) as Vector2,
+				"priority": 0,
+			})
+		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_CONTRACT_RETURN:
+		raw_markers.append({
+			"id": "contract_return",
+			"label": "Отчёт: Гараж PSS",
+			"short_label": "ОТЧЁТ",
+			"kind": KIND_RETURN,
+			"world_xz": WorldRules.GARAGE_REPAIR_XZ,
+			"priority": 0,
+		})
+	elif mode == CampaignRules.MODE_CONTRACT_ACTIVE:
+		_append_contract_markers(raw_markers, ctx)
 	elif mode == CampaignRules.MODE_FREEROAM:
 		_maybe_append_repair(raw_markers, ctx)
 	elif mode == CampaignRules.MODE_ACTIVE and not bool(ctx.get("completed", false)):
 		_append_active_markers(raw_markers, ctx)
 
 	return _enrich_markers(raw_markers, pos_xz, fwd_xz)
+
+
+static func _append_contract_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var arch := String(ctx.get("contract_archetype", ContractRules.ARCH_CLEAR))
+	var center := ctx.get("contract_center_xz", Vector2.ZERO) as Vector2
+	if (arch == ContractRules.ARCH_BOMB or arch == ContractRules.ARCH_NEST) and String(ctx.get("bomb_state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+		out.append({
+			"id": "contract_escape",
+			"label": "ОТХОД ИЗ ЗОНЫ ВЗРЫВА",
+			"short_label": "БЕГИ!",
+			"kind": KIND_URGENT,
+			"world_xz": ctx.get("contract_approach_xz", center + Vector2(0.0, 44.0)) as Vector2,
+			"priority": 0,
+		})
+		return
+	if arch == ContractRules.ARCH_RECON:
+		out.append({
+			"id": "contract_recon",
+			"label": "Точка сканирования",
+			"short_label": "СКАН",
+			"kind": KIND_OBJECTIVE,
+			"world_xz": center,
+			"priority": 0,
+		})
+		return
+	if (arch == ContractRules.ARCH_CLEAR or arch == ContractRules.ARCH_ELITE) and bool(ctx.get("has_nearest_worm", false)):
+		out.append({
+			"id": "contract_worm",
+			"label": "Цель контракта",
+			"short_label": "ЦЕЛЬ",
+			"kind": KIND_OBJECTIVE,
+			"world_xz": ctx.get("nearest_worm_xz", center) as Vector2,
+			"priority": 0,
+		})
+		return
+	out.append({
+		"id": "contract_target",
+		"label": "Зона контракта",
+		"short_label": "ЗОНА",
+		"kind": KIND_OBJECTIVE,
+		"world_xz": center,
+		"priority": 0,
+	})
 
 
 ## Co-op hunt compass: nearest live worm as the primary marker, teammates as secondary pips.
