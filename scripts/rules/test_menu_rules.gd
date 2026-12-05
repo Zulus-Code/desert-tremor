@@ -47,7 +47,9 @@ func _test_start_and_pause_and_controls_flow() -> void:
 	_check(String(open_ctrl["action"]) == "subpage" and menu.subpage == "controls" and menu.is_open, "Controls opens subpage inside menu")
 	var ctrl_entries := menu.build_entries()
 	_check(ctrl_entries.size() == 1 and String(ctrl_entries[0]["kind"]) == "controls_back", "Controls subpage exposes only Back")
+	_check(not menu.shows_net_fields(), "Controls subpage hides net connection fields")
 	_check(menu.toggle_menu() and menu.subpage == "", "Esc inside Controls returns cleanly to menu list")
+	_check(menu.shows_net_fields(), "Root menu shows net connection fields")
 	menu.activate_entry(1)
 	var back_btn := menu.activate_entry(0)
 	_check(String(back_btn["action"]) == "subpage" and menu.subpage == "", "Back button inside Controls returns to menu list")
@@ -184,6 +186,7 @@ func _test_net_hunt_entries() -> void:
 
 	menu.enter_net()
 	_check(not menu.is_open and menu.has_active_mission and menu.net_active, "live session closes the menu")
+	_check(not menu.shows_net_fields(), "active network session hides net connection fields")
 	_check(menu.toggle_menu(), "Esc opens the menu over the shared hunt")
 	var live := menu.build_entries()
 	_check(String(live[0]["kind"]) == "resume", "resume is first in live network menu")
@@ -219,3 +222,4 @@ func _test_net_hunt_entries() -> void:
 	menu.open_victory()
 	for e in menu.build_entries():
 		_check(not String(e["kind"]).begins_with("net_"), "victory screen stays focused on the ending")
+	_check(not menu.shows_net_fields(), "victory screen hides net connection fields")

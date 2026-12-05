@@ -364,7 +364,7 @@ func _rebuild_buttons() -> void:
 		_buttons.append(btn)
 
 	if _net_box != null:
-		_net_box.visible = not rules.net_active
+		_net_box.visible = rules.shows_net_fields()
 	_refresh_selection_visuals()
 
 
@@ -440,6 +440,8 @@ func _entry_label_color(kind: String) -> Color:
 		return Color(1.0, 0.86, 0.48)
 	if kind == "controls":
 		return Color(0.56, 0.88, 1.0)
+	if kind == "net_host" or kind == "net_join" or kind == "net_leave":
+		return Color(0.45, 0.92, 0.90)
 	if kind == "quit":
 		return Color(0.95, 0.56, 0.50)
 	return Color(0.95, 0.94, 0.90)
