@@ -2,7 +2,7 @@ extends Node3D
 ## Chaborz M-3 driving sandbox on a procedural desert rally track.
 
 const MODEL_PATH := "res://assets/models/chaborz.glb"
-const TRACK_BOUNDARY := 172.0
+const TRACK_BOUNDARY := DesertTrack.HALF_WORLD - 18.0
 const MAX_SPEED_TRACK := 26.0
 const MAX_SPEED_SAND := 20.0
 const MAX_REVERSE := -10.0

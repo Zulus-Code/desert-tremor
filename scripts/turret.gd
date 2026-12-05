@@ -152,6 +152,8 @@ func step(
 
 
 func _cached_los(wid: String, origin: Vector3, pos: Vector3, track: DesertTrack) -> Dictionary:
+	if origin.distance_squared_to(pos) > MAX_SHOT_RANGE * MAX_SHOT_RANGE:
+		return {"los_clear": false, "los_time": -1.0}
 	if _los_cache.has(wid):
 		var cached: Dictionary = _los_cache[wid]
 		if _elapsed - float(cached.get("los_time", -1.0)) < LOS_CACHE_INTERVAL:

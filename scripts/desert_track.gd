@@ -2,12 +2,14 @@ class_name DesertTrack
 extends Node3D
 ## Procedural sandy rally loop, rolling desert dunes, instanced props, and wheel dust.
 
-const WORLD_SIZE := 380.0
+const WORLD_SIZE := 4096.0
 const HALF_WORLD := WORLD_SIZE * 0.5
-const GRID_RES := 190
+const HEIGHT_CACHE_RES := 1024
+const GRID_RES := 512
+const CHUNK_GRID := 8
 const TRACK_HALF_WIDTH := 5.6
 const CELL_SIZE := 16.0
-const GRID_DIM := 24  # ceil(380 / 16)
+const GRID_DIM := int(WORLD_SIZE / CELL_SIZE) + 1
 
 const DESERT_PROPS_PATH := "res://assets/models/desert_props.glb"
 const LANDMARKS_PATH := "res://assets/models/mission_landmarks.glb"
@@ -20,9 +22,13 @@ var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
 var _total_length := 0.0
 var _seg_cells: Dictionary = {}
+var _track_min_x := 0.0
+var _track_max_x := 0.0
+var _track_min_z := 0.0
+var _track_max_z := 0.0
 var _obstacles: Array[Dictionary] = []
 var _driving_colliders: Array[Dictionary] = []
-var _terrain_y: PackedFloat32Array = PackedFloat32Array()
+var _height_cache: PackedFloat32Array = PackedFloat32Array()
 var _prop_meshes: Dictionary = {}
 var _landmark_meshes: Dictionary = {}
 var _lore_meshes: Dictionary = {}
@@ -45,6 +51,7 @@ func _init() -> void:
 func build() -> void:
 	_load_mesh_packs()
 	_build_track_curve()
+	_build_height_cache()
 	_build_terrain_mesh()
 	_build_roadside_poles()
 	_build_desert_props()
@@ -184,39 +191,42 @@ func track_distance(x: float, z: float) -> float:
 
 
 func sample_height(x: float, z: float) -> float:
-	if not _terrain_y.is_empty():
-		return _sample_rendered_height(x, z)
+	if not _height_cache.is_empty():
+		return _sample_cached_height(x, z)
 	return _sample_analytic_height(x, z)
 
 
 func _sample_analytic_height(x: float, z: float) -> float:
-	var info := _closest_track_info(x, z)
-	var d: float = info["dist"]
-	var track_y: float = info["y"]
-	var dune_y := _desert_dune_height(x, z)
+	var info := _closest_track_raw(x, z)
+	return _blend_track_and_dune_height(x, z, info.x, info.y)
 
+
+func _blend_track_and_dune_height(x: float, z: float, d: float, track_y: float) -> float:
+	var dune_y := _desert_dune_height(x, z)
+	if d >= TRACK_HALF_WIDTH + 10.0:
+		return dune_y
 	var flat_blend := smoothstep(TRACK_HALF_WIDTH - 0.8, TRACK_HALF_WIDTH + 9.5, d)
 	var berm := exp(-pow((d - (TRACK_HALF_WIDTH + 1.0)) * 0.55, 2.0)) * 0.28
 	return lerpf(track_y, dune_y, flat_blend) + berm
 
 
-func _sample_rendered_height(x: float, z: float) -> float:
-	var step := WORLD_SIZE / float(GRID_RES)
-	var gx := clampf((x + HALF_WORLD) / step, 0.0, float(GRID_RES) - 0.0001)
-	var gz := clampf((z + HALF_WORLD) / step, 0.0, float(GRID_RES) - 0.0001)
-	var ix := clampi(floori(gx), 0, GRID_RES - 1)
-	var iz := clampi(floori(gz), 0, GRID_RES - 1)
+func _sample_cached_height(x: float, z: float) -> float:
+	var step := WORLD_SIZE / float(HEIGHT_CACHE_RES)
+	var gx := clampf((x + HALF_WORLD) / step, 0.0, float(HEIGHT_CACHE_RES) - 0.0001)
+	var gz := clampf((z + HALF_WORLD) / step, 0.0, float(HEIGHT_CACHE_RES) - 0.0001)
+	var ix := clampi(floori(gx), 0, HEIGHT_CACHE_RES - 1)
+	var iz := clampi(floori(gz), 0, HEIGHT_CACHE_RES - 1)
 	var u := gx - float(ix)
 	var v := gz - float(iz)
-	var row := GRID_RES + 1
+	var row := HEIGHT_CACHE_RES + 1
 	var idx_a := iz * row + ix
 	var idx_b := idx_a + 1
 	var idx_c := idx_a + row
 	var idx_d := idx_c + 1
-	var ha := _terrain_y[idx_a]
-	var hb := _terrain_y[idx_b]
-	var hc := _terrain_y[idx_c]
-	var hd := _terrain_y[idx_d]
+	var ha := _height_cache[idx_a]
+	var hb := _height_cache[idx_b]
+	var hc := _height_cache[idx_c]
+	var hd := _height_cache[idx_d]
 	if u + v <= 1.0:
 		return ha * (1.0 - u - v) + hb * u + hc * v
 	return hb * (1.0 - v) + hc * (1.0 - u) + hd * (u + v - 1.0)
@@ -421,6 +431,17 @@ func _build_track_curve() -> void:
 	_total_length = _cum_lengths[_pts.size()]
 
 	# Index segments into a coarse 2D spatial grid for O(1) terrain queries.
+	var pad := TRACK_HALF_WIDTH + CELL_SIZE + 2.0
+	_track_min_x = INF
+	_track_max_x = -INF
+	_track_min_z = INF
+	_track_max_z = -INF
+	for p in _pts:
+		_track_min_x = minf(_track_min_x, p.x - pad)
+		_track_max_x = maxf(_track_max_x, p.x + pad)
+		_track_min_z = minf(_track_min_z, p.z - pad)
+		_track_max_z = maxf(_track_max_z, p.z + pad)
+
 	for i in _pts.size():
 		var a := _pts[i]
 		var b := _pts[(i + 1) % _pts.size()]
@@ -439,6 +460,15 @@ func _build_track_curve() -> void:
 
 
 func _closest_track_info(x: float, z: float) -> Dictionary:
+	var raw := _closest_track_raw(x, z)
+	if raw.x >= 98.9:
+		return {"dist": 99.0, "y": _desert_dune_height(x, z)}
+	return {"dist": raw.x, "y": raw.y}
+
+
+func _closest_track_raw(x: float, z: float) -> Vector2:
+	if x < _track_min_x or x > _track_max_x or z < _track_min_z or z > _track_max_z:
+		return Vector2(99.0, 0.0)
 	var cx := clampi(floori((x + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
 	var cz := clampi(floori((z + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
 	var best_d2 := 1e12
@@ -473,8 +503,8 @@ func _closest_track_info(x: float, z: float) -> Dictionary:
 					best_y = lerpf(a.y, b.y, t)
 
 	if not tested_any:
-		return {"dist": 99.0, "y": _desert_dune_height(x, z)}
-	return {"dist": sqrt(best_d2), "y": best_y}
+		return Vector2(99.0, 0.0)
+	return Vector2(sqrt(best_d2), best_y)
 
 
 func _desert_dune_height(x: float, z: float) -> float:
@@ -482,76 +512,56 @@ func _desert_dune_height(x: float, z: float) -> float:
 	var dune2 := cos(z * 0.048 - x * 0.025) * 1.1
 	var ripple := sin(x * 0.19 - z * 0.14) * 0.18
 	var r := sqrt(x * x + z * z)
-	var rim := smoothstep(130.0, 185.0, r) * 5.5
+	var rim := smoothstep(HALF_WORLD - 60.0, HALF_WORLD - 5.0, r) * 5.5
 	return dune1 + dune2 + ripple + rim
 
 
-func _build_terrain_mesh() -> void:
-	var step := WORLD_SIZE / float(GRID_RES)
-	var vcount := (GRID_RES + 1) * (GRID_RES + 1)
-	var verts := PackedVector3Array()
-	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()
-	_terrain_y.resize(vcount)
-	verts.resize(vcount)
-	cols.resize(vcount)
-	uvs.resize(vcount)
-
-	var track_col := Color.html("#9e7a4b").srgb_to_linear()
-	var rut_col := Color.html("#72522d").srgb_to_linear()
-	var berm_col := Color.html("#c4a26e").srgb_to_linear()
-	var dune_col := Color.html("#d6b883").srgb_to_linear()
-	var rock_light_col := Color.html("#aa6f46").srgb_to_linear()
-	var rock_dark_col := Color.html("#7d482b").srgb_to_linear()
-
+## Precomputes a 1024x1024 terrain height grid once at startup so runtime queries never re-eval noise.
+func _build_height_cache() -> void:
+	var row := HEIGHT_CACHE_RES + 1
+	_height_cache.resize(row * row)
+	var step := WORLD_SIZE / float(HEIGHT_CACHE_RES)
 	var vi := 0
-	for iz in GRID_RES + 1:
+	for iz in row:
 		var z := -HALF_WORLD + float(iz) * step
-		var v_coord := float(iz) / float(GRID_RES)
-		for ix in GRID_RES + 1:
+		var in_z_band := z >= _track_min_z and z <= _track_max_z
+		for ix in row:
 			var x := -HALF_WORLD + float(ix) * step
-			var info := _closest_track_info(x, z)
-			var d: float = info["dist"]
-			var track_y: float = info["y"]
-			var dune_y := _desert_dune_height(x, z)
-			var flat_blend := smoothstep(TRACK_HALF_WIDTH - 0.8, TRACK_HALF_WIDTH + 9.5, d)
-			var berm := exp(-pow((d - (TRACK_HALF_WIDTH + 1.0)) * 0.55, 2.0)) * 0.28
-			var y := lerpf(track_y, dune_y, flat_blend) + berm
-			_terrain_y[vi] = y
-			verts[vi] = Vector3(x, y, z)
-			uvs[vi] = Vector2(float(ix) / float(GRID_RES), v_coord)
-
-			# Surface coloring: sandy roadbed, wheel ruts, desert dunes, and exposed sandstone/rock zones
-			var rockiness := WorldRules.terrain_zone_rockiness(x, z)
-			var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
-			var rock_patch := rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
-			var ground_base := dune_col.lerp(rock_patch, rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d))
-
-			var c := ground_base
-			if d < TRACK_HALF_WIDTH + 5.0:
-				var rut := exp(-pow((d - 1.55) * 1.45, 2.0))
-				var road := track_col.lerp(rock_patch, rockiness * 0.35).lerp(rut_col, rut * 0.85)
-				var edge := smoothstep(TRACK_HALF_WIDTH - 1.0, TRACK_HALF_WIDTH + 0.8, d)
-				var outer := smoothstep(TRACK_HALF_WIDTH + 0.8, TRACK_HALF_WIDTH + 4.8, d)
-				c = road.lerp(berm_col.lerp(rock_patch, rockiness * 0.5), edge).lerp(ground_base, outer)
-
-			var grain := (sin(x * 0.73 + z * 0.41) + cos(x * 0.37 - z * 0.83)) * 0.014
-			cols[vi] = Color(
-				clampf(c.r + grain, 0.0, 1.0),
-				clampf(c.g + grain * 0.85, 0.0, 1.0),
-				clampf(c.b + grain * 0.65, 0.0, 1.0)
-			)
+			if in_z_band and x >= _track_min_x and x <= _track_max_x:
+				_height_cache[vi] = _sample_analytic_height(x, z)
+			else:
+				_height_cache[vi] = _desert_dune_height(x, z)
 			vi += 1
 
+
+func _build_terrain_mesh() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = _create_sand_texture()
+	var uv_scale := 52.0 * (WORLD_SIZE / 380.0)
+	mat.uv1_scale = Vector3(uv_scale, uv_scale, 1.0)
+	mat.roughness = 0.96
+	mat.metallic = 0.0
+
+	var palette := {
+		"track": Color.html("#9e7a4b").srgb_to_linear(),
+		"rut": Color.html("#72522d").srgb_to_linear(),
+		"berm": Color.html("#c4a26e").srgb_to_linear(),
+		"dune": Color.html("#d6b883").srgb_to_linear(),
+		"rock_light": Color.html("#aa6f46").srgb_to_linear(),
+		"rock_dark": Color.html("#7d482b").srgb_to_linear(),
+	}
+
+	var chunk_quads := int(float(GRID_RES) / float(CHUNK_GRID))
+	var chunk_row := chunk_quads + 1
 	var indices := PackedInt32Array()
-	indices.resize(GRID_RES * GRID_RES * 6)
+	indices.resize(chunk_quads * chunk_quads * 6)
 	var ii := 0
-	var row := GRID_RES + 1
-	for iz in GRID_RES:
-		for ix in GRID_RES:
-			var a := iz * row + ix
+	for cz_i in chunk_quads:
+		for cx_i in chunk_quads:
+			var a := cz_i * chunk_row + cx_i
 			var b := a + 1
-			var c := a + row
+			var c := a + chunk_row
 			var d := c + 1
 			indices[ii] = a
 			indices[ii + 1] = b
@@ -561,19 +571,66 @@ func _build_terrain_mesh() -> void:
 			indices[ii + 5] = c
 			ii += 6
 
+	for chunk_z in CHUNK_GRID:
+		for chunk_x in CHUNK_GRID:
+			_build_terrain_chunk(chunk_x, chunk_z, chunk_quads, indices, mat, palette)
+
+
+func _build_terrain_chunk(
+	chunk_x: int,
+	chunk_z: int,
+	chunk_quads: int,
+	indices: PackedInt32Array,
+	mat: StandardMaterial3D,
+	palette: Dictionary
+) -> void:
+	var step := WORLD_SIZE / float(GRID_RES)
+	var cache_row := HEIGHT_CACHE_RES + 1
+	var cache_stride := int(float(HEIGHT_CACHE_RES) / float(GRID_RES))
+	var exact_stride := (HEIGHT_CACHE_RES % GRID_RES) == 0
+	var two_cache_step := 2.0 * (WORLD_SIZE / float(HEIGHT_CACHE_RES))
+	var chunk_row := chunk_quads + 1
+	var chunk_vcount := chunk_row * chunk_row
+	var ix_start := chunk_x * chunk_quads
+	var iz_start := chunk_z * chunk_quads
+
+	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
-	norms.resize(vcount)
-	norms.fill(Vector3.ZERO)
-	for tri in range(0, indices.size(), 3):
-		var i0 := indices[tri]
-		var i1 := indices[tri + 1]
-		var i2 := indices[tri + 2]
-		var n := (verts[i2] - verts[i0]).cross(verts[i1] - verts[i0])
-		norms[i0] += n
-		norms[i1] += n
-		norms[i2] += n
-	for i in vcount:
-		norms[i] = norms[i].normalized()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	verts.resize(chunk_vcount)
+	norms.resize(chunk_vcount)
+	cols.resize(chunk_vcount)
+	uvs.resize(chunk_vcount)
+
+	var vi := 0
+	for lz in chunk_row:
+		var iz := iz_start + lz
+		var z := -HALF_WORLD + float(iz) * step
+		var v_coord := float(iz) / float(GRID_RES)
+		var in_z_band := z >= _track_min_z and z <= _track_max_z
+		for lx in chunk_row:
+			var ix := ix_start + lx
+			var x := -HALF_WORLD + float(ix) * step
+			var y := 0.0
+			if exact_stride:
+				var cix := ix * cache_stride
+				var ciz := iz * cache_stride
+				y = _height_cache[ciz * cache_row + cix]
+				var hl := _height_cache[ciz * cache_row + maxi(cix - 1, 0)]
+				var hr := _height_cache[ciz * cache_row + mini(cix + 1, HEIGHT_CACHE_RES)]
+				var hd := _height_cache[maxi(ciz - 1, 0) * cache_row + cix]
+				var hu := _height_cache[mini(ciz + 1, HEIGHT_CACHE_RES) * cache_row + cix]
+				norms[vi] = Vector3(hl - hr, two_cache_step, hd - hu).normalized()
+			else:
+				y = _sample_cached_height(x, z)
+				norms[vi] = sample_normal(x, z)
+
+			verts[vi] = Vector3(x, y, z)
+			uvs[vi] = Vector2(float(ix) / float(GRID_RES), v_coord)
+			var d := _closest_track_raw(x, z).x if (in_z_band and x >= _track_min_x and x <= _track_max_x) else 99.0
+			cols[vi] = _terrain_vertex_color(x, z, d, palette)
+			vi += 1
 
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -586,19 +643,41 @@ func _build_terrain_mesh() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.albedo_texture = _create_sand_texture()
-	mat.uv1_scale = Vector3(52.0, 52.0, 1.0)
-	mat.roughness = 0.96
-	mat.metallic = 0.0
-
 	var terrain := MeshInstance3D.new()
-	terrain.name = "DesertTerrain"
+	terrain.name = "DesertTerrain_%d_%d" % [chunk_x, chunk_z]
 	terrain.mesh = mesh
 	terrain.material_override = mat
 	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(terrain)
+
+
+func _terrain_vertex_color(x: float, z: float, d: float, palette: Dictionary) -> Color:
+	var track_col: Color = palette["track"]
+	var rut_col: Color = palette["rut"]
+	var berm_col: Color = palette["berm"]
+	var dune_col: Color = palette["dune"]
+	var rock_light_col: Color = palette["rock_light"]
+	var rock_dark_col: Color = palette["rock_dark"]
+
+	var rockiness := WorldRules.terrain_zone_rockiness(x, z)
+	var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
+	var rock_patch := rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
+	var ground_base := dune_col.lerp(rock_patch, rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d))
+
+	var c := ground_base
+	if d < TRACK_HALF_WIDTH + 5.0:
+		var rut := exp(-pow((d - 1.55) * 1.45, 2.0))
+		var road := track_col.lerp(rock_patch, rockiness * 0.35).lerp(rut_col, rut * 0.85)
+		var edge := smoothstep(TRACK_HALF_WIDTH - 1.0, TRACK_HALF_WIDTH + 0.8, d)
+		var outer := smoothstep(TRACK_HALF_WIDTH + 0.8, TRACK_HALF_WIDTH + 4.8, d)
+		c = road.lerp(berm_col.lerp(rock_patch, rockiness * 0.5), edge).lerp(ground_base, outer)
+
+	var grain := (sin(x * 0.73 + z * 0.41) + cos(x * 0.37 - z * 0.83)) * 0.014
+	return Color(
+		clampf(c.r + grain, 0.0, 1.0),
+		clampf(c.g + grain * 0.85, 0.0, 1.0),
+		clampf(c.b + grain * 0.65, 0.0, 1.0)
+	)
 
 
 func _create_sand_texture() -> ImageTexture:
