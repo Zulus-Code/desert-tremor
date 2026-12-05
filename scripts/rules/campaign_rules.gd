@@ -27,6 +27,50 @@ var contracts_completed := 0
 var board_seed := 2301
 var active_contract: Dictionary = {}
 var last_contract_report: Dictionary = {}
+var cargo_hold: Dictionary = CargoRules.make_hold()
+var earl_upgrades: Dictionary = {}
+var last_cargo_sale: Dictionary = {}
+
+
+func collect_cargo_item(item: Dictionary) -> Dictionary:
+	var res := CargoRules.add_loot(cargo_hold, item)
+	cargo_hold = res["hold"] as Dictionary
+	return res
+
+
+func lose_cargo_on_death() -> Dictionary:
+	var res := CargoRules.drop_on_death(cargo_hold, Vector2.ZERO, 1, false)
+	cargo_hold = res["hold"] as Dictionary
+	return res
+
+
+func deliver_cargo_at_garage() -> Dictionary:
+	if (cargo_hold.get("items", []) as Array).is_empty():
+		return {"earned": 0, "credits": credits, "items_sold": 0, "hold": cargo_hold}
+	var res := CargoRules.deliver_at_garage(cargo_hold, credits)
+	cargo_hold = res["hold"] as Dictionary
+	credits = int(res["credits"])
+	last_cargo_sale = {
+		"earned": int(res["earned"]),
+		"items_sold": int(res["items_sold"]),
+		"credits_total": credits,
+	}
+	return res
+
+
+func buy_earl_upgrade(upgrade_id: String) -> Dictionary:
+	var res := CargoRules.buy_upgrade(upgrade_id, credits, earl_upgrades)
+	credits = int(res["credits"])
+	earl_upgrades = res["purchased"] as Dictionary
+	if bool(res["bought"]):
+		cargo_hold["capacity_kg"] = CargoRules.effective_capacity(earl_upgrades)
+		cargo_hold = CargoRules.recompute_hold(cargo_hold)
+	return {
+		"bought": bool(res["bought"]),
+		"credits": credits,
+		"purchased": earl_upgrades.duplicate(),
+		"capacity_kg": float(cargo_hold.get("capacity_kg", CargoRules.CAPACITY_KG)),
+	}
 
 
 func is_contract_mode() -> bool:
@@ -100,10 +144,15 @@ func start_campaign() -> Dictionary:
 	garage_repair_ready = false
 	cleanup_remaining = 0
 	campaign_won = false
+	cargo_hold = CargoRules.make_hold(CargoRules.effective_capacity(earl_upgrades))
+	last_cargo_sale.clear()
 	credits = 0
 	contracts_completed = 0
 	active_contract.clear()
 	last_contract_report.clear()
+	earl_upgrades.clear()
+	cargo_hold = CargoRules.make_hold()
+	last_cargo_sale.clear()
 	var cfg := WorldRules.get_zone_config(1)
 	return {
 		"mode": mode,
@@ -125,6 +174,8 @@ func start_debug_mission(mission_no: int) -> Dictionary:
 	garage_repair_ready = false
 	cleanup_remaining = 0
 	campaign_won = false
+	cargo_hold = CargoRules.make_hold(CargoRules.effective_capacity(earl_upgrades))
+	last_cargo_sale.clear()
 	var cfg := WorldRules.get_zone_config(target)
 	return {
 		"mode": mode,
@@ -197,11 +248,16 @@ func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> 
 			garage_repair_ready = false
 			repaired = true
 
+	var cargo_delivered := {}
+	if WorldRules.is_in_garage_pad(pos_xz) and not (cargo_hold.get("items", []) as Array).is_empty():
+		cargo_delivered = deliver_cargo_at_garage()
+
 	return {
 		"preload_zones": preload_list,
 		"activated_mission": activated_no,
 		"activated_contract": activated_contract,
 		"reported_contract": reported_contract,
+		"cargo_delivered": cargo_delivered,
 		"garage_repaired": repaired,
 		"mode": mode,
 		"target_mission_no": target_mission_no,

@@ -207,6 +207,12 @@ var _contract_too_loud := false
 var _contract_notice_toast := ""
 const CONTRACT_ZONE_ID := 100
 
+var _cargo_pickups: Array[Dictionary] = []
+var _cargo_pickup_seq := 0
+var _dropped_worm_ids: Dictionary = {}
+var _cargo_toast := ""
+var _cargo_toast_t := 0.0
+
 
 func start_world_campaign(
 	track: DesertTrack,
@@ -350,6 +356,7 @@ func _activate_contract(campaign: CampaignRules) -> void:
 	_acid_spits.clear()
 	_acid_pools.clear()
 	_sync_m4_acid_fx()
+	_dropped_worm_ids.clear()
 	_contract_bomb = BombRules.make_bomb()
 	_bomb_progress = 0.0
 	_bomb_fuse_remaining = 0.0
@@ -393,6 +400,9 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_victory_ready = false
 	_clear_contract_zone()
 	_contract_notice_toast = ""
+	_dropped_worm_ids.clear()
+	if failed and campaign != null:
+		_clear_cargo_pickups()
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
 	_mission_no = campaign.target_mission_no if campaign != null else _mission_no
 	_clear_radio_state()
@@ -609,6 +619,9 @@ func cleanup() -> void:
 	_victory_ready = false
 	_clear_contract_zone()
 	_contract_notice_toast = ""
+	_clear_cargo_pickups()
+	_cargo_toast = ""
+	_cargo_toast_t = 0.0
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -669,6 +682,17 @@ func update(
 			_queue_dialog_beat("garage_repair", RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.20, 0.35, 0.16)
+		var sold := step_events.get("cargo_delivered", {}) as Dictionary
+		if int(sold.get("earned", 0)) > 0:
+			var s_earn := int(sold.get("earned", 0))
+			var s_cnt := int(sold.get("items_sold", 0))
+			var s_tot := int(sold.get("credits", campaign.credits))
+			_cargo_toast = "Груз сдан (%d): +%d кр. · счёт %d кр." % [s_cnt, s_earn, s_tot]
+			_cargo_toast_t = 3.6
+			if rep.is_empty():
+				_queue_radio_entry("earl", "Трофеи приняты, Барсук! +%d кр., всего %d кр. Загляни в мастерскую ([E])." % [s_earn, s_tot], RADIO_LINE_DURATION)
+			if input != null:
+				input.rumble(0.18, 0.32, 0.14)
 
 	if _outro_active:
 		_outro_timer += delta
@@ -681,9 +705,12 @@ func update(
 
 	var is_contract := campaign != null and campaign.is_contract_mode()
 	var c_rules := campaign.active_contract.get("rules", {}) as Dictionary if is_contract else {}
+	var fx := CargoRules.hold_effects(campaign.cargo_hold, campaign.earl_upgrades) if campaign != null else CargoRules.hold_effects(CargoRules.make_hold(), {})
 	var noise := WormRules.noise_radius(speed, boosting) * WorldRules.tunnel_noise_multiplier(buggy_pos.x, buggy_pos.z)
 	if is_contract:
 		noise *= float(c_rules.get("noise_mult", 1.0))
+	if campaign != null:
+		noise *= float(fx["noise_mult"])
 	var bump_positions: Dictionary = {}
 	var just_hit := false
 	var just_exploded := false
@@ -713,6 +740,8 @@ func update(
 			just_hit = true
 
 	_update_worm_headings()
+	_poll_solo_worm_kills()
+	_step_cargo_pickups(delta, buggy_pos, input, campaign)
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
 	_sync_m4_acid_fx()
 	_sync_decoy_fx()
@@ -774,8 +803,8 @@ func update(
 	var nav_payload := _build_navigation_payload(buggy_pos2, buggy_fwd2, alive_count, bomb_st, max_hp, m4_done, waypoint, campaign)
 	var objective_str := _current_objective(alive_count, buggy_pos, campaign, waypoint)
 	var turret_targets := _build_turret_targets(bump_positions)
-	var reward_dmg := MineRules.M5_TURRET_DAMAGE_MULT if m5_done else (M2_TURRET_DAMAGE_MULT if m2_done else 1.0)
-	var boost_cd_mult := MineRules.M5_BOOST_COOLDOWN_MULT if m5_done else 1.0
+	var reward_dmg := (MineRules.M5_TURRET_DAMAGE_MULT if m5_done else (M2_TURRET_DAMAGE_MULT if m2_done else 1.0)) * float(fx["turret_dmg_mult"])
+	var boost_cd_mult := (MineRules.M5_BOOST_COOLDOWN_MULT if m5_done else 1.0) * float(fx["boost_cd_mult"])
 
 	var sp_title := DialogRules.speaker_title(_radio_speaker)
 	sp_title = MineRules.glitch_speaker_title(sp_title, jam, _elapsed)
@@ -859,6 +888,16 @@ func update(
 		"contract_reward": int(campaign.active_contract.get("reward", 0)) if is_contract else 0,
 		"last_contract_report": campaign.last_contract_report if campaign != null else {},
 		"reported_contract": not (step_events.get("reported_contract", {}) as Dictionary).is_empty(),
+		"cargo_weight_kg": float(fx["weight_kg"]),
+		"cargo_capacity_kg": float(fx["capacity_kg"]),
+		"cargo_value": int(fx["total_value"]),
+		"cargo_items": int(fx["item_count"]),
+		"cargo_heavy": bool(fx["heavy"]),
+		"cargo_overloaded": bool(fx["overloaded"]),
+		"cargo_speed_mult": float(fx["speed_mult"]),
+		"cargo_noise_mult": float(fx["noise_mult"]),
+		"cargo_toast": _cargo_toast,
+		"cargo_pickups": _pickup_positions_payload(),
 		"context_prompt": _context_prompt_code(buggy_pos, speed, bomb_st, campaign),
 	}
 
@@ -880,7 +919,7 @@ func _context_prompt_code(
 		code = _contract_context_prompt_code(buggy_pos, speed, campaign)
 	elif _is_in_unplanted_bomb_zone(buggy_pos):
 		code = "stop_to_plant" if absf(speed) > BombRules.SAFE_SPEED else "place_bomb"
-	elif campaign != null and not campaign.is_contract_mode() and WorldRules.is_in_garage_pad(Vector2(buggy_pos.x, buggy_pos.z)) and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT):
+	elif campaign != null and not campaign.is_contract_mode() and WorldRules.is_in_garage_pad(Vector2(buggy_pos.x, buggy_pos.z)) and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CLEANUP):
 		code = "open_contract_board"
 	elif campaign != null and (campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CONTRACT_TRANSIT or campaign.mode == CampaignRules.MODE_CONTRACT_RETURN):
 		code = "transit_route"
@@ -1078,11 +1117,13 @@ func _build_garage_repair_ring() -> void:
 func _update_hub_and_scars_visuals(campaign: CampaignRules) -> void:
 	var max_hp := _max_hp(campaign)
 	if _garage_ring != null:
+		var has_cargo := campaign != null and not (campaign.cargo_hold.get("items", []) as Array).is_empty()
 		var show_repair := (
 			campaign != null
 			and (
 				campaign.mode == CampaignRules.MODE_CONTRACT_RETURN
 				or campaign.mode == CampaignRules.MODE_FREEROAM
+				or has_cargo
 				or (campaign.mode == CampaignRules.MODE_TRANSIT and campaign.garage_repair_ready and player_hp < max_hp - 0.1)
 			)
 		)
@@ -1119,6 +1160,7 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_sync_decoy_fx()
 	_clear_sand_trails()
 	_m5_turret_targets.clear()
+	_dropped_worm_ids.clear()
 	if not is_retry:
 		_radio_queue.clear()
 
@@ -1854,6 +1896,7 @@ func _make_patrol_worm_dict(
 
 func _spawn_quarry_wave(wave_idx: int, count: int) -> void:
 	var list: Array[Dictionary] = []
+	_poll_solo_worm_kills()
 	var c_xz := BossRules.QUARRY_CENTER_XZ
 	var max_ext := WorldRules.WORLD_HALF_EXTENT - 40.0
 	for i in count:
@@ -1916,6 +1959,8 @@ func _step_mission6_combat(
 		_m6_boss_hp = maxf(0.0, float(next_boss.get("hp", 0.0)))
 		_m6_boss_alert = String(next_boss.get("alert_state", "listening"))
 		if bool(next_boss.get("dead", false)) or _m6_boss_hp <= 0.0:
+			worms[0] = next_boss
+			_poll_solo_worm_kills()
 			_m6_stage = BossRules.STAGE_BOMB
 			_hide_all_worms()
 			worms.clear()
@@ -2032,6 +2077,10 @@ func _trigger_m6_explosion() -> void:
 	if _m6_blast_dust != null:
 		_m6_blast_dust.restart()
 		_m6_blast_dust.emitting = true
+	var p1 := Vector2(_m6_bomb_pos.x, _m6_bomb_pos.z) + Vector2(11.0, 9.0)
+	var p2 := Vector2(_m6_bomb_pos.x, _m6_bomb_pos.z) + Vector2(9.0, -9.5)
+	_spawn_cargo_pickup(Vector3(p1.x, 0.0, p1.y), CargoRules.make_loot(CargoRules.LOOT_NEST_ORGAN, p1))
+	_spawn_cargo_pickup(Vector3(p2.x, 0.0, p2.y), CargoRules.make_loot(CargoRules.LOOT_CLUTCH_EGG, p2))
 
 
 func _spawn_cleanup_stragglers() -> void:
@@ -2060,6 +2109,7 @@ func _step_finale_cleanup(alive_count: int, campaign: CampaignRules, input: Inpu
 	var res := campaign.update_cleanup_count(alive_count)
 	if not bool(res.get("just_won", false)):
 		return
+	_poll_solo_worm_kills()
 	_hide_all_worms()
 	worms.clear()
 	_acid_spits.clear()
@@ -2516,9 +2566,17 @@ func _trigger_contract_blast(arch: String) -> void:
 			nm.visible = false
 		if nc != null:
 			nc.visible = true
+	var c2 := Vector2(_contract_center_pos.x, _contract_center_pos.z)
+	var out_dir := (_contract_approach_xz - c2).normalized()
+	if out_dir.length_squared() < 0.01:
+		out_dir = Vector2(0.0, 1.0)
+	var drop_xz := c2 + out_dir * 11.5
+	var loot_kind := CargoRules.LOOT_NEST_ORGAN if arch == ContractRules.ARCH_NEST else CargoRules.LOOT_CLUTCH_EGG
+	_spawn_cargo_pickup(Vector3(drop_xz.x, 0.0, drop_xz.y), CargoRules.make_loot(loot_kind, drop_xz))
 
 
 func _finish_contract_objective(campaign: CampaignRules, input: InputController) -> void:
+	_poll_solo_worm_kills()
 	completed = true
 	active = false
 	_hide_all_worms()
@@ -2930,8 +2988,13 @@ func _apply_player_damage(
 	player_hp = maxf(0.0, player_hp - final_dmg)
 	if rumble_heavy and input != null:
 		input.rumble(0.65, 0.90, 0.28)
-	if player_hp <= 0.0:
+	if player_hp <= 0.0 and not failed:
 		failed = true
+		if campaign != null:
+			var lost := campaign.lose_cargo_on_death()
+			if int(lost.get("lost_value", 0)) > 0:
+				_cargo_toast = "Груз потерян при гибели (-%d кр.)" % int(lost.get("lost_value", 0))
+				_cargo_toast_t = 4.0
 	return final_dmg
 
 
@@ -2973,6 +3036,10 @@ func _trigger_m2_explosion() -> void:
 		_slab_tween = create_tween().set_parallel(true)
 		_slab_tween.tween_property(_cave_slab, "position", SLAB_DROP_LOCAL, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		_slab_tween.tween_property(_cave_slab, "rotation", Vector3(0.16, 0.08, -0.14), 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	var c1 := Vector2(_cave_zone_pos.x, _cave_zone_pos.z) + Vector2(9.0, 10.0)
+	var c2 := Vector2(_cave_zone_pos.x, _cave_zone_pos.z) + Vector2(-8.0, 11.5)
+	_spawn_cargo_pickup(Vector3(c1.x, 0.0, c1.y), CargoRules.make_loot(CargoRules.LOOT_CLUTCH_EGG, c1))
+	_spawn_cargo_pickup(Vector3(c2.x, 0.0, c2.y), CargoRules.make_loot(CargoRules.LOOT_CLUTCH_EGG, c2))
 
 
 func _step_mission3(
@@ -3053,6 +3120,7 @@ func _step_mission3(
 
 
 func _spawn_station_wave(wave_idx: int, count: int) -> void:
+	_poll_solo_worm_kills()
 	worms.clear()
 	_prev_worm_positions.clear()
 	_worm_headings.clear()
@@ -4122,3 +4190,141 @@ func _sample_y(x: float, z: float) -> float:
 	if _track != null:
 		return _track.sample_height(x, z)
 	return 0.0
+
+
+func _clear_cargo_pickups() -> void:
+	for p in _cargo_pickups:
+		var node := p.get("node", null) as Node3D
+		if node != null and is_instance_valid(node):
+			var par := node.get_parent()
+			if par != null:
+				par.remove_child(node)
+			node.queue_free()
+	_cargo_pickups.clear()
+	_dropped_worm_ids.clear()
+
+
+func _poll_solo_worm_kills() -> void:
+	for w in worms:
+		var wid := String(w.get("id", ""))
+		if wid.is_empty():
+			continue
+		var dead := bool(w.get("dead", false)) or float(w.get("hp", 0.0)) <= 0.0
+		if not dead:
+			_dropped_worm_ids.erase(wid)
+		elif not _dropped_worm_ids.has(wid):
+			_dropped_worm_ids[wid] = true
+			var wp := w.get("pos", Vector3.ZERO) as Vector3
+			var origin := Vector2(wp.x, wp.z)
+			var is_elite := bool(w.get("elite", false)) or String(w.get("variant", "")) == WormRules.VARIANT_BOSS
+			_spawn_cargo_pickup(wp, CargoRules.loot_for_worm(String(w.get("variant", "")), origin, is_elite))
+
+
+func _spawn_cargo_pickup(raw_pos: Vector3, item: Dictionary) -> void:
+	if _hub_root == null:
+		return
+	_cargo_pickup_seq += 1
+	var px := raw_pos.x
+	var pz := raw_pos.z
+	var py := _sample_y(px, pz)
+	var pos := Vector3(px, py, pz)
+
+	var root := Node3D.new()
+	root.name = "CargoPickup_%d" % _cargo_pickup_seq
+	root.position = pos
+	_hub_root.add_child(root)
+
+	var rare := String(item.get("kind", "")) == CargoRules.LOOT_NEST_ORGAN or String(item.get("kind", "")) == CargoRules.LOOT_CLUTCH_EGG
+	var accent := Color(0.32, 0.96, 0.58) if rare else Color(1.0, 0.78, 0.22)
+
+	var box_mat := StandardMaterial3D.new()
+	box_mat.albedo_color = Color(0.68, 0.44, 0.14) if not rare else Color(0.18, 0.56, 0.34)
+	box_mat.metallic = 0.25
+	box_mat.roughness = 0.55
+	var box_mesh := BoxMesh.new()
+	box_mesh.size = Vector3(1.15, 0.72, 0.85)
+	var box := MeshInstance3D.new()
+	box.name = "CrateBody"
+	box.mesh = box_mesh
+	box.material_override = box_mat
+	box.position = Vector3(0.0, 0.42, 0.0)
+	root.add_child(box)
+
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = accent
+	orb_mat.emission_enabled = true
+	orb_mat.emission = accent
+	orb_mat.emission_energy_multiplier = 2.6
+	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var orb_mesh := BoxMesh.new()
+	orb_mesh.size = Vector3(0.32, 0.32, 0.32)
+	var orb := MeshInstance3D.new()
+	orb.name = "BeaconOrb"
+	orb.mesh = orb_mesh
+	orb.material_override = orb_mat
+	orb.position = Vector3(0.0, 1.25, 0.0)
+	orb.rotation = Vector3(0.5, 0.7, 0.0)
+	root.add_child(orb)
+
+	var ring := _make_ground_ring("PickupRing", 2.0, 2.35, Color(accent.r, accent.g, accent.b, 0.85), Vector3(0.0, 0.12, 0.0), true, root)
+	_cargo_pickups.append({
+		"id": _cargo_pickup_seq,
+		"item": item,
+		"pos": pos,
+		"node": root,
+		"orb": orb,
+		"ring": ring,
+	})
+
+
+func _step_cargo_pickups(delta: float, buggy_pos: Vector3, input: InputController, campaign: CampaignRules) -> void:
+	_cargo_toast_t = maxf(0.0, _cargo_toast_t - delta)
+	if _cargo_toast_t <= 0.0:
+		_cargo_toast = ""
+	var b2 := Vector2(buggy_pos.x, buggy_pos.z)
+	for i in range(_cargo_pickups.size() - 1, -1, -1):
+		var p := _cargo_pickups[i]
+		var orb := p.get("orb", null) as MeshInstance3D
+		if orb != null:
+			orb.rotation.y += delta * 1.4
+			orb.position.y = 1.25 + 0.14 * sin(_elapsed * 3.8 + float(i))
+		var ring := p.get("ring", null) as MeshInstance3D
+		if ring != null:
+			var sc := 0.94 + 0.06 * sin(_elapsed * 4.5 + float(i))
+			ring.scale = Vector3(sc, 1.0, sc)
+		if campaign == null or failed or _outro_active:
+			continue
+		var p3 := p.get("pos", Vector3.ZERO) as Vector3
+		if b2.distance_to(Vector2(p3.x, p3.z)) <= CargoRules.PICKUP_RADIUS:
+			var item := p.get("item", {}) as Dictionary
+			var res := campaign.collect_cargo_item(item)
+			var node := p.get("node", null) as Node3D
+			if node != null and is_instance_valid(node):
+				var par := node.get_parent()
+				if par != null:
+					par.remove_child(node)
+				node.queue_free()
+			_cargo_pickups.remove_at(i)
+			_cargo_toast = "Трофей: %s (+%d кг, +%d кр.)" % [
+				String(item.get("title", "Груз")),
+				roundi(float(item.get("weight_kg", 0.0))),
+				int(item.get("value", 0)),
+			]
+			if bool(res.get("overloaded", false)):
+				_cargo_toast += " · ПЕРЕГРУЗ!"
+			_cargo_toast_t = 3.2
+			if input != null:
+				if bool(res.get("overloaded", false)):
+					input.rumble(0.45, 0.28, 0.18)
+				else:
+					input.rumble(0.16, 0.12, 0.08)
+
+
+func _pickup_positions_payload() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for p in _cargo_pickups:
+		out.append({
+			"pos": p.get("pos", Vector3.ZERO),
+			"item": p.get("item", {}),
+		})
+	return out

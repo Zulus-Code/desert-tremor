@@ -107,6 +107,17 @@ repos:
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
+      - id: cargo-rule-tests
+        name: Headless cargo rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_cargo_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
       - id: campaign-rule-tests
         name: Headless campaign rule tests
         language: system
@@ -348,6 +359,17 @@ repos:
         pass_filenames: false
         entry: >-
           bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_contract_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: cargo-rule-tests-push
+        name: Headless cargo rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_cargo_rules.gd 2>&1);
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 

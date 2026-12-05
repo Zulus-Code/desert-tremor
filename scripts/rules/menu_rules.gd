@@ -26,6 +26,8 @@ var board_contracts: Array[Dictionary] = []
 var credits := 0
 var contracts_completed := 0
 var last_contract_report: Dictionary = {}
+var earl_upgrades: Dictionary = {}
+var last_cargo_sale: Dictionary = {}
 var in_contract := false
 var _opened_board_from_world := false
 
@@ -134,6 +136,13 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 			"subtitle": "Запросить 3 новых контракта PSS",
 		})
 		entries.append({
+			"id": "earl_shop",
+			"kind": "earl_shop",
+			"mission_no": active_mission_no,
+			"label": "Мастерская Эрла (%d кр.)" % credits,
+			"subtitle": "Багажник +40 кг, тихий протектор, турбина и БК турели за трофеи",
+		})
+		entries.append({
 			"id": "contract_back",
 			"kind": "contract_back",
 			"mission_no": active_mission_no,
@@ -141,6 +150,8 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 			"subtitle": "Вернуться в гараж" if _opened_board_from_world else "Вернуться в меню",
 		})
 		return entries
+	if subpage == "earl_shop":
+		return _build_shop_entries()
 	if victory_screen:
 		entries.append({
 			"id": "explore_freeroam",
@@ -252,6 +263,38 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 	return entries
 
 
+func _build_shop_entries() -> Array[Dictionary]:
+	var entries: Array[Dictionary] = []
+	for item in CargoRules.get_shop_catalog():
+		var uid := String(item["id"])
+		var price := int(item["price"])
+		var owned := bool(earl_upgrades.get(uid, false))
+		var affordable := credits >= price
+		var lbl := "[УСТАНОВЛЕНО] %s" % String(item["title"]) if owned else "%s — %d кр." % [String(item["title"]), price]
+		var sub := "Установлено на багги · %s" % String(item["subtitle"]) if owned else String(item["subtitle"])
+		if not owned and not affordable:
+			sub = "Нужно %d кр. · %s" % [price, String(item["subtitle"])]
+		entries.append({
+			"id": "shop_" + uid,
+			"kind": "shop_buy",
+			"upgrade_id": uid,
+			"price": price,
+			"owned": owned,
+			"affordable": affordable,
+			"mission_no": active_mission_no,
+			"label": lbl,
+			"subtitle": sub,
+		})
+	entries.append({
+		"id": "shop_back",
+		"kind": "shop_back",
+		"mission_no": active_mission_no,
+		"label": "Назад к доске заказов",
+		"subtitle": "Вернуться на доску PSS",
+	})
+	return entries
+
+
 ## Net connection fields are shown only on root menu pages that expose Host/Join buttons.
 func shows_net_fields() -> bool:
 	return not net_active and subpage == "" and not victory_screen
@@ -330,13 +373,17 @@ func set_contract_state(
 	cur_credits: int,
 	completed_cnt: int,
 	report: Dictionary,
-	contract_active: bool
+	contract_active: bool,
+	upgrades: Dictionary = {},
+	cargo_sale: Dictionary = {}
 ) -> void:
 	board_contracts = contracts.duplicate(true)
 	credits = cur_credits
 	contracts_completed = completed_cnt
 	last_contract_report = report.duplicate(true)
 	in_contract = contract_active
+	earl_upgrades = upgrades.duplicate()
+	last_cargo_sale = cargo_sale.duplicate()
 
 
 func open_contract_board(from_world: bool = false) -> void:
@@ -389,6 +436,10 @@ func toggle_menu() -> bool:
 		return is_open
 	if subpage == "controls":
 		subpage = ""
+		selected_index = 0
+		return is_open
+	if subpage == "earl_shop":
+		subpage = "contract_board"
 		selected_index = 0
 		return is_open
 	if subpage == "contract_board":
@@ -452,8 +503,8 @@ func activate_entry(index: int) -> Dictionary:
 			"mission_no": active_mission_no,
 			"reset_upgrades": false,
 		}
-	if kind.begins_with("contract_"):
-		return _activate_contract_entry(kind, chosen)
+	if kind.begins_with("contract_") or kind == "earl_shop" or kind.begins_with("shop_"):
+		return _activate_garage_entry(kind, chosen)
 	if kind == "controls" or kind == "controls_back":
 		subpage = "controls" if kind == "controls" else ""
 		selected_index = 0
@@ -469,10 +520,11 @@ func activate_entry(index: int) -> Dictionary:
 	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)
 
 
-func _activate_contract_entry(kind: String, chosen: Dictionary) -> Dictionary:
-	if kind == "contract_board":
-		_opened_board_from_world = false
-		subpage = "contract_board"
+func _activate_garage_entry(kind: String, chosen: Dictionary) -> Dictionary:
+	if kind == "contract_board" or kind == "earl_shop" or kind == "shop_back":
+		if kind == "contract_board":
+			_opened_board_from_world = false
+		subpage = "earl_shop" if kind == "earl_shop" else "contract_board"
 		selected_index = 0
 		return {"action": "subpage", "subpage": subpage}
 	if kind == "contract_back":
@@ -486,6 +538,8 @@ func _activate_contract_entry(kind: String, chosen: Dictionary) -> Dictionary:
 		return {"action": "subpage", "subpage": ""}
 	if kind == "contract_reroll":
 		return {"action": "reroll_contracts"}
+	if kind == "shop_buy":
+		return {"action": "buy_upgrade", "upgrade_id": String(chosen.get("upgrade_id", ""))}
 	var c_dict := (chosen.get("contract", {}) as Dictionary).duplicate(true)
 	is_open = false
 	has_active_mission = true

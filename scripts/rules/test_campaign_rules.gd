@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_garage_repair_and_checkpoint_restart()
 	_test_debug_launch_keeps_teleport_and_history()
 	_test_contract_lifecycle_transit_active_return_report()
+	_test_cargo_delivery_death_loss_and_earl_shop()
 	if _fails == 0:
 		print("ALL CAMPAIGN RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -159,3 +160,25 @@ func _test_contract_lifecycle_transit_active_return_report() -> void:
 	_check(int(rep.get("reward", 0)) == reward and c.credits == reward, "reporting at PSS Garage credits exact contract reward")
 	_check(c.contracts_completed == 1 and c.board_seed == start_seed + 1, "report advances board seed and completed counter")
 	_check(c.mode == CampaignRules.MODE_FREEROAM and c.active_contract.is_empty(), "reporting cleanly returns player to garage freeroam")
+
+
+func _test_cargo_delivery_death_loss_and_earl_shop() -> void:
+	var c := CampaignRules.new()
+	c.start_campaign()
+	for _i in range(4):
+		c.collect_cargo_item(CargoRules.make_loot(CargoRules.LOOT_CLUTCH_EGG, Vector2(950.0, 200.0)))
+	var fx_over := CargoRules.hold_effects(c.cargo_hold, c.earl_upgrades)
+	_check(bool(fx_over["overloaded"]), "collecting 4 clutch eggs overloads base 120 kg hold")
+	_check(float(fx_over["speed_mult"]) < 0.75 and float(fx_over["noise_mult"]) > 1.4, "overload reduces speed and increases noise")
+
+	var at_pad := c.step_position(WorldRules.GARAGE_REPAIR_XZ, 100.0)
+	var sold := at_pad.get("cargo_delivered", {}) as Dictionary
+	_check(int(sold.get("earned", 0)) > 0 and c.credits == int(sold.get("earned", 0)), "entering garage pad auto-delivers cargo into credits")
+	_check(float(c.cargo_hold["weight_kg"]) == 0.0, "delivered cargo clears buggy hold")
+
+	var buy_rack := c.buy_earl_upgrade("chassis_rack")
+	_check(bool(buy_rack["bought"]) and is_equal_approx(float(buy_rack["capacity_kg"]), 160.0), "buying chassis rack expands hold to 160 kg")
+
+	c.collect_cargo_item(CargoRules.make_loot(CargoRules.LOOT_NEST_ORGAN, Vector2(-900.0, -400.0)))
+	var loss := c.lose_cargo_on_death()
+	_check(int(loss["lost_value"]) > 0 and float(c.cargo_hold["weight_kg"]) == 0.0, "solo death wipes undelivered cargo")

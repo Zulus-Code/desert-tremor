@@ -37,6 +37,9 @@ var _armor_fill: StyleBoxFlat
 var _noise_val_lbl: Label
 var _noise_bar: ProgressBar
 var _noise_fill: StyleBoxFlat
+var _cargo_val_lbl: Label
+var _cargo_bar: ProgressBar
+var _cargo_fill: StyleBoxFlat
 var _boost_slot_panel: PanelContainer
 var _boost_slot_style: StyleBoxFlat
 var _boost_slot_lbl: Label
@@ -845,7 +848,7 @@ func _build_ui() -> void:
 func _build_buggy_cluster(base_style: StyleBoxFlat) -> void:
 	_buggy_panel = PanelContainer.new()
 	_buggy_panel.name = "BuggyClusterPanel"
-	_buggy_panel.custom_minimum_size = Vector2(318.0, 0.0)
+	_buggy_panel.custom_minimum_size = Vector2(348.0, 0.0)
 	var cluster_st := base_style.duplicate() as StyleBoxFlat
 	cluster_st.bg_color = Color(0.06, 0.08, 0.10, 0.86)
 	cluster_st.border_color = Color(0.96, 0.74, 0.34, 0.36)
@@ -939,6 +942,14 @@ func _build_buggy_cluster(base_style: StyleBoxFlat) -> void:
 	_noise_val_lbl.text = "0 м · ТИХО"
 	_noise_bar.value = 0.05
 	col.add_child(noise_row["root"] as Control)
+
+	var cargo_row := _make_gauge_row("CargoGauge", "ГРУЗ", 6.0)
+	_cargo_val_lbl = cargo_row["val"] as Label
+	_cargo_bar = cargo_row["bar"] as ProgressBar
+	_cargo_fill = cargo_row["fill"] as StyleBoxFlat
+	_cargo_val_lbl.text = "0/120 кг · шум +0%"
+	_cargo_bar.value = 0.0
+	col.add_child(cargo_row["root"] as Control)
 
 	var slots_row := HBoxContainer.new()
 	slots_row.name = "ModuleSlotsRow"
@@ -1486,7 +1497,7 @@ func _format_context_prompt(code: String, device: String) -> String:
 	var msg := ""
 	match code:
 		"open_contract_board":
-			msg = "Нажмите %s — Доска заказов PSS" % use_btn
+			msg = "Нажмите %s — Доска PSS и мастерская Эрла" % use_btn
 		"scan_recon":
 			msg = "Сканирование зоны: удерживайтесь в кольце без лишнего шума..."
 		"recon_too_loud":
@@ -1661,6 +1672,7 @@ func set_combat_status(
 		_noise_bar.value = 0.04 if on_rock else maxf(0.04, HudRules.noise_ratio(noise_m, HudRules.RADAR_DEFAULT_RANGE_M))
 	if _noise_fill != null:
 		_noise_fill.bg_color = Color(n_col.r, n_col.g, n_col.b, 0.95)
+	_update_cargo_gauge(extra)
 
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
 	var decoy_max_cd := float(extra.get("decoy_max_cooldown", WormRules.DECOY_COOLDOWN))
@@ -1711,6 +1723,9 @@ func set_combat_status(
 	elif radio_body.is_empty() and not notice.is_empty():
 		_notice_label.add_theme_color_override("font_color", _speaker_id_color(speaker_id))
 		_notice_label.text = notice
+	elif radio_body.is_empty() and not String(extra.get("cargo_toast", "")).is_empty():
+		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
+		_notice_label.text = String(extra.get("cargo_toast", ""))
 	else:
 		_notice_label.text = ""
 
@@ -1726,6 +1741,37 @@ func set_combat_status(
 		var show_ctx := not ctx_msg.is_empty() and (not dialog_up or ctx_code != "transit_route")
 		_context_label.text = ctx_msg
 		_context_panel.visible = show_ctx
+
+
+func _update_cargo_gauge(extra: Dictionary) -> void:
+	if _cargo_val_lbl == null:
+		return
+	var w_kg := float(extra.get("cargo_weight_kg", 0.0))
+	var cap_kg := maxf(float(extra.get("cargo_capacity_kg", CargoRules.CAPACITY_KG)), 1.0)
+	var val := int(extra.get("cargo_value", 0))
+	var noise_pct := maxi(0, roundi((float(extra.get("cargo_noise_mult", 1.0)) - 1.0) * 100.0))
+	var overloaded := bool(extra.get("cargo_overloaded", false))
+	var heavy := bool(extra.get("cargo_heavy", false))
+	var credits := int(extra.get("credits", 0))
+	var txt := "%d/%d кг" % [roundi(w_kg), roundi(cap_kg)]
+	if val > 0:
+		txt += " (%d кр.)" % val
+	elif credits > 0:
+		txt += " · %d кр." % credits
+	txt += " · шум +%d%%" % noise_pct
+	var col := Color(0.56, 0.88, 0.72)
+	if overloaded:
+		txt += " · ПЕРЕГРУЗ!"
+		col = Color(1.0, 0.30, 0.24)
+	elif heavy:
+		txt += " · ТЯЖЕЛО"
+		col = Color(1.0, 0.78, 0.28)
+	_cargo_val_lbl.text = txt
+	_cargo_val_lbl.add_theme_color_override("font_color", col)
+	if _cargo_bar != null:
+		_cargo_bar.value = clampf(w_kg / cap_kg, 0.0, 1.0)
+	if _cargo_fill != null:
+		_cargo_fill.bg_color = Color(col.r, col.g, col.b, 0.95)
 
 
 func _update_dialog_panel(

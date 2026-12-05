@@ -51,6 +51,12 @@ func handle_back() -> bool:
 		_rebuild_buttons()
 		_sync_visibility()
 		return true
+	if rules.subpage == "earl_shop":
+		rules.subpage = "contract_board"
+		rules.selected_index = 0
+		_rebuild_buttons()
+		_sync_visibility()
+		return true
 	if rules.subpage == "contract_board":
 		_emit_action(rules.activate_entry(maxi(0, rules.build_entries().size() - 1)))
 		return true
@@ -65,7 +71,9 @@ func sync_contract_state(campaign: CampaignRules) -> void:
 		campaign.credits,
 		campaign.contracts_completed,
 		campaign.last_contract_report,
-		campaign.is_contract_mode()
+		campaign.is_contract_mode(),
+		campaign.earl_upgrades,
+		campaign.last_cargo_sale
 	)
 	if rules.is_open:
 		_rebuild_buttons()
@@ -364,8 +372,11 @@ func _rebuild_buttons() -> void:
 		_buttons_box.add_child(_build_controls_card())
 	elif rules.subpage == "contract_board":
 		_buttons_box.add_child(_build_contract_board_header())
+	elif rules.subpage == "earl_shop":
+		_buttons_box.add_child(_build_earl_shop_header())
 	if _panel != null:
-		_panel.custom_minimum_size = Vector2(700.0, 0.0) if rules.subpage == "contract_board" else Vector2(620.0, 0.0)
+		var wide := rules.subpage == "contract_board" or rules.subpage == "earl_shop"
+		_panel.custom_minimum_size = Vector2(700.0, 0.0) if wide else Vector2(620.0, 0.0)
 
 	var entries := rules.build_entries()
 	var added_test_header := false
@@ -519,6 +530,62 @@ func _build_contract_board_header() -> Control:
 	return card
 
 
+func _build_earl_shop_header() -> Control:
+	var card := PanelContainer.new()
+	card.name = "EarlShopHeader"
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.11, 0.10, 0.08, 0.96)
+	st.border_color = Color(1.0, 0.78, 0.30, 0.55)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(8)
+	st.content_margin_left = 16
+	st.content_margin_right = 16
+	st.content_margin_top = 12
+	st.content_margin_bottom = 12
+	card.add_theme_stylebox_override("panel", st)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	card.add_child(col)
+
+	var top_row := HBoxContainer.new()
+	col.add_child(top_row)
+
+	var hdr := Label.new()
+	hdr.text = "МАСТЕРСКАЯ ЭРЛА · ГАРАЖ PSS"
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_theme_font_size_override("font_size", 15)
+	hdr.add_theme_color_override("font_color", Color(1.0, 0.82, 0.34))
+	top_row.add_child(hdr)
+
+	var bank_lbl := Label.new()
+	bank_lbl.name = "ShopCreditsLabel"
+	bank_lbl.text = "Баланс: %d кр." % rules.credits
+	bank_lbl.add_theme_font_size_override("font_size", 14)
+	bank_lbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.62))
+	top_row.add_child(bank_lbl)
+
+	if not rules.last_cargo_sale.is_empty():
+		var sale := rules.last_cargo_sale
+		var sale_lbl := Label.new()
+		sale_lbl.name = "LastCargoSaleLabel"
+		sale_lbl.text = "Последний заезд: сдано трофеев %d · +%d кр." % [
+			int(sale.get("items_sold", 0)),
+			int(sale.get("earned", 0)),
+		]
+		sale_lbl.add_theme_font_size_override("font_size", 13)
+		sale_lbl.add_theme_color_override("font_color", Color(0.56, 0.92, 0.88))
+		col.add_child(sale_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "«Привёз трофеи из пустыни? Потрать кредиты с умом — пока не порвали мосты.»"
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub_lbl.add_theme_font_size_override("font_size", 12)
+	sub_lbl.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
+	col.add_child(sub_lbl)
+	return card
+
+
 func _entry_label_color(kind: String, entry: Dictionary = {}) -> Color:
 	var col := Color(0.95, 0.94, 0.90)
 	if kind == "contract_accept":
@@ -529,9 +596,18 @@ func _entry_label_color(kind: String, entry: Dictionary = {}) -> Color:
 			col = Color(1.0, 0.84, 0.34)
 		else:
 			col = Color(0.45, 0.96, 0.58)
+	elif kind == "earl_shop":
+		col = Color(1.0, 0.80, 0.34)
+	elif kind == "shop_buy":
+		if bool(entry.get("owned", false)):
+			col = Color(0.45, 0.96, 0.58)
+		elif bool(entry.get("affordable", false)):
+			col = Color(1.0, 0.84, 0.36)
+		else:
+			col = Color(0.72, 0.62, 0.56)
 	elif kind == "contract_board" or kind == "net_host" or kind == "net_join" or kind == "net_leave":
 		col = Color(0.45, 0.92, 0.90)
-	elif kind == "contract_reroll" or kind == "controls":
+	elif kind == "contract_reroll" or kind == "shop_back" or kind == "controls":
 		col = Color(0.56, 0.88, 1.0)
 	elif kind == "freeroam_explore":
 		col = Color(0.45, 0.96, 0.62)

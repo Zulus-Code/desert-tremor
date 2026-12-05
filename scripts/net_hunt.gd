@@ -27,12 +27,19 @@ var _rng := RandomNumberGenerator.new()
 var _lives: Dictionary = {}
 var _kills: Dictionary = {}
 var _poses: Dictionary = {}
+var _holds: Dictionary = {}
+var _coop_credits: Dictionary = {}
+var _drops: Array[Dictionary] = []
+var _drop_seq := 0
 var _spawn_cd := 0.0
 var _worm_seq := 0
 var _snapshot_t := 0.0
 
 ## Replicated view of every hunter: peer -> {hp, dead, respawn_t, kills}.
 var _scoreboard: Dictionary = {}
+var _peer_cargo: Dictionary = {}
+var _replicated_drops: Array[Dictionary] = []
+var _drop_nodes: Dictionary = {}
 ## peer -> {rig, label, target, speed, steer, turret, spin}.
 var _remotes: Dictionary = {}
 var _seen_attack_seq: Dictionary = {}
@@ -73,7 +80,14 @@ func start() -> void:
 	_lives.clear()
 	_kills.clear()
 	_poses.clear()
+	_holds.clear()
+	_coop_credits.clear()
+	_drops.clear()
+	_drop_seq = 0
 	_scoreboard.clear()
+	_peer_cargo.clear()
+	_replicated_drops.clear()
+	_clear_drop_nodes()
 	_seen_attack_seq.clear()
 	_spawn_cd = 2.0
 	_snapshot_t = 0.0
@@ -93,6 +107,9 @@ func start() -> void:
 func stop() -> void:
 	active = false
 	_clear_worms()
+	_drops.clear()
+	_replicated_drops.clear()
+	_clear_drop_nodes()
 	for pid: int in _remotes.keys():
 		_free_remote(pid)
 	for vis in _visuals:
@@ -129,6 +146,8 @@ func stats() -> Dictionary:
 		"hunting": hunting,
 		"hp": _local_hp,
 		"scoreboard": _scoreboard.duplicate(true),
+		"drops": _replicated_drops.size(),
+		"cargo": _peer_cargo.duplicate(true),
 	}
 
 
@@ -150,7 +169,11 @@ func step(dt: float, local: Dictionary) -> Dictionary:
 	var my_id := _session.local_peer_id()
 	var speed := float(local.get("speed", 0.0))
 	var boosting := bool(local.get("boosting", false))
-	var noise := WormRules.noise_radius(speed, boosting) if not _local_dead else 0.0
+	var my_cargo := _peer_cargo.get(my_id, {}) as Dictionary
+	var w_kg := float(my_cargo.get("weight_kg", 0.0))
+	var c_noise_mult := CargoRules.noise_multiplier(w_kg)
+	var c_speed_mult := CargoRules.speed_multiplier(w_kg)
+	var noise := (WormRules.noise_radius(speed, boosting) * c_noise_mult) if not _local_dead else 0.0
 	var prev_hp := _local_hp
 
 	_send_pose(dt, local)
@@ -164,6 +187,7 @@ func step(dt: float, local: Dictionary) -> Dictionary:
 		_apply_local_life(_scoreboard.get(1, {}) as Dictionary)
 
 	_sync_visuals(dt, local.get("pos", Vector3.ZERO) as Vector3)
+	_sync_drop_visuals(dt)
 	_step_remotes(dt)
 	_notice_t = maxf(0.0, _notice_t - dt)
 	if _notice_t <= 0.0:
@@ -199,6 +223,15 @@ func step(dt: float, local: Dictionary) -> Dictionary:
 		"notice": _notice,
 		"net_status": _status_text(noise),
 		"campaign_mode": CoopRules.MODE_NET_HUNT,
+		"cargo_weight_kg": w_kg,
+		"cargo_capacity_kg": CargoRules.CAPACITY_KG,
+		"cargo_value": int(my_cargo.get("value", 0)),
+		"cargo_heavy": CargoRules.is_heavy(w_kg),
+		"cargo_overloaded": CargoRules.is_overloaded(w_kg),
+		"cargo_speed_mult": c_speed_mult,
+		"cargo_noise_mult": c_noise_mult,
+		"credits": int(my_cargo.get("credits", 0)),
+		"drops": _replicated_drops.size(),
 	}
 
 
@@ -279,6 +312,9 @@ func _host_step(dt: float) -> void:
 	if _spawn_cd <= 0.0 and not anchors.is_empty() and active_slots < CoopRules.desired_worm_count(_session.roster.size()):
 		_host_spawn_worm(anchors, rock_check)
 
+	_host_step_cargo()
+	_sync_host_cargo_view()
+
 	for pid: int in _session.roster:
 		var life := _lives[pid] as Dictionary
 		_scoreboard[pid] = {
@@ -302,12 +338,14 @@ func _hunter_list() -> Array[Dictionary]:
 		var pos := pose["pos"] as Vector3
 		var spd := float(pose["speed"])
 		var boost := bool(pose["boosting"])
+		var hold := _holds.get(pid, CargoRules.make_hold()) as Dictionary
+		var cn := CargoRules.noise_multiplier(float(hold.get("weight_kg", 0.0)), float(hold.get("capacity_kg", CargoRules.CAPACITY_KG)))
 		out.append({
 			"peer": pid,
 			"pos": pos,
 			"speed": spd,
 			"boosting": boost,
-			"noise_radius": WormRules.noise_radius(spd, boost),
+			"noise_radius": WormRules.noise_radius(spd, boost) * cn,
 			"on_rock": WorldRules.is_buggy_on_rock(pos.x, pos.z),
 			"alive": not bool(life["dead"]),
 			"decoys": [],
@@ -339,7 +377,21 @@ func _host_damage_hunter(peer_id: int, amount: float) -> void:
 	var life := CoopRules.damage_player(_lives[peer_id] as Dictionary, amount)
 	_lives[peer_id] = life
 	if bool(life["just_died"]):
-		_rpc_event.rpc("%s подбит! Возрождение через %d с" % [_session.player_name(peer_id), roundi(CoopRules.RESPAWN_SEC)])
+		var cur_hold := _holds.get(peer_id, CargoRules.make_hold()) as Dictionary
+		var drop_xz := Vector2.ZERO
+		if _poses.has(peer_id):
+			var dp := (_poses[peer_id] as Dictionary).get("pos", Vector3.ZERO) as Vector3
+			drop_xz = Vector2(dp.x, dp.z)
+		_drop_seq += 1
+		var d_res := CargoRules.drop_on_death(cur_hold, drop_xz, peer_id, true, _drop_seq)
+		_holds[peer_id] = d_res["hold"]
+		var drop := d_res.get("drop", {}) as Dictionary
+		if not drop.is_empty():
+			_drops.append(drop)
+			_sync_host_cargo_view()
+			_rpc_event.rpc("%s подбит — груз (%d кг) на песке!" % [_session.player_name(peer_id), roundi(float(drop["weight_kg"]))])
+		else:
+			_rpc_event.rpc("%s подбит! Возрождение через %d с" % [_session.player_name(peer_id), roundi(CoopRules.RESPAWN_SEC)])
 
 
 func _host_damage_worm(worm_id: String, amount: float, shooter: int) -> void:
@@ -351,18 +403,87 @@ func _host_damage_worm(worm_id: String, amount: float, shooter: int) -> void:
 		var updated := WormRules.damage_worm(worms[i], amount, true)
 		worms[i] = updated
 		if bool(updated.get("dead", false)):
-			_host_credit_kill(shooter, String(updated.get("label", "червя")))
+			_host_credit_kill(shooter, updated)
 		return
 
 
-func _host_credit_kill(shooter: int, label: String) -> void:
+func _host_credit_kill(shooter: int, worm: Dictionary) -> void:
+	_ensure_hunter(shooter)
 	_kills[shooter] = int(_kills.get(shooter, 0)) + 1
-	_rpc_event.rpc("%s добил: %s" % [_session.player_name(shooter), label])
+	var wp := worm.get("pos", Vector3.ZERO) as Vector3
+	var item := CargoRules.loot_for_worm(String(worm.get("variant", "")), Vector2(wp.x, wp.z), bool(worm.get("elite", false)))
+	var add_res := CargoRules.add_loot(_holds.get(shooter, CargoRules.make_hold()) as Dictionary, item)
+	_holds[shooter] = add_res["hold"]
+	_sync_host_cargo_view()
+	_rpc_event.rpc("%s добил: %s (+%d кг, +%d кр.)" % [
+		_session.player_name(shooter),
+		String(worm.get("label", "червя")),
+		roundi(float(item.get("weight_kg", 0.0))),
+		int(item.get("value", 0)),
+	])
 
 
 func _ensure_hunter(peer_id: int) -> void:
 	if not _lives.has(peer_id):
 		_lives[peer_id] = CoopRules.make_player_life()
+	if not _holds.has(peer_id):
+		_holds[peer_id] = CargoRules.make_hold()
+	if not _coop_credits.has(peer_id):
+		_coop_credits[peer_id] = 0
+
+
+func _host_step_cargo() -> void:
+	for di in range(_drops.size() - 1, -1, -1):
+		var drop := _drops[di]
+		for pid: int in _session.roster:
+			var life := _lives.get(pid, {}) as Dictionary
+			if bool(life.get("dead", false)) or not _poses.has(pid):
+				continue
+			var p3 := (_poses[pid] as Dictionary).get("pos", Vector3.ZERO) as Vector3
+			var p_res := CargoRules.pickup_drop(_holds.get(pid, CargoRules.make_hold()) as Dictionary, drop, Vector2(p3.x, p3.z))
+			if bool(p_res.get("picked", false)):
+				_holds[pid] = p_res["hold"]
+				_drops.remove_at(di)
+				_rpc_event.rpc("%s подобрал груз (+%d кг, +%d кр.)" % [
+					_session.player_name(pid),
+					roundi(float(p_res.get("added_weight", 0.0))),
+					int(p_res.get("added_value", 0)),
+				])
+				break
+
+	for pid: int in _session.roster:
+		var life := _lives.get(pid, {}) as Dictionary
+		if bool(life.get("dead", false)) or not _poses.has(pid):
+			continue
+		var hold := _holds.get(pid, CargoRules.make_hold()) as Dictionary
+		if (hold.get("items", []) as Array).is_empty():
+			continue
+		var p3 := (_poses[pid] as Dictionary).get("pos", Vector3.ZERO) as Vector3
+		if WorldRules.is_in_garage_pad(Vector2(p3.x, p3.z)):
+			var sold := CargoRules.deliver_at_garage(hold, int(_coop_credits.get(pid, 0)))
+			_holds[pid] = sold["hold"]
+			_coop_credits[pid] = int(sold["credits"])
+			_rpc_event.rpc("%s сдал груз в Гараж PSS: +%d кр." % [_session.player_name(pid), int(sold.get("earned", 0))])
+
+
+func _sync_host_cargo_view() -> void:
+	_replicated_drops.clear()
+	for d in _drops:
+		var dp := d.get("pos_xz", Vector2.ZERO) as Vector2
+		_replicated_drops.append({
+			"id": int(d["id"]),
+			"pos_xz": dp,
+			"value": int(d.get("total_value", 0)),
+			"weight_kg": float(d.get("weight_kg", 0.0)),
+		})
+	_peer_cargo.clear()
+	for pid: int in _session.roster:
+		var h := _holds.get(pid, CargoRules.make_hold()) as Dictionary
+		_peer_cargo[pid] = {
+			"weight_kg": float(h.get("weight_kg", 0.0)),
+			"value": int(h.get("total_value", 0)),
+			"credits": int(_coop_credits.get(pid, 0)),
+		}
 
 
 func _make_snapshot() -> Dictionary:
@@ -373,7 +494,15 @@ func _make_snapshot() -> Dictionary:
 	for pid: int in _scoreboard:
 		var sb := _scoreboard[pid] as Dictionary
 		ps.append([pid, float(sb["hp"]), bool(sb["dead"]), float(sb["respawn_t"]), int(sb["kills"])])
-	return {"w": ws, "p": ps}
+	var ds: Array = []
+	for d in _drops:
+		var dp := d.get("pos_xz", Vector2.ZERO) as Vector2
+		ds.append([int(d["id"]), dp.x, dp.y, int(d.get("total_value", 0)), float(d.get("weight_kg", 0.0))])
+	var hs: Array = []
+	for pid: int in _session.roster:
+		var c := _peer_cargo.get(pid, {}) as Dictionary
+		hs.append([pid, float(c.get("weight_kg", 0.0)), int(c.get("value", 0)), int(c.get("credits", 0))])
+	return {"w": ws, "p": ps, "d": ds, "h": hs}
 
 
 static func _worm_dead(w: Dictionary) -> bool:
@@ -557,6 +686,9 @@ func _on_peer_left(peer_id: int, player_name: String) -> void:
 	_free_remote(peer_id)
 	_poses.erase(peer_id)
 	_lives.erase(peer_id)
+	_holds.erase(peer_id)
+	_coop_credits.erase(peer_id)
+	_peer_cargo.erase(peer_id)
 
 
 func _on_relay_status(text: String, _ok: bool) -> void:
@@ -577,7 +709,7 @@ func _on_local_worm_damaged(worm_id: String, amount: float, killed: bool) -> voi
 		if killed:
 			for w in worms:
 				if String(w.get("id", "")) == worm_id:
-					_host_credit_kill(1, String(w.get("label", "червя")))
+					_host_credit_kill(1, w)
 					break
 		return
 	_rpc_damage_worm.rpc_id(1, worm_id, amount)
@@ -621,6 +753,23 @@ func _rpc_snapshot(data: Dictionary) -> void:
 	for row: Array in data.get("p", []) as Array:
 		if row.size() >= 5:
 			_scoreboard[int(row[0])] = {"hp": float(row[1]), "dead": bool(row[2]), "respawn_t": float(row[3]), "kills": int(row[4])}
+	_replicated_drops.clear()
+	for d_row: Array in data.get("d", []) as Array:
+		if d_row.size() >= 5:
+			_replicated_drops.append({
+				"id": int(d_row[0]),
+				"pos_xz": Vector2(float(d_row[1]), float(d_row[2])),
+				"value": int(d_row[3]),
+				"weight_kg": float(d_row[4]),
+			})
+	_peer_cargo.clear()
+	for h_row: Array in data.get("h", []) as Array:
+		if h_row.size() >= 4:
+			_peer_cargo[int(h_row[0])] = {
+				"weight_kg": float(h_row[1]),
+				"value": int(h_row[2]),
+				"credits": int(h_row[3]),
+			}
 	_apply_local_life(_scoreboard.get(_session.local_peer_id(), {}) as Dictionary)
 
 
@@ -641,3 +790,70 @@ func _rpc_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
 func _rpc_event(text: String) -> void:
 	if active:
 		_post_notice(text)
+
+
+func _clear_drop_nodes() -> void:
+	for did in _drop_nodes.keys():
+		var node := _drop_nodes[did] as Node3D
+		if node != null and is_instance_valid(node):
+			remove_child(node)
+			node.queue_free()
+	_drop_nodes.clear()
+
+
+func _sync_drop_visuals(dt: float) -> void:
+	var seen: Dictionary = {}
+	for d in _replicated_drops:
+		var did := int(d["id"])
+		seen[did] = true
+		var node := _drop_nodes.get(did, null) as Node3D
+		if node == null:
+			node = _make_coop_drop_node(did, d.get("pos_xz", Vector2.ZERO) as Vector2)
+			_drop_nodes[did] = node
+		var orb := node.get_node_or_null("BeaconOrb") as Node3D
+		if orb != null:
+			orb.rotation.y += dt * 1.6
+	for did in _drop_nodes.keys():
+		if not seen.has(did):
+			var node := _drop_nodes[did] as Node3D
+			if node != null and is_instance_valid(node):
+				remove_child(node)
+				node.queue_free()
+			_drop_nodes.erase(did)
+
+
+func _make_coop_drop_node(drop_id: int, pos_xz: Vector2) -> Node3D:
+	var py := _track.sample_height(pos_xz.x, pos_xz.y) if _track != null else 0.0
+	var root := Node3D.new()
+	root.name = "CoopDrop_%d" % drop_id
+	root.position = Vector3(pos_xz.x, py, pos_xz.y)
+	add_child(root)
+
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.84, 0.56, 0.16)
+	mat.metallic = 0.25
+	mat.roughness = 0.55
+	var bmesh := BoxMesh.new()
+	bmesh.size = Vector3(1.2, 0.74, 0.9)
+	var box := MeshInstance3D.new()
+	box.mesh = bmesh
+	box.material_override = mat
+	box.position = Vector3(0.0, 0.42, 0.0)
+	root.add_child(box)
+
+	var orb_mat := StandardMaterial3D.new()
+	orb_mat.albedo_color = Color(1.0, 0.80, 0.22)
+	orb_mat.emission_enabled = true
+	orb_mat.emission = Color(1.0, 0.80, 0.22)
+	orb_mat.emission_energy_multiplier = 2.6
+	orb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var omesh := BoxMesh.new()
+	omesh.size = Vector3(0.36, 0.36, 0.36)
+	var orb := MeshInstance3D.new()
+	orb.name = "BeaconOrb"
+	orb.mesh = omesh
+	orb.material_override = orb_mat
+	orb.position = Vector3(0.0, 1.32, 0.0)
+	orb.rotation = Vector3(0.5, 0.6, 0.0)
+	root.add_child(orb)
+	return root

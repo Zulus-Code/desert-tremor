@@ -25,6 +25,7 @@ var input := InputController.new()
 var campaign := CampaignRules.new()
 var _active_mission_no := 1
 var _boost_cd_mult := 1.0
+var _cargo_speed_mult := 1.0
 var _atmo_current: Dictionary = {}
 
 var _sky_material: ProceduralSkyMaterial
@@ -334,6 +335,15 @@ func _on_menu_action(action: Dictionary) -> void:
 			campaign.reroll_contract_board()
 			if game_menu != null:
 				game_menu.sync_contract_state(campaign)
+		"buy_upgrade":
+			var up_id := String(action.get("upgrade_id", ""))
+			var b_res := campaign.buy_earl_upgrade(up_id)
+			if game_menu != null:
+				game_menu.sync_contract_state(campaign)
+				if bool(b_res.get("bought", false)):
+					game_menu.set_status("Установлено: %s · Остаток: %d кр." % [_shop_upgrade_title(up_id), int(b_res.get("credits", 0))], false)
+				else:
+					game_menu.set_status("Недостаточно кредитов или уже установлено", true)
 		"start_contract":
 			_start_contract(action.get("contract", {}) as Dictionary)
 		"explore_freeroam":
@@ -382,6 +392,7 @@ func _return_to_main_menu() -> void:
 		turret.damage_mult = 1.0
 		turret.reset()
 	_boost_cd_mult = 1.0
+	_cargo_speed_mult = 1.0
 	if rig != null:
 		rig.set_armor_plates(false)
 	if hud != null:
@@ -406,6 +417,7 @@ func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String =
 		turret.reset()
 	if reset_upgrades:
 		_boost_cd_mult = 1.0
+		_cargo_speed_mult = 1.0
 	if rig != null and reset_upgrades:
 		rig.set_armor_plates(false)
 	if hud != null:
@@ -549,7 +561,7 @@ func _process(delta: float) -> void:
 		and input.use_pressed
 		and game_menu != null
 		and not campaign.is_contract_mode()
-		and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT)
+		and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CLEANUP)
 		and WorldRules.is_in_garage_pad(Vector2(_pos.x, _pos.z))
 	):
 		if hud != null:
@@ -565,6 +577,11 @@ func _process(delta: float) -> void:
 	_cam_yaw_offset = wrapf(_cam_yaw_offset - input.mouse_orbit_delta.x * 0.0055 - input.camera_stick.x * 2.0 * dt, -PI, PI)
 	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 50.0 * dt, 6.0, 52.0)
 
+	if not net_on:
+		_cargo_speed_mult = CargoRules.speed_multiplier(
+			float(campaign.cargo_hold.get("weight_kg", 0.0)),
+			float(campaign.cargo_hold.get("capacity_kg", CargoRules.CAPACITY_KG))
+		)
 	var mission_failed := net_hunt.is_local_dead() if net_on else (mission != null and mission.is_failed())
 	var outro_active := not net_on and mission != null and mission.is_outro_active()
 	_update_boost(dt, mission_failed or outro_active)
@@ -613,6 +630,7 @@ func _process(delta: float) -> void:
 	var mission_info: Dictionary = {}
 	if net_on:
 		mission_info = _step_net(dt)
+		_cargo_speed_mult = float(mission_info.get("cargo_speed_mult", 1.0))
 		turret_targets = net_hunt.worms
 		bump_positions = net_hunt.bump_positions()
 		if mission_failed:
@@ -629,6 +647,7 @@ func _process(delta: float) -> void:
 		worms = mission_info["worms"]
 		turret_targets = mission_info.get("turret_targets", worms)
 		bump_positions = mission_info["bump_positions"]
+		_cargo_speed_mult = float(mission_info.get("cargo_speed_mult", 1.0))
 		_boost_cd_mult = minf(_boost_cd_mult, float(mission_info.get("boost_cooldown_mult", 1.0)))
 		outro_active = bool(mission_info.get("outro_active", false))
 		if outro_active:
@@ -815,7 +834,7 @@ func _update_driving(dt: float, on_track: bool) -> void:
 
 	_steer_deg = DrivingRules.step_steer_angle(_steer_deg, steer_input, _speed, dt)
 
-	var max_fwd := MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND
+	var max_fwd := (MAX_SPEED_TRACK if on_track else MAX_SPEED_SAND) * _cargo_speed_mult
 	if not _is_net_on() and campaign.is_contract_mode():
 		var c_rules := campaign.active_contract.get("rules", {}) as Dictionary
 		max_fwd *= float(c_rules.get("storm_drag_mult", 1.0))
@@ -825,7 +844,7 @@ func _update_driving(dt: float, on_track: bool) -> void:
 		if _speed < 0.0:
 			_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		else:
-			var accel := (14.0 if on_track else 10.5) * throttle
+			var accel := (14.0 if on_track else 10.5) * throttle * lerpf(1.0, _cargo_speed_mult, 0.55)
 			var target_cap := max_fwd * throttle + 4.0 * (1.0 - throttle)
 			if _speed <= target_cap:
 				_speed = minf(_speed + accel * dt, target_cap)
@@ -989,3 +1008,10 @@ func _apply_outro_camera(cam_info: Dictionary, dt: float) -> void:
 	var k := 1.0 if dt >= 0.99 else (1.0 - exp(-4.5 * dt))
 	camera.global_position = camera.global_position.lerp(pos, k)
 	camera.look_at(tgt)
+
+
+func _shop_upgrade_title(upgrade_id: String) -> String:
+	for item in CargoRules.get_shop_catalog():
+		if String(item.get("id", "")) == upgrade_id:
+			return String(item.get("title", upgrade_id))
+	return upgrade_id
