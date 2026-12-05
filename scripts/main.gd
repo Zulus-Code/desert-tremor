@@ -614,7 +614,7 @@ func _process(delta: float) -> void:
 			on_rock
 		)
 		if net_on and not mission_info.is_empty():
-			_push_net_hud(mission_info)
+			_push_net_hud(mission_info, on_rock)
 		elif not mission_info.is_empty():
 			if bool(mission_info.get("radar_upgrade", false)):
 				hud.set_radar_upgrade(true)
@@ -723,8 +723,8 @@ func _step_net(dt: float) -> Dictionary:
 	return info
 
 
-func _push_net_hud(info: Dictionary) -> void:
-	hud.set_radar(info["pings"] as Array, float(info["max_range"]))
+func _push_net_hud(info: Dictionary, on_rock: bool = false) -> void:
+	hud.set_radar(info["pings"] as Array, float(info["max_range"]), {}, 0.0, float(info.get("noise_radius", 0.0)), on_rock)
 	hud.set_compass_and_map(
 		info["nav_markers"] as Array,
 		float(info["player_heading_deg"]),
