@@ -5,15 +5,40 @@ extends RefCounted
 const HUB_ZONE_ID := 0
 const PLAYABLE_MISSION_COUNT := 6
 const TOTAL_ZONE_COUNT := 6
+const WORLD_HALF_EXTENT := 2048.0
+
+const ZONE_TOWN_XZ := Vector2(0.0, 0.0)
+const ZONE_RANCH_XZ := Vector2(0.0, -480.0)
+const ZONE_CANYON_EAST_XZ := Vector2(980.0, -420.0)
+const ZONE_SALT_FLATS_XZ := Vector2(120.0, 860.0)
+const ZONE_CANYON_XZ := Vector2(-880.0, 640.0)
+const ZONE_MINE_XZ := Vector2(-760.0, -760.0)
+const ZONE_NESTS_XZ := Vector2(-1240.0, 80.0)
 
 const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
 const GARAGE_REPAIR_XZ := Vector2(-5.8, 8.0)
 const GARAGE_REPAIR_RADIUS := 4.8
 
-const M4_BOMB_A_XZ := Vector2(-56.0, 74.0)
-const M4_BOMB_B_XZ := Vector2(-60.0, 46.0)
-const M4_BLOCKADE_XZ := Vector2(-56.0, 34.0)
+const M1_FUNNEL_XZ := ZONE_RANCH_XZ + Vector2(16.0, -60.0)
+const M2_APPROACH_XZ := ZONE_CANYON_EAST_XZ + Vector2(-40.0, 40.0)
+const M3_APPROACH_XZ := ZONE_SALT_FLATS_XZ + Vector2(0.0, -64.0)
+
+const M4_BOMB_A_XZ := ZONE_CANYON_XZ + Vector2(0.0, 12.0)
+const M4_BOMB_B_XZ := ZONE_CANYON_XZ + Vector2(-4.0, -16.0)
+const M4_BLOCKADE_XZ := ZONE_CANYON_XZ + Vector2(0.0, -28.0)
+const M4_ESCAPE_XZ := ZONE_CANYON_XZ + Vector2(36.0, 0.0)
 const M4_BLOCKADE_ZONE_ID := 40
+
+const MINE_TUNNEL_A_XZ := Vector2(-540.0, -640.0)
+const MINE_TUNNEL_B_XZ := Vector2(-960.0, -640.0)
+const MINE_TUNNEL_HALF_WIDTH := 6.5
+const TUNNEL_NOISE_MULT := 0.35
+
+const ROAD_KIND_RING := "ring"
+const ROAD_KIND_BRANCH := "branch"
+const ROAD_KIND_SAND_SHORTCUT := "sand_shortcut"
+const ROAD_KIND_ROCK_DETOUR := "rock_detour"
+const ROAD_KIND_TUNNEL := "tunnel"
 
 const DEFAULT_ATMO_SMOOTH_RATE := 0.72
 const MAX_SUN_PITCH_STEP_DEG := 12.0
@@ -48,27 +73,256 @@ static func bearing_and_distance(from_xz: Vector2, fwd_xz: Vector2, target_xz: V
 
 
 static func terrain_zone_rockiness(x: float, z: float) -> float:
-	# East red-rock canyon corridor + NW sandstone shelf + SW canyon ridge/pass + outer valley rim
-	var canyon_dist := Vector2(x - 98.0, z + 52.0).length()
-	var approach_dist := _point_segment_dist(Vector2(x, z), Vector2(62.0, -18.0), Vector2(98.0, -52.0))
-	var canyon := 1.0 - smoothstep(10.0, 36.0, minf(canyon_dist * 0.85, approach_dist))
+	var p := Vector2(x, z)
+	var rock := 0.0
+	if x >= 870.0 and x <= 1050.0 and z >= -490.0 and z <= -310.0:
+		var east_canyon_d := p.distance_to(ZONE_CANYON_EAST_XZ)
+		var east_approach_d := _point_segment_dist(p, M2_APPROACH_XZ, ZONE_CANYON_EAST_XZ)
+		var east_canyon := 1.0 - smoothstep(14.0, 46.0, minf(east_canyon_d * 0.85, east_approach_d))
+		rock = maxf(rock, east_canyon * 0.92)
 
-	var nw_mesa := 1.0 - smoothstep(14.0, 34.0, Vector2(x + 48.0, z + 42.0).length())
-	var sw_corridor := _point_segment_dist(Vector2(x, z), Vector2(-44.0, 62.0), Vector2(-56.0, 34.0))
-	var sw_basin := Vector2(x + 62.0, z - 60.0).length()
-	var sw_ridge := 1.0 - smoothstep(10.0, 32.0, minf(sw_corridor, sw_basin))
-	var quarry := 1.0 - smoothstep(14.0, 34.0, Vector2(x + 78.0, z - 10.0).length())
-	var rim := smoothstep(124.0, 165.0, Vector2(x, z).length())
-	return clampf(maxf(maxf(canyon * 0.92, nw_mesa * 0.78), maxf(maxf(sw_ridge * 0.62, quarry * 0.68), rim)), 0.0, 1.0)
+	if x >= -825.0 and x <= -695.0 and z >= -825.0 and z <= -695.0:
+		var mine_zone := 1.0 - smoothstep(22.0, 56.0, p.distance_to(ZONE_MINE_XZ))
+		rock = maxf(rock, mine_zone * 0.82)
+
+	if x >= -940.0 and x <= -815.0 and z >= 560.0 and z <= 695.0:
+		var sw_corridor := _point_segment_dist(p, ZONE_CANYON_XZ + Vector2(12.0, 0.0), M4_BLOCKADE_XZ)
+		var sw_basin := p.distance_to(ZONE_CANYON_XZ + Vector2(-6.0, -2.0))
+		var sw_ridge := 1.0 - smoothstep(14.0, 44.0, minf(sw_corridor, sw_basin))
+		rock = maxf(rock, sw_ridge * 0.68)
+
+	if x >= -1300.0 and x <= -1180.0 and z >= 20.0 and z <= 140.0:
+		var quarry := 1.0 - smoothstep(18.0, 52.0, p.distance_to(ZONE_NESTS_XZ))
+		rock = maxf(rock, quarry * 0.72)
+
+	if x >= -1515.0 and x <= -725.0 and z >= -755.0 and z <= 675.0:
+		var rd_d := _rock_detour_dist(p)
+		if rd_d < 26.0:
+			rock = maxf(rock, (1.0 - smoothstep(14.0, 26.0, rd_d)) * 0.92)
+
+	if x >= -990.0 and x <= -510.0 and z >= -670.0 and z <= -610.0:
+		var tunnel_corridor := 1.0 - smoothstep(12.0, 24.0, _point_segment_dist(p, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ))
+		rock = maxf(rock, tunnel_corridor * 0.90)
+
+	if absf(x) >= 1260.0 or absf(z) >= 1260.0:
+		var r2 := x * x + z * z
+		if r2 > 1800.0 * 1800.0:
+			rock = maxf(rock, smoothstep(1800.0, 1960.0, sqrt(r2)))
+
+	return clampf(rock, 0.0, 1.0)
+
+
+static func _rock_detour_dist(p: Vector2) -> float:
+	const P0 := ZONE_MINE_XZ + Vector2(0.0, 40.0)
+	const P1 := Vector2(-1180.0, -560.0)
+	const P2 := Vector2(-1480.0, -180.0)
+	const P3 := Vector2(-1480.0, 320.0)
+	const P4 := Vector2(-1200.0, 580.0)
+	const P5 := ZONE_CANYON_XZ + Vector2(30.0, -60.0)
+	const P6 := ZONE_CANYON_XZ + Vector2(34.0, 0.0)
+	var d := minf(_point_segment_dist(p, P0, P1), _point_segment_dist(p, P1, P2))
+	d = minf(d, minf(_point_segment_dist(p, P2, P3), _point_segment_dist(p, P3, P4)))
+	d = minf(d, minf(_point_segment_dist(p, P4, P5), _point_segment_dist(p, P5, P6)))
+	return d
+
+
+static func salt_flats_intensity(x: float, z: float) -> float:
+	var d := Vector2(x - ZONE_SALT_FLATS_XZ.x, (z - ZONE_SALT_FLATS_XZ.y) * 1.25).length()
+	return 1.0 - smoothstep(160.0, 380.0, d)
+
+
+static func is_in_quiet_tunnel(x: float, z: float) -> bool:
+	return _point_segment_dist(Vector2(x, z), MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ) <= MINE_TUNNEL_HALF_WIDTH
+
+
+static func tunnel_noise_multiplier(x: float, z: float) -> float:
+	return TUNNEL_NOISE_MULT if is_in_quiet_tunnel(x, z) else 1.0
+
+
+static func get_named_zones() -> Array[Dictionary]:
+	return [
+		{
+			"id": "town",
+			"title": "Городок / Гараж PSS",
+			"short": "Гараж PSS",
+			"center": ZONE_TOWN_XZ,
+			"radius": 90.0,
+			"surface": "dirt",
+		},
+		{
+			"id": "ranch",
+			"title": "Ранчо Вэла",
+			"short": "Ранчо",
+			"center": ZONE_RANCH_XZ,
+			"radius": 110.0,
+			"surface": "sand",
+		},
+		{
+			"id": "canyon",
+			"title": "Каньон",
+			"short": "Каньон",
+			"center": ZONE_CANYON_XZ,
+			"radius": 130.0,
+			"surface": "rock",
+		},
+		{
+			"id": "mine",
+			"title": "Шахта «ГеоТек»",
+			"short": "Шахта",
+			"center": ZONE_MINE_XZ,
+			"radius": 130.0,
+			"surface": "rock",
+		},
+		{
+			"id": "salt_flats",
+			"title": "Соляные равнины",
+			"short": "Солончак",
+			"center": ZONE_SALT_FLATS_XZ,
+			"radius": 240.0,
+			"surface": "salt",
+		},
+		{
+			"id": "nests",
+			"title": "Гнёзда · Западный карьер",
+			"short": "Гнёзда",
+			"center": ZONE_NESTS_XZ,
+			"radius": 140.0,
+			"surface": "rock",
+		},
+	]
+
+
+static func get_road_network() -> Array[Dictionary]:
+	return [
+		{
+			"id": "valley_ring",
+			"kind": ROAD_KIND_RING,
+			"label": "Кольцо долины",
+			"closed": true,
+			"on_track": true,
+			"points": [
+				Vector2(0.0, 18.0),
+				ZONE_RANCH_XZ,
+				Vector2(460.0, -480.0),
+				M2_APPROACH_XZ,
+				Vector2(740.0, 320.0),
+				M3_APPROACH_XZ,
+				Vector2(-480.0, 660.0),
+				ZONE_CANYON_XZ + Vector2(30.0, 0.0),
+				Vector2(-940.0, 160.0),
+				ZONE_MINE_XZ + Vector2(0.0, 80.0),
+				Vector2(-320.0, -280.0),
+			],
+		},
+		{
+			"id": "hub_south_spur",
+			"kind": ROAD_KIND_BRANCH,
+			"label": "Тракт на солончак",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				Vector2(0.0, 18.0),
+				Vector2(60.0, 420.0),
+				M3_APPROACH_XZ,
+			],
+		},
+		{
+			"id": "hub_east_spur",
+			"kind": ROAD_KIND_BRANCH,
+			"label": "Восточный тракт",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				Vector2(0.0, 18.0),
+				Vector2(460.0, -180.0),
+				M2_APPROACH_XZ,
+				ZONE_CANYON_EAST_XZ,
+			],
+		},
+		{
+			"id": "mine_tunnel_approach",
+			"kind": ROAD_KIND_BRANCH,
+			"label": "Подход к тоннелю",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				Vector2(-320.0, -280.0),
+				MINE_TUNNEL_A_XZ,
+			],
+		},
+		{
+			"id": "mine_tunnel_exit",
+			"kind": ROAD_KIND_BRANCH,
+			"label": "Выезд из тоннеля к шахте и объезду",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				MINE_TUNNEL_B_XZ,
+				Vector2(-1180.0, -560.0),
+			],
+		},
+		{
+			"id": "mine_tunnel",
+			"kind": ROAD_KIND_TUNNEL,
+			"label": "Тоннель шахты (тихо)",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				MINE_TUNNEL_A_XZ,
+				MINE_TUNNEL_B_XZ,
+			],
+		},
+		{
+			"id": "rock_detour",
+			"kind": ROAD_KIND_ROCK_DETOUR,
+			"label": "Каменный объезд (безопасно)",
+			"closed": false,
+			"on_track": true,
+			"points": _rock_detour_points(),
+		},
+		{
+			"id": "sand_shortcut",
+			"kind": ROAD_KIND_SAND_SHORTCUT,
+			"label": "Песчаный срез мимо гнёзд (коротко)",
+			"closed": false,
+			"on_track": false,
+			"points": [
+				Vector2(0.0, 18.0),
+				Vector2(-560.0, 60.0),
+				ZONE_NESTS_XZ + Vector2(60.0, 0.0),
+				Vector2(-1060.0, 360.0),
+				ZONE_CANYON_XZ + Vector2(26.0, 0.0),
+			],
+		},
+	]
+
+
+static func _rock_detour_points() -> Array[Vector2]:
+	return [
+		ZONE_MINE_XZ + Vector2(0.0, 40.0),
+		Vector2(-1180.0, -560.0),
+		Vector2(-1480.0, -180.0),
+		Vector2(-1480.0, 320.0),
+		Vector2(-1200.0, 580.0),
+		ZONE_CANYON_XZ + Vector2(30.0, -60.0),
+		ZONE_CANYON_XZ + Vector2(34.0, 0.0),
+	]
+
+
+static func _min_polyline_dist(p: Vector2, pts: Array[Vector2]) -> float:
+	var best := INF
+	for i in range(pts.size() - 1):
+		best = minf(best, _point_segment_dist(p, pts[i], pts[i + 1]))
+	return best
 
 
 static func get_m4_rock_shelves() -> Array[Dictionary]:
 	# Elevated flat stone shelf OBBs across the SW canyon: safe from worm burrowing.
 	return [
-		{"center": Vector2(-45.0, 62.0), "hx": 6.2, "hz": 3.1, "yaw": 0.0},
-		{"center": Vector2(-54.0, 66.0), "hx": 6.2, "hz": 3.1, "yaw": -0.55},
-		{"center": Vector2(-54.0, 52.0), "hx": 6.2, "hz": 3.1, "yaw": 0.45},
-		{"center": Vector2(-68.0, 60.0), "hx": 6.0, "hz": 3.1, "yaw": 1.45},
+		{"center": ZONE_CANYON_XZ + Vector2(11.0, 0.0), "hx": 6.2, "hz": 3.1, "yaw": 0.0},
+		{"center": ZONE_CANYON_XZ + Vector2(2.0, 4.0), "hx": 6.2, "hz": 3.1, "yaw": -0.55},
+		{"center": ZONE_CANYON_XZ + Vector2(2.0, -10.0), "hx": 6.2, "hz": 3.1, "yaw": 0.45},
+		{"center": ZONE_CANYON_XZ + Vector2(-12.0, -2.0), "hx": 6.0, "hz": 3.1, "yaw": 1.45},
 	]
 
 
@@ -113,13 +367,13 @@ static func get_zone_config(mission_no: int) -> Dictionary:
 				"title": "Пропавший скот",
 				"sector": "Северное ранчо Вэла",
 				"spawn_pos": Vector2(0.0, 6.0),
-				"spawn_yaw": facing_yaw(Vector2(0.0, 6.0), Vector2(0.0, -26.0)),
-				"trigger_center": Vector2(0.0, -26.0),
-				"trigger_radius": 22.0,
-				"build_radius": 90.0,
-				"waypoint_xz": Vector2(0.0, -26.0),
-				"checkpoint_xz": Vector2(0.0, 6.0),
-				"checkpoint_yaw": facing_yaw(Vector2(0.0, 6.0), Vector2(0.0, -26.0)),
+				"spawn_yaw": facing_yaw(Vector2(0.0, 6.0), ZONE_RANCH_XZ),
+				"trigger_center": ZONE_RANCH_XZ,
+				"trigger_radius": 26.0,
+				"build_radius": 140.0,
+				"waypoint_xz": ZONE_RANCH_XZ,
+				"checkpoint_xz": ZONE_RANCH_XZ + Vector2(0.0, 32.0),
+				"checkpoint_yaw": facing_yaw(ZONE_RANCH_XZ + Vector2(0.0, 32.0), ZONE_RANCH_XZ),
 			}
 		2:
 			return {
@@ -127,74 +381,77 @@ static func get_zone_config(mission_no: int) -> Dictionary:
 				"implemented": true,
 				"title": "Кладка в пещере",
 				"sector": "Красный каньон (восток)",
-				"spawn_pos": Vector2(58.0, -12.0),
-				"spawn_yaw": facing_yaw(Vector2(58.0, -12.0), Vector2(98.0, -52.0)),
-				"trigger_center": Vector2(78.0, -34.0),
-				"trigger_radius": 31.0,
-				"build_radius": 82.0,
-				"waypoint_xz": Vector2(98.0, -52.0),
-				"checkpoint_xz": Vector2(58.0, -12.0),
-				"checkpoint_yaw": facing_yaw(Vector2(58.0, -12.0), Vector2(98.0, -52.0)),
+				"spawn_pos": M2_APPROACH_XZ,
+				"spawn_yaw": facing_yaw(M2_APPROACH_XZ, ZONE_CANYON_EAST_XZ),
+				"trigger_center": ZONE_CANYON_EAST_XZ + Vector2(-20.0, 20.0),
+				"trigger_radius": 36.0,
+				"build_radius": 140.0,
+				"waypoint_xz": ZONE_CANYON_EAST_XZ,
+				"checkpoint_xz": M2_APPROACH_XZ,
+				"checkpoint_yaw": facing_yaw(M2_APPROACH_XZ, ZONE_CANYON_EAST_XZ),
 			}
 		3:
 			return {
 				"zone_id": 3,
 				"implemented": true,
 				"title": "Сейсмостанция под угрозой",
-				"sector": "Южная сейсмостанция PSS",
-				"spawn_pos": Vector2(18.0, 28.0),
-				"spawn_yaw": facing_yaw(Vector2(18.0, 28.0), Vector2(18.0, 92.0)),
-				"trigger_center": Vector2(18.0, 74.0),
-				"trigger_radius": 48.0,
-				"build_radius": 80.0,
-				"waypoint_xz": Vector2(18.0, 87.45),
-				"checkpoint_xz": Vector2(18.0, 28.0),
-				"checkpoint_yaw": facing_yaw(Vector2(18.0, 28.0), Vector2(18.0, 92.0)),
+				"sector": "Соляные равнины · Станция PSS",
+				"spawn_pos": M3_APPROACH_XZ,
+				"spawn_yaw": facing_yaw(M3_APPROACH_XZ, ZONE_SALT_FLATS_XZ),
+				"trigger_center": ZONE_SALT_FLATS_XZ + Vector2(0.0, -18.0),
+				"trigger_radius": 52.0,
+				"build_radius": 140.0,
+				"waypoint_xz": ZONE_SALT_FLATS_XZ + Vector2(0.0, -4.55),
+				"checkpoint_xz": M3_APPROACH_XZ,
+				"checkpoint_yaw": facing_yaw(M3_APPROACH_XZ, ZONE_SALT_FLATS_XZ),
 			}
 		4:
+			var m4_spawn := ZONE_CANYON_XZ + Vector2(26.0, 0.0)
 			return {
 				"zone_id": 4,
 				"implemented": true,
 				"title": "Каньон",
 				"sector": "Юго-западный каньон",
-				"spawn_pos": Vector2(-30.0, 62.0),
-				"spawn_yaw": facing_yaw(Vector2(-30.0, 62.0), Vector2(-56.0, 62.0)),
-				"trigger_center": Vector2(-52.0, 62.0),
-				"trigger_radius": 26.0,
-				"build_radius": 95.0,
-				"waypoint_xz": Vector2(-54.0, 62.0),
-				"checkpoint_xz": Vector2(-30.0, 62.0),
-				"checkpoint_yaw": facing_yaw(Vector2(-30.0, 62.0), Vector2(-56.0, 62.0)),
+				"spawn_pos": m4_spawn,
+				"spawn_yaw": facing_yaw(m4_spawn, ZONE_CANYON_XZ),
+				"trigger_center": ZONE_CANYON_XZ + Vector2(4.0, 0.0),
+				"trigger_radius": 32.0,
+				"build_radius": 140.0,
+				"waypoint_xz": ZONE_CANYON_XZ + Vector2(2.0, 0.0),
+				"checkpoint_xz": m4_spawn,
+				"checkpoint_yaw": facing_yaw(m4_spawn, ZONE_CANYON_XZ),
 			}
 		5:
+			var m5_spawn := ZONE_MINE_XZ + Vector2(2.0, 34.0)
 			return {
 				"zone_id": 5,
 				"implemented": true,
 				"title": "Шахта «ГеоТек»",
-				"sector": "Северо-западное плато",
-				"spawn_pos": Vector2(-46.0, -8.0),
-				"spawn_yaw": facing_yaw(Vector2(-46.0, -8.0), Vector2(-48.0, -42.0)),
-				"trigger_center": Vector2(-48.0, -42.0),
-				"trigger_radius": 35.0,
-				"build_radius": 120.0,
-				"waypoint_xz": Vector2(-48.0, -42.0),
-				"checkpoint_xz": Vector2(-46.0, -8.0),
-				"checkpoint_yaw": facing_yaw(Vector2(-46.0, -8.0), Vector2(-48.0, -42.0)),
+				"sector": "Северо-западное плато · Шахта",
+				"spawn_pos": m5_spawn,
+				"spawn_yaw": facing_yaw(m5_spawn, ZONE_MINE_XZ),
+				"trigger_center": ZONE_MINE_XZ,
+				"trigger_radius": 40.0,
+				"build_radius": 150.0,
+				"waypoint_xz": ZONE_MINE_XZ,
+				"checkpoint_xz": m5_spawn,
+				"checkpoint_yaw": facing_yaw(m5_spawn, ZONE_MINE_XZ),
 			}
 		6:
+			var m6_spawn := ZONE_NESTS_XZ + Vector2(38.0, 2.0)
 			return {
 				"zone_id": 6,
 				"implemented": true,
 				"title": "Охота на матку",
-				"sector": "Западный карьер",
-				"spawn_pos": Vector2(-40.0, 12.0),
-				"spawn_yaw": facing_yaw(Vector2(-40.0, 12.0), Vector2(-78.0, 10.0)),
-				"trigger_center": Vector2(-78.0, 10.0),
-				"trigger_radius": 40.0,
-				"build_radius": 120.0,
-				"waypoint_xz": Vector2(-78.0, 10.0),
-				"checkpoint_xz": Vector2(-40.0, 12.0),
-				"checkpoint_yaw": facing_yaw(Vector2(-40.0, 12.0), Vector2(-78.0, 10.0)),
+				"sector": "Западный карьер · Гнёзда",
+				"spawn_pos": m6_spawn,
+				"spawn_yaw": facing_yaw(m6_spawn, ZONE_NESTS_XZ),
+				"trigger_center": ZONE_NESTS_XZ,
+				"trigger_radius": 44.0,
+				"build_radius": 150.0,
+				"waypoint_xz": ZONE_NESTS_XZ,
+				"checkpoint_xz": m6_spawn,
+				"checkpoint_yaw": facing_yaw(m6_spawn, ZONE_NESTS_XZ),
 			}
 	return get_zone_config(1)
 
@@ -218,31 +475,27 @@ static func is_in_garage_pad(pos_xz: Vector2) -> bool:
 
 
 static func get_zone_clear_spots() -> Array[Dictionary]:
-	# Reserve building footprints, approach mouths, and future M4-M6 sectors against random boulder scatter.
+	# Reserve building footprints, approach mouths, tunnel ends, and mission sectors against random boulder scatter.
 	return [
-		{"pos": Vector2(0.0, 6.0), "radius": 11.0},
-		{"pos": GARAGE_POS_XZ, "radius": 10.5},
-		{"pos": Vector2(0.0, -26.0), "radius": 13.0},
-		{"pos": Vector2(-12.0, -26.0), "radius": 11.0},
-		{"pos": Vector2(12.0, -26.0), "radius": 11.0},
-		{"pos": Vector2(-19.5, -42.0), "radius": 12.0},
-		{"pos": Vector2(-10.8, -48.5), "radius": 9.5},
-		{"pos": Vector2(16.0, -86.0), "radius": 15.0},
-		{"pos": Vector2(34.0, -36.0), "radius": 7.0},
-		{"pos": Vector2(58.0, -12.0), "radius": 13.5},
-		{"pos": Vector2(78.0, -34.0), "radius": 20.0},
-		{"pos": Vector2(98.0, -52.0), "radius": 28.0},
-		{"pos": Vector2(54.0, 32.0), "radius": 7.0},
-		{"pos": Vector2(18.0, 28.0), "radius": 13.0},
-		{"pos": Vector2(18.0, 92.0), "radius": 22.0},
-		{"pos": Vector2(-30.0, 62.0), "radius": 11.0},
-		{"pos": Vector2(-58.0, 60.0), "radius": 26.0},
-		{"pos": M4_BLOCKADE_XZ, "radius": 16.0},
-		{"pos": Vector2(-48.0, -42.0), "radius": 28.0},
-		{"pos": Vector2(-48.0, -64.0), "radius": 14.0},
-		{"pos": Vector2(-63.0, -46.0), "radius": 12.0},
-		{"pos": Vector2(-40.0, 12.0), "radius": 14.0},
-		{"pos": Vector2(-78.0, 10.0), "radius": 28.0},
+		{"pos": Vector2(0.0, 6.0), "radius": 24.0},
+		{"pos": GARAGE_POS_XZ, "radius": 18.0},
+		{"pos": ZONE_RANCH_XZ, "radius": 30.0},
+		{"pos": ZONE_RANCH_XZ + Vector2(-19.5, -16.0), "radius": 15.0},
+		{"pos": ZONE_RANCH_XZ + Vector2(-10.8, -22.5), "radius": 12.0},
+		{"pos": M1_FUNNEL_XZ, "radius": 18.0},
+		{"pos": M2_APPROACH_XZ, "radius": 20.0},
+		{"pos": ZONE_CANYON_EAST_XZ, "radius": 42.0},
+		{"pos": M3_APPROACH_XZ, "radius": 20.0},
+		{"pos": ZONE_SALT_FLATS_XZ, "radius": 36.0},
+		{"pos": ZONE_CANYON_XZ + Vector2(26.0, 0.0), "radius": 16.0},
+		{"pos": ZONE_CANYON_XZ, "radius": 42.0},
+		{"pos": M4_BLOCKADE_XZ, "radius": 18.0},
+		{"pos": ZONE_MINE_XZ + Vector2(2.0, 34.0), "radius": 18.0},
+		{"pos": ZONE_MINE_XZ, "radius": 42.0},
+		{"pos": MINE_TUNNEL_A_XZ, "radius": 24.0},
+		{"pos": MINE_TUNNEL_B_XZ, "radius": 24.0},
+		{"pos": ZONE_NESTS_XZ + Vector2(38.0, 2.0), "radius": 20.0},
+		{"pos": ZONE_NESTS_XZ, "radius": 46.0},
 	]
 
 

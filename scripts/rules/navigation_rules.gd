@@ -3,7 +3,7 @@ extends RefCounted
 ## Pure navigation math: compass strip projection, cardinal ticks, 2D world map mapping, and contextual markers.
 
 const COMPASS_HALF_FOV_DEG := 75.0
-const WORLD_HALF_EXTENT := 190.0
+const WORLD_HALF_EXTENT := WorldRules.WORLD_HALF_EXTENT
 const TICK_STEP_DEG := 15
 
 const KIND_OBJECTIVE := "objective"
@@ -215,11 +215,11 @@ static func _append_m1_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 			"label": "Ворота ранчо",
 			"short_label": "ОТЧЁТ",
 			"kind": KIND_RETURN,
-			"world_xz": Vector2(0.0, -26.0),
+			"world_xz": WorldRules.ZONE_RANCH_XZ,
 			"priority": 0,
 		})
 		return
-	var target_xz := Vector2(16.0, -86.0)
+	var target_xz := WorldRules.M1_FUNNEL_XZ
 	if bool(ctx.get("has_nearest_worm", false)):
 		target_xz = ctx.get("nearest_worm_xz", target_xz) as Vector2
 	out.append({
@@ -239,7 +239,7 @@ static func _append_m2_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 			"label": "ОТХОД ИЗ КАНЬОНА",
 			"short_label": "БЕГИ!",
 			"kind": KIND_URGENT,
-			"world_xz": Vector2(58.0, -12.0),
+			"world_xz": WorldRules.M2_APPROACH_XZ,
 			"priority": 0,
 		})
 		return
@@ -248,7 +248,7 @@ static func _append_m2_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 		"label": "Кладка у грота",
 		"short_label": "БОМБА",
 		"kind": KIND_OBJECTIVE,
-		"world_xz": Vector2(98.0, -52.0),
+		"world_xz": WorldRules.ZONE_CANYON_EAST_XZ,
 		"priority": 0,
 	})
 
@@ -260,7 +260,7 @@ static func _append_m3_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 		"label": "ВЕРНИСЬ К СТАНЦИИ" if outside else "Станция PSS",
 		"short_label": "СТАНЦ." if outside else "PSS",
 		"kind": KIND_URGENT if outside else KIND_OBJECTIVE,
-		"world_xz": ctx.get("station_door_xz", Vector2(18.0, 87.45)) as Vector2,
+		"world_xz": ctx.get("station_door_xz", WorldRules.ZONE_SALT_FLATS_XZ + Vector2(0.0, -4.55)) as Vector2,
 		"priority": 0,
 	})
 
@@ -278,7 +278,7 @@ static func _append_m4_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
 			"label": "ВЫЕЗД ИЗ КАНЬОНА",
 			"short_label": "ВЫХОД!",
 			"kind": KIND_URGENT,
-			"world_xz": Vector2(-20.0, 62.0),
+			"world_xz": WorldRules.M4_ESCAPE_XZ,
 			"priority": 0,
 		})
 		return

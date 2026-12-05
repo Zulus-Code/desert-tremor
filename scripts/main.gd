@@ -603,7 +603,7 @@ func _process(delta: float) -> void:
 
 	if hud != null:
 		var on_road := track.is_on_track(_pos.x, _pos.z)
-		var on_rock := WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
+		var on_rock := WorldRules.is_buggy_on_rock(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
 		hud.set_drive_status(
 			_speed,
 			on_road,

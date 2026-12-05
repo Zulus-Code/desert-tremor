@@ -3,9 +3,9 @@ extends RefCounted
 ## Pure rules for Mission 5 (GeoTek Mine): destructible seismic generator, radar jammer degradation, and radio interference.
 
 const GENERATOR_ID := "geotec_generator"
-const GENERATOR_XZ := Vector2(-48.0, -42.0)
-const MINE_PORTAL_XZ := Vector2(-48.0, -64.0)
-const DRILL_RIG_XZ := Vector2(-63.0, -46.0)
+const GENERATOR_XZ := WorldRules.ZONE_MINE_XZ
+const MINE_PORTAL_XZ := WorldRules.ZONE_MINE_XZ + Vector2(0.0, -22.0)
+const DRILL_RIG_XZ := WorldRules.ZONE_MINE_XZ + Vector2(-15.0, -4.0)
 const GENERATOR_HP := 180.0
 const GENERATOR_BLAST_RADIUS := 24.0
 const GENERATOR_BLAST_DAMAGE := 35.0

@@ -21,11 +21,17 @@ const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
 var _total_length := 0.0
-var _seg_cells: Dictionary = {}
-var _track_min_x := 0.0
-var _track_max_x := 0.0
-var _track_min_z := 0.0
-var _track_max_z := 0.0
+var _seg_cells: Array = []
+var _road_a: PackedVector2Array = PackedVector2Array()
+var _road_b: PackedVector2Array = PackedVector2Array()
+var _road_ya: PackedFloat32Array = PackedFloat32Array()
+var _road_yb: PackedFloat32Array = PackedFloat32Array()
+var _shortcut_a: PackedVector2Array = PackedVector2Array()
+var _shortcut_b: PackedVector2Array = PackedVector2Array()
+var _shortcut_cells: Array = []
+var _near_road_cell: PackedByteArray = PackedByteArray()
+var _track_dist_cache: PackedFloat32Array = PackedFloat32Array()
+var _road_polylines: Array[Dictionary] = []
 var _obstacles: Array[Dictionary] = []
 var _driving_colliders: Array[Dictionary] = []
 var _height_cache: PackedFloat32Array = PackedFloat32Array()
@@ -53,6 +59,7 @@ func build() -> void:
 	_build_track_curve()
 	_build_height_cache()
 	_build_terrain_mesh()
+	_build_quiet_tunnel()
 	_build_roadside_poles()
 	_build_desert_props()
 	_build_horizon_mesas()
@@ -90,7 +97,7 @@ func get_driving_colliders() -> Array[Dictionary]:
 	return _driving_colliders
 
 
-func get_world_map_backdrop(tex_size: int = 128) -> Dictionary:
+func get_world_map_backdrop(tex_size: int = 256) -> Dictionary:
 	if not _map_backdrop.is_empty() and int(_map_backdrop.get("tex_size", 0)) == tex_size:
 		return _map_backdrop
 
@@ -98,12 +105,15 @@ func get_world_map_backdrop(tex_size: int = 128) -> Dictionary:
 	for p in _pts:
 		road_pts.append(Vector2(p.x, p.z))
 
-	var sz := clampi(tex_size, 32, 256)
+	var sz := clampi(tex_size, 32, 512)
 	var buf := PackedByteArray()
 	buf.resize(sz * sz * 3)
 	var ptr := 0
 	var sand_col := Color(0.14, 0.13, 0.10)
+	var salt_col := Color(0.24, 0.25, 0.23)
 	var rock_col := Color(0.28, 0.18, 0.13)
+	var road_col := Color(0.32, 0.27, 0.19)
+	var px_m := WORLD_SIZE / float(sz)
 	for py in sz:
 		var v := (float(py) + 0.5) / float(sz)
 		var wz := lerpf(-HALF_WORLD, HALF_WORLD, v)
@@ -111,10 +121,14 @@ func get_world_map_backdrop(tex_size: int = 128) -> Dictionary:
 			var u := (float(px) + 0.5) / float(sz)
 			var wx := lerpf(-HALF_WORLD, HALF_WORLD, u)
 			var rock := WorldRules.terrain_zone_rockiness(wx, wz)
+			var salt := WorldRules.salt_flats_intensity(wx, wz)
 			var h := sample_height(wx, wz)
 			var shade := clampf(0.88 + h * 0.045, 0.65, 1.32)
-			var contour := 0.06 if absf(fposmod(h + 24.0, 2.2) - 1.1) < 0.11 else 0.0
-			var c := sand_col.lerp(rock_col, rock) * shade
+			var contour := 0.05 if absf(fposmod(h + 24.0, 2.5) - 1.25) < 0.12 else 0.0
+			var c := sand_col.lerp(salt_col, salt * 0.85).lerp(rock_col, rock) * shade
+			var rd := _closest_track_raw(wx, wz).x
+			if rd < px_m * 1.1:
+				c = c.lerp(road_col, 1.0 - smoothstep(0.0, px_m * 1.1, rd))
 			buf[ptr] = clampi(roundi((c.r + contour) * 255.0), 0, 255)
 			buf[ptr + 1] = clampi(roundi((c.g + contour) * 255.0), 0, 255)
 			buf[ptr + 2] = clampi(roundi((c.b + contour * 0.6) * 255.0), 0, 255)
@@ -125,6 +139,7 @@ func get_world_map_backdrop(tex_size: int = 128) -> Dictionary:
 		"tex_size": sz,
 		"terrain_tex": tex,
 		"road_pts": road_pts,
+		"roads": _road_polylines,
 		"half_world": HALF_WORLD,
 	}
 	return _map_backdrop
@@ -389,38 +404,82 @@ func update_dust(delta: float, rig: BuggyRig, speed: float) -> void:
 
 
 func _build_track_curve() -> void:
-	# Closed rally circuit starting at (0, 0, 0) heading -Z.
-	var waypoints := PackedVector3Array([
-		Vector3(0.0, 0.0, 18.0),
-		Vector3(0.0, 0.0, -24.0),
-		Vector3(6.0, 0.25, -62.0),
-		Vector3(38.0, 0.9, -92.0),
-		Vector3(82.0, 1.4, -84.0),
-		Vector3(106.0, 0.8, -46.0),
-		Vector3(92.0, 0.2, -4.0),
-		Vector3(114.0, 1.1, 38.0),
-		Vector3(98.0, 1.5, 84.0),
-		Vector3(48.0, 0.9, 102.0),
-		Vector3(-12.0, 0.4, 92.0),
-		Vector3(-42.0, 0.6, 62.0),
-		Vector3(-18.0, 0.2, 38.0),
-	])
+	_seg_cells.resize(GRID_DIM * GRID_DIM)
+	_seg_cells.fill(null)
+	_shortcut_cells.resize(GRID_DIM * GRID_DIM)
+	_shortcut_cells.fill(null)
+	_road_a.clear()
+	_road_b.clear()
+	_road_ya.clear()
+	_road_yb.clear()
+	_shortcut_a.clear()
+	_shortcut_b.clear()
+	_road_polylines.clear()
+	_near_road_cell.resize(GRID_DIM * GRID_DIM)
+	_near_road_cell.fill(0)
 
+	for road: Dictionary in WorldRules.get_road_network():
+		var pts2: Array = road["points"]
+		var closed := bool(road.get("closed", false))
+		var on_track := bool(road.get("on_track", true))
+		var kind := String(road.get("kind", WorldRules.ROAD_KIND_BRANCH))
+		var bake_step := 8.0 if kind == WorldRules.ROAD_KIND_RING else 10.0
+		var baked := _bake_road_polyline(pts2, closed, bake_step)
+		if String(road.get("id", "")) == "valley_ring":
+			_pts = baked
+			_build_ring_lengths()
+
+		var poly2 := PackedVector2Array()
+		for p in baked:
+			poly2.append(Vector2(p.x, p.z))
+		_road_polylines.append({
+			"id": String(road.get("id", "")),
+			"kind": kind,
+			"closed": closed,
+			"on_track": on_track,
+			"points": poly2,
+		})
+
+		if on_track:
+			_append_road_segments(baked, closed, _road_a, _road_b, _road_ya, _road_yb, _seg_cells, 1)
+		else:
+			var dummy_ya := PackedFloat32Array()
+			var dummy_yb := PackedFloat32Array()
+			_append_road_segments(baked, closed, _shortcut_a, _shortcut_b, dummy_ya, dummy_yb, _shortcut_cells, 2)
+
+
+func _bake_road_polyline(pts2: Array, closed: bool, bake_interval: float) -> PackedVector3Array:
 	var curve := Curve3D.new()
-	curve.closed = true
-	for i in waypoints.size():
-		var prev := waypoints[(i - 1 + waypoints.size()) % waypoints.size()]
-		var cur := waypoints[i]
-		var nxt := waypoints[(i + 1) % waypoints.size()]
+	curve.closed = closed
+	var count := pts2.size()
+	for i in count:
+		var cur2 := pts2[i] as Vector2
+		var cur := Vector3(cur2.x, _road_waypoint_y(cur2), cur2.y)
+		if count < 3 or (not closed and (i == 0 or i == count - 1)):
+			curve.add_point(cur)
+			continue
+		var prev2 := pts2[(i - 1 + count) % count] as Vector2
+		var nxt2 := pts2[(i + 1) % count] as Vector2
+		var prev := Vector3(prev2.x, _road_waypoint_y(prev2), prev2.y)
+		var nxt := Vector3(nxt2.x, _road_waypoint_y(nxt2), nxt2.y)
 		var tangent := (nxt - prev).normalized()
-		var span := minf(cur.distance_to(prev), cur.distance_to(nxt)) * 0.36
+		var span := minf(cur.distance_to(prev), cur.distance_to(nxt)) * 0.28
 		curve.add_point(cur, -tangent * span, tangent * span)
 
-	curve.bake_interval = 2.4
-	_pts = curve.get_baked_points()
-	if _pts.size() > 1 and _pts[0].distance_to(_pts[_pts.size() - 1]) < 0.1:
-		_pts.resize(_pts.size() - 1)
+	curve.bake_interval = bake_interval
+	var baked := curve.get_baked_points()
+	if closed and baked.size() > 1 and baked[0].distance_to(baked[baked.size() - 1]) < 0.1:
+		baked.resize(baked.size() - 1)
+	return baked
 
+
+func _road_waypoint_y(p: Vector2) -> float:
+	if p.length() < 90.0:
+		return 0.0
+	return clampf(_desert_dune_height(p.x, p.y) * 0.35, -0.6, 1.2)
+
+
+func _build_ring_lengths() -> void:
 	_cum_lengths.resize(_pts.size() + 1)
 	_cum_lengths[0] = 0.0
 	for i in _pts.size():
@@ -430,33 +489,40 @@ func _build_track_curve() -> void:
 		_cum_lengths[i + 1] = _cum_lengths[i] + seg_len
 	_total_length = _cum_lengths[_pts.size()]
 
-	# Index segments into a coarse 2D spatial grid for O(1) terrain queries.
-	var pad := TRACK_HALF_WIDTH + CELL_SIZE + 2.0
-	_track_min_x = INF
-	_track_max_x = -INF
-	_track_min_z = INF
-	_track_max_z = -INF
-	for p in _pts:
-		_track_min_x = minf(_track_min_x, p.x - pad)
-		_track_max_x = maxf(_track_max_x, p.x + pad)
-		_track_min_z = minf(_track_min_z, p.z - pad)
-		_track_max_z = maxf(_track_max_z, p.z + pad)
 
-	for i in _pts.size():
-		var a := _pts[i]
-		var b := _pts[(i + 1) % _pts.size()]
-		var min_x := floori((minf(a.x, b.x) + HALF_WORLD) / CELL_SIZE) - 1
-		var max_x := floori((maxf(a.x, b.x) + HALF_WORLD) / CELL_SIZE) + 1
-		var min_z := floori((minf(a.z, b.z) + HALF_WORLD) / CELL_SIZE) - 1
-		var max_z := floori((maxf(a.z, b.z) + HALF_WORLD) / CELL_SIZE) + 1
+func _append_road_segments(
+	baked: PackedVector3Array,
+	closed: bool,
+	seg_a: PackedVector2Array,
+	seg_b: PackedVector2Array,
+	seg_ya: PackedFloat32Array,
+	seg_yb: PackedFloat32Array,
+	cell_grid: Array,
+	cell_bit: int
+) -> void:
+	var seg_count := baked.size() if closed else maxi(0, baked.size() - 1)
+	for i in seg_count:
+		var a3 := baked[i]
+		var b3 := baked[(i + 1) % baked.size()]
+		var idx := seg_a.size()
+		seg_a.append(Vector2(a3.x, a3.z))
+		seg_b.append(Vector2(b3.x, b3.z))
+		seg_ya.append(a3.y)
+		seg_yb.append(b3.y)
+		var min_x := floori((minf(a3.x, b3.x) + HALF_WORLD) / CELL_SIZE)
+		var max_x := floori((maxf(a3.x, b3.x) + HALF_WORLD) / CELL_SIZE)
+		var min_z := floori((minf(a3.z, b3.z) + HALF_WORLD) / CELL_SIZE)
+		var max_z := floori((maxf(a3.z, b3.z) + HALF_WORLD) / CELL_SIZE)
 		for cz in range(maxi(0, min_z), mini(GRID_DIM - 1, max_z) + 1):
 			for cx in range(maxi(0, min_x), mini(GRID_DIM - 1, max_x) + 1):
 				var key := cz * GRID_DIM + cx
-				if not _seg_cells.has(key):
-					_seg_cells[key] = PackedInt32Array()
-				var arr: PackedInt32Array = _seg_cells[key]
-				arr.append(i)
-				_seg_cells[key] = arr
+				var arr: PackedInt32Array = PackedInt32Array() if cell_grid[key] == null else cell_grid[key]
+				arr.append(idx)
+				cell_grid[key] = arr
+		for cz in range(maxi(0, min_z - 1), mini(GRID_DIM - 1, max_z + 1) + 1):
+			for cx in range(maxi(0, min_x - 1), mini(GRID_DIM - 1, max_x + 1) + 1):
+				var mask_key := cz * GRID_DIM + cx
+				_near_road_cell[mask_key] = _near_road_cell[mask_key] | cell_bit
 
 
 func _closest_track_info(x: float, z: float) -> Dictionary:
@@ -467,40 +533,60 @@ func _closest_track_info(x: float, z: float) -> Dictionary:
 
 
 func _closest_track_raw(x: float, z: float) -> Vector2:
-	if x < _track_min_x or x > _track_max_x or z < _track_min_z or z > _track_max_z:
-		return Vector2(99.0, 0.0)
+	return _closest_segment_in_cells(x, z, _seg_cells, _road_a, _road_b, _road_ya, _road_yb, 1)
+
+
+func _closest_shortcut_dist(x: float, z: float) -> float:
+	return _closest_segment_in_cells(x, z, _shortcut_cells, _shortcut_a, _shortcut_b, PackedFloat32Array(), PackedFloat32Array(), 2).x
+
+
+func _closest_segment_in_cells(
+	x: float,
+	z: float,
+	cell_grid: Array,
+	seg_a: PackedVector2Array,
+	seg_b: PackedVector2Array,
+	seg_ya: PackedFloat32Array,
+	seg_yb: PackedFloat32Array,
+	cell_bit: int
+) -> Vector2:
 	var cx := clampi(floori((x + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
 	var cz := clampi(floori((z + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+	if (_near_road_cell[cz * GRID_DIM + cx] & cell_bit) == 0:
+		return Vector2(99.0, 0.0)
 	var best_d2 := 1e12
 	var best_y := 0.0
 	var tested_any := false
+	var has_y := not seg_ya.is_empty()
+	var z0 := maxi(0, cz - 1)
+	var z1 := mini(GRID_DIM - 1, cz + 1)
+	var x0 := maxi(0, cx - 1)
+	var x1 := mini(GRID_DIM - 1, cx + 1)
 
-	for dz in range(-1, 2):
-		for dx in range(-1, 2):
-			var gx := cx + dx
-			var gz := cz + dz
-			if gx < 0 or gx >= GRID_DIM or gz < 0 or gz >= GRID_DIM:
+	for gz in range(z0, z1 + 1):
+		var row_off := gz * GRID_DIM
+		for gx in range(x0, x1 + 1):
+			var cell_val: Variant = cell_grid[row_off + gx]
+			if cell_val == null:
 				continue
-			var key := gz * GRID_DIM + gx
-			if not _seg_cells.has(key):
-				continue
-			var segs: PackedInt32Array = _seg_cells[key]
+			var segs := cell_val as PackedInt32Array
 			for idx in segs:
 				tested_any = true
-				var a := _pts[idx]
-				var b := _pts[(idx + 1) % _pts.size()]
+				var a := seg_a[idx]
+				var b := seg_b[idx]
 				var abx := b.x - a.x
-				var abz := b.z - a.z
+				var abz := b.y - a.y
 				var ab2 := abx * abx + abz * abz
 				var t := 0.0
 				if ab2 > 1e-6:
-					t = clampf(((x - a.x) * abx + (z - a.z) * abz) / ab2, 0.0, 1.0)
+					t = clampf(((x - a.x) * abx + (z - a.y) * abz) / ab2, 0.0, 1.0)
 				var px := a.x + abx * t
-				var pz := a.z + abz * t
+				var pz := a.y + abz * t
 				var d2 := (x - px) * (x - px) + (z - pz) * (z - pz)
 				if d2 < best_d2:
 					best_d2 = d2
-					best_y = lerpf(a.y, b.y, t)
+					if has_y:
+						best_y = lerpf(seg_ya[idx], seg_yb[idx], t)
 
 	if not tested_any:
 		return Vector2(99.0, 0.0)
@@ -511,8 +597,11 @@ func _desert_dune_height(x: float, z: float) -> float:
 	var dune1 := sin(x * 0.055 + z * 0.032) * 1.45
 	var dune2 := cos(z * 0.048 - x * 0.025) * 1.1
 	var ripple := sin(x * 0.19 - z * 0.14) * 0.18
-	var r := sqrt(x * x + z * z)
-	var rim := smoothstep(HALF_WORLD - 60.0, HALF_WORLD - 5.0, r) * 5.5
+	if absf(x) < 1400.0 and absf(z) < 1400.0:
+		return dune1 + dune2 + ripple
+	var r2 := x * x + z * z
+	var rim_start := HALF_WORLD - 60.0
+	var rim := smoothstep(rim_start, HALF_WORLD - 5.0, sqrt(r2)) * 5.5 if r2 > rim_start * rim_start else 0.0
 	return dune1 + dune2 + ripple + rim
 
 
@@ -520,16 +609,22 @@ func _desert_dune_height(x: float, z: float) -> float:
 func _build_height_cache() -> void:
 	var row := HEIGHT_CACHE_RES + 1
 	_height_cache.resize(row * row)
+	_track_dist_cache.resize(row * row)
 	var step := WORLD_SIZE / float(HEIGHT_CACHE_RES)
 	var vi := 0
 	for iz in row:
 		var z := -HALF_WORLD + float(iz) * step
-		var in_z_band := z >= _track_min_z and z <= _track_max_z
+		var cz := clampi(floori((z + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+		var row_off := cz * GRID_DIM
 		for ix in row:
 			var x := -HALF_WORLD + float(ix) * step
-			if in_z_band and x >= _track_min_x and x <= _track_max_x:
-				_height_cache[vi] = _sample_analytic_height(x, z)
+			var cx := clampi(floori((x + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+			if (_near_road_cell[row_off + cx] & 1) != 0:
+				var info := _closest_track_raw(x, z)
+				_track_dist_cache[vi] = info.x
+				_height_cache[vi] = _blend_track_and_dune_height(x, z, info.x, info.y)
 			else:
+				_track_dist_cache[vi] = 99.0
 				_height_cache[vi] = _desert_dune_height(x, z)
 			vi += 1
 
@@ -543,14 +638,15 @@ func _build_terrain_mesh() -> void:
 	mat.roughness = 0.96
 	mat.metallic = 0.0
 
-	var palette := {
-		"track": Color.html("#9e7a4b").srgb_to_linear(),
-		"rut": Color.html("#72522d").srgb_to_linear(),
-		"berm": Color.html("#c4a26e").srgb_to_linear(),
-		"dune": Color.html("#d6b883").srgb_to_linear(),
-		"rock_light": Color.html("#aa6f46").srgb_to_linear(),
-		"rock_dark": Color.html("#7d482b").srgb_to_linear(),
-	}
+	var palette := PackedColorArray([
+		Color.html("#9e7a4b").srgb_to_linear(),
+		Color.html("#72522d").srgb_to_linear(),
+		Color.html("#c4a26e").srgb_to_linear(),
+		Color.html("#d6b883").srgb_to_linear(),
+		Color.html("#e3dfd2").srgb_to_linear(),
+		Color.html("#aa6f46").srgb_to_linear(),
+		Color.html("#7d482b").srgb_to_linear(),
+	])
 
 	var chunk_quads := int(float(GRID_RES) / float(CHUNK_GRID))
 	var chunk_row := chunk_quads + 1
@@ -574,6 +670,7 @@ func _build_terrain_mesh() -> void:
 	for chunk_z in CHUNK_GRID:
 		for chunk_x in CHUNK_GRID:
 			_build_terrain_chunk(chunk_x, chunk_z, chunk_quads, indices, mat, palette)
+	_track_dist_cache.clear()
 
 
 func _build_terrain_chunk(
@@ -582,7 +679,7 @@ func _build_terrain_chunk(
 	chunk_quads: int,
 	indices: PackedInt32Array,
 	mat: StandardMaterial3D,
-	palette: Dictionary
+	palette: PackedColorArray
 ) -> void:
 	var step := WORLD_SIZE / float(GRID_RES)
 	var cache_row := HEIGHT_CACHE_RES + 1
@@ -608,15 +705,19 @@ func _build_terrain_chunk(
 		var iz := iz_start + lz
 		var z := -HALF_WORLD + float(iz) * step
 		var v_coord := float(iz) / float(GRID_RES)
-		var in_z_band := z >= _track_min_z and z <= _track_max_z
+		var cz := clampi(floori((z + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+		var row_off := cz * GRID_DIM
 		for lx in chunk_row:
 			var ix := ix_start + lx
 			var x := -HALF_WORLD + float(ix) * step
 			var y := 0.0
+			var d := 99.0
 			if exact_stride:
 				var cix := ix * cache_stride
 				var ciz := iz * cache_stride
-				y = _height_cache[ciz * cache_row + cix]
+				var c_idx := ciz * cache_row + cix
+				y = _height_cache[c_idx]
+				d = _track_dist_cache[c_idx]
 				var hl := _height_cache[ciz * cache_row + maxi(cix - 1, 0)]
 				var hr := _height_cache[ciz * cache_row + mini(cix + 1, HEIGHT_CACHE_RES)]
 				var hd := _height_cache[maxi(ciz - 1, 0) * cache_row + cix]
@@ -625,11 +726,15 @@ func _build_terrain_chunk(
 			else:
 				y = _sample_cached_height(x, z)
 				norms[vi] = sample_normal(x, z)
+				var cxf := clampi(floori((x + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+				if (_near_road_cell[row_off + cxf] & 1) != 0:
+					d = _closest_track_raw(x, z).x
 
 			verts[vi] = Vector3(x, y, z)
 			uvs[vi] = Vector2(float(ix) / float(GRID_RES), v_coord)
-			var d := _closest_track_raw(x, z).x if (in_z_band and x >= _track_min_x and x <= _track_max_x) else 99.0
-			cols[vi] = _terrain_vertex_color(x, z, d, palette)
+			var cx := clampi(floori((x + HALF_WORLD) / CELL_SIZE), 0, GRID_DIM - 1)
+			var shortcut_d := _closest_shortcut_dist(x, z) if (_near_road_cell[row_off + cx] & 2) != 0 else 99.0
+			cols[vi] = _terrain_vertex_color(x, z, d, shortcut_d, palette)
 			vi += 1
 
 	var arr := []
@@ -651,26 +756,37 @@ func _build_terrain_chunk(
 	add_child(terrain)
 
 
-func _terrain_vertex_color(x: float, z: float, d: float, palette: Dictionary) -> Color:
-	var track_col: Color = palette["track"]
-	var rut_col: Color = palette["rut"]
-	var berm_col: Color = palette["berm"]
-	var dune_col: Color = palette["dune"]
-	var rock_light_col: Color = palette["rock_light"]
-	var rock_dark_col: Color = palette["rock_dark"]
+func _terrain_vertex_color(x: float, z: float, d: float, shortcut_d: float, palette: PackedColorArray) -> Color:
+	var track_col := palette[0]
+	var rut_col := palette[1]
+	var berm_col := palette[2]
+	var dune_col := palette[3]
+	var salt_col := palette[4]
+	var rock_light_col := palette[5]
+	var rock_dark_col := palette[6]
 
 	var rockiness := WorldRules.terrain_zone_rockiness(x, z)
-	var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
-	var rock_patch := rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
-	var ground_base := dune_col.lerp(rock_patch, rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d))
+	var salt := WorldRules.salt_flats_intensity(x, z)
+	var ground_base := dune_col
+	if salt > 0.001:
+		ground_base = ground_base.lerp(salt_col, salt * 0.88)
+	var rock_patch := rock_light_col
+	if rockiness > 0.001:
+		var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
+		rock_patch = rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
+		var rock_w := rockiness if d >= TRACK_HALF_WIDTH + 4.0 else rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d)
+		ground_base = ground_base.lerp(rock_patch, rock_w)
+	if shortcut_d < 4.8:
+		var trail_w := 1.0 - smoothstep(1.2, 4.8, shortcut_d)
+		ground_base = ground_base.lerp(track_col, trail_w * 0.44)
 
 	var c := ground_base
 	if d < TRACK_HALF_WIDTH + 5.0:
 		var rut := exp(-pow((d - 1.55) * 1.45, 2.0))
-		var road := track_col.lerp(rock_patch, rockiness * 0.35).lerp(rut_col, rut * 0.85)
+		var road := track_col.lerp(rock_patch, rockiness * 0.45).lerp(rut_col, rut * 0.85)
 		var edge := smoothstep(TRACK_HALF_WIDTH - 1.0, TRACK_HALF_WIDTH + 0.8, d)
 		var outer := smoothstep(TRACK_HALF_WIDTH + 0.8, TRACK_HALF_WIDTH + 4.8, d)
-		c = road.lerp(berm_col.lerp(rock_patch, rockiness * 0.5), edge).lerp(ground_base, outer)
+		c = road.lerp(berm_col.lerp(rock_patch, rockiness * 0.55), edge).lerp(ground_base, outer)
 
 	var grain := (sin(x * 0.73 + z * 0.41) + cos(x * 0.37 - z * 0.83)) * 0.014
 	return Color(
@@ -731,15 +847,79 @@ func _extract_glb_meshes(path: String) -> Dictionary:
 	return out
 
 
+func _build_quiet_tunnel() -> void:
+	var a2 := WorldRules.MINE_TUNNEL_A_XZ
+	var b2 := WorldRules.MINE_TUNNEL_B_XZ
+	var delta := b2 - a2
+	var length := delta.length()
+	if length < 10.0:
+		return
+	var dir2 := delta / length
+	var yaw := atan2(-dir2.x, -dir2.y)
+	var half_w := WorldRules.MINE_TUNNEL_HALF_WIDTH
+	var wall_offset := half_w + 0.9
+
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.28, 0.23, 0.20)
+	stone_mat.roughness = 0.96
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.95, 0.72, 0.28)
+	trim_mat.emission_enabled = true
+	trim_mat.emission = Color(1.0, 0.68, 0.22)
+	trim_mat.emission_energy_multiplier = 1.6
+
+	var wall_mesh := BoxMesh.new()
+	wall_mesh.size = Vector3(1.8, 7.0, 14.2)
+	var roof_mesh := BoxMesh.new()
+	roof_mesh.size = Vector3(wall_offset * 2.0 + 1.8, 1.4, 14.2)
+	var beacon_mesh := BoxMesh.new()
+	beacon_mesh.size = Vector3(0.45, 0.45, 1.4)
+
+	var wall_xforms: Array[Transform3D] = []
+	var roof_xforms: Array[Transform3D] = []
+	var beacon_xforms: Array[Transform3D] = []
+	var step_len := 14.0
+	var count := maxi(1, roundi(length / step_len))
+	var perp2 := Vector2(-dir2.y, dir2.x)
+	var basis_y := Basis(Vector3.UP, yaw)
+
+	for i in count:
+		var t := (float(i) + 0.5) / float(count)
+		var p2 := a2.lerp(b2, t)
+		var y := sample_height(p2.x, p2.y)
+		var lp := p2 - perp2 * wall_offset
+		var rp := p2 + perp2 * wall_offset
+		wall_xforms.append(Transform3D(basis_y, Vector3(lp.x, y + 3.2, lp.y)))
+		wall_xforms.append(Transform3D(basis_y, Vector3(rp.x, y + 3.2, rp.y)))
+		roof_xforms.append(Transform3D(basis_y, Vector3(p2.x, y + 7.1, p2.y)))
+		if i % 3 == 0:
+			var bl := p2 - perp2 * (half_w + 0.05)
+			var br := p2 + perp2 * (half_w + 0.05)
+			beacon_xforms.append(Transform3D(basis_y, Vector3(bl.x, y + 3.8, bl.y)))
+			beacon_xforms.append(Transform3D(basis_y, Vector3(br.x, y + 3.8, br.y)))
+
+	_add_multimesh("MineTunnelWalls", wall_mesh, stone_mat, wall_xforms, true)
+	_add_multimesh("MineTunnelRoof", roof_mesh, stone_mat, roof_xforms, true)
+	_add_multimesh("MineTunnelLights", beacon_mesh, trim_mat, beacon_xforms, false)
+
+	var mid := (a2 + b2) * 0.5
+	var left_mid := mid - perp2 * wall_offset
+	var right_mid := mid + perp2 * wall_offset
+	_driving_colliders.append(CollisionRules.make_obb(left_mid.x, left_mid.y, 1.0, length * 0.5, yaw, false, 0))
+	_driving_colliders.append(CollisionRules.make_obb(right_mid.x, right_mid.y, 1.0, length * 0.5, yaw, false, 0))
+
+
 func _build_roadside_poles() -> void:
 	var pole_mesh := get_prop_mesh("PowerPole")
 	if pole_mesh == null:
 		return
 
 	var pole_xforms: Array[Transform3D] = []
+	var clear_spots := WorldRules.get_zone_clear_spots()
 	var accum_dist := 0.0
-	var next_mark := 18.0
-	var step_dist := 34.0
+	var next_mark := 26.0
+	var step_dist := 85.0
 
 	for i in _pts.size():
 		var a := _pts[i]
@@ -751,10 +931,9 @@ func _build_roadside_poles() -> void:
 		var dir := (b - a).normalized()
 		var right := Vector3(-dir.z, 0.0, dir.x).normalized()
 		var p := a + right * (TRACK_HALF_WIDTH + 3.8)
-		# Keep spawn Ranch Arch corridor and M2 Cave Canyon mouth free of roadside poles
-		if absf(p.x) < 12.0 and p.z > -32.0 and p.z < 12.0:
+		if absf(p.x) < 16.0 and p.z > -32.0 and p.z < 24.0:
 			continue
-		if Vector2(p.x, p.z).distance_to(Vector2(98.0, -52.0)) < 24.0:
+		if _near_any(Vector2(p.x, p.z), clear_spots, 6.0) or WorldRules.is_in_quiet_tunnel(p.x, p.z):
 			continue
 		p.y = sample_footprint_min_y(p.x, p.z, 0.35) - 0.05
 		var lean := Basis.from_euler(Vector3(_rng.randf_range(-0.04, 0.04), atan2(dir.x, dir.z), _rng.randf_range(-0.05, 0.05)))
@@ -773,10 +952,14 @@ func _build_desert_props() -> void:
 
 	var clear_spots := WorldRules.get_zone_clear_spots()
 
-	var rock_a_xf := _scatter_desert(78, 8.8, 0.65, 1.65, clear_spots, 0.0, 1.15, true, false)
-	var rock_b_xf := _scatter_desert(52, 9.6, 0.70, 1.75, clear_spots, 0.0, 1.25, true, true)
-	var joshua_xf := _scatter_desert(48, 9.2, 0.85, 1.35, clear_spots, 1.5, 0.36, false, false)
-	var shrub_xf := _scatter_desert(155, 7.2, 0.75, 1.55, clear_spots, -3.5, 0.0, false, false)
+	var rock_a_xf := _scatter_desert(320, 9.5, 0.65, 1.75, clear_spots, 0.0, 1.15, true, false, 1840.0)
+	rock_a_xf.append_array(_scatter_desert(40, 8.8, 0.65, 1.65, clear_spots, 0.0, 1.15, true, false, 180.0))
+	var rock_b_xf := _scatter_desert(220, 10.2, 0.70, 1.85, clear_spots, 0.0, 1.25, true, true, 1840.0)
+	rock_b_xf.append_array(_scatter_desert(28, 9.6, 0.70, 1.75, clear_spots, 0.0, 1.25, true, true, 180.0))
+	var joshua_xf := _scatter_desert(200, 9.2, 0.85, 1.40, clear_spots, 1.5, 0.36, false, false, 1840.0)
+	joshua_xf.append_array(_scatter_desert(26, 9.2, 0.85, 1.35, clear_spots, 1.5, 0.36, false, false, 180.0))
+	var shrub_xf := _scatter_desert(520, 7.2, 0.75, 1.60, clear_spots, -3.5, 0.0, false, false, 1840.0)
+	shrub_xf.append_array(_scatter_desert(75, 7.2, 0.75, 1.55, clear_spots, -3.5, 0.0, false, false, 180.0))
 
 	if rock_a != null:
 		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true)
@@ -794,29 +977,36 @@ func _build_horizon_mesas() -> void:
 		return
 
 	var mesa_xf: Array[Transform3D] = []
-	var rim_count := 22
+	var clear_spots := WorldRules.get_zone_clear_spots()
+	var rim_count := 28
 	for i in rim_count:
 		var ang := (float(i) / float(rim_count)) * TAU + _rng.randf_range(-0.08, 0.08)
-		var r := _rng.randf_range(140.0, 168.0)
+		var r := _rng.randf_range(1720.0, 1920.0)
 		var x := cos(ang) * r
 		var z := sin(ang) * r
-		var sx := _rng.randf_range(2.2, 3.6)
-		var sy := _rng.randf_range(1.9, 3.4)
-		var sz := _rng.randf_range(2.0, 3.5)
+		var sx := _rng.randf_range(3.2, 5.4)
+		var sy := _rng.randf_range(2.6, 4.8)
+		var sz := _rng.randf_range(3.0, 5.2)
 		var y := sample_footprint_min_y(x, z, sx * 3.8, sz * 3.0) - 0.15
 		var rot := Basis(Vector3.UP, _rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sz))
 		mesa_xf.append(Transform3D(rot, Vector3(x, y, z)))
 		_driving_colliders.append(CollisionRules.make_circle(x, z, maxf(sx, sz) * 4.4))
 
-	# Inland landmark buttes safely off road and outside mission fight corridors
+	# Scenic valley landmark buttes safely off road and outside mission fight corridors
 	var landmark_buttes: Array[Array] = [
-		[Vector2(-68.0, -58.0), Vector3(1.9, 2.0, 1.7), 0.7],
-		[Vector2(-74.0, 42.0), Vector3(1.7, 1.6, 1.9), 2.1],
-		[Vector2(132.0, 18.0), Vector3(2.2, 2.3, 1.8), -0.9],
-		[Vector2(-42.0, -118.0), Vector3(2.3, 2.4, 2.1), 1.4],
+		[Vector2(-150.0, -170.0), Vector3(2.1, 2.2, 1.9), 0.7],
+		[Vector2(170.0, -160.0), Vector3(2.2, 2.3, 1.9), -0.9],
+		[Vector2(-165.0, 155.0), Vector3(1.9, 1.8, 2.0), 2.1],
+		[Vector2(180.0, 165.0), Vector3(2.0, 2.1, 1.8), 1.4],
+		[WorldRules.ZONE_CANYON_EAST_XZ + Vector2(85.0, -65.0), Vector3(2.6, 2.8, 2.3), 0.5],
+		[WorldRules.ZONE_MINE_XZ + Vector2(-95.0, -75.0), Vector3(2.5, 2.7, 2.4), 1.8],
+		[WorldRules.ZONE_NESTS_XZ + Vector2(-115.0, -75.0), Vector3(2.8, 3.0, 2.5), -0.4],
+		[WorldRules.ZONE_CANYON_XZ + Vector2(-95.0, 75.0), Vector3(2.5, 2.6, 2.2), 2.4],
 	]
 	for entry in landmark_buttes:
 		var pos2: Vector2 = entry[0]
+		if track_distance(pos2.x, pos2.y) < 26.0 or _near_any(pos2, clear_spots, 18.0):
+			continue
 		var sc: Vector3 = entry[1]
 		var yaw: float = float(entry[2])
 		var my := sample_footprint_min_y(pos2.x, pos2.y, sc.x * 3.8, sc.z * 3.0) - 0.15
@@ -838,17 +1028,18 @@ func _scatter_desert(
 	radius_pad: float,
 	solid_radius_mult: float,
 	is_rock: bool,
-	prefer_rock_zone: bool
+	prefer_rock_zone: bool,
+	extent: float = 1840.0
 ) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var tries := 0
-	while out.size() < count and tries < count * 10:
+	while out.size() < count and tries < count * 12:
 		tries += 1
-		var x := _rng.randf_range(-148.0, 148.0)
-		var z := _rng.randf_range(-148.0, 148.0)
+		var x := _rng.randf_range(-extent, extent)
+		var z := _rng.randf_range(-extent, extent)
 		if track_distance(x, z) < min_track_dist:
 			continue
-		if _near_any(Vector2(x, z), clear_spots, radius_pad):
+		if _near_any(Vector2(x, z), clear_spots, radius_pad) or WorldRules.is_in_quiet_tunnel(x, z):
 			continue
 		var rock_zone := WorldRules.terrain_zone_rockiness(x, z)
 		if prefer_rock_zone and rock_zone < 0.20 and _rng.randf() > 0.25:
@@ -910,6 +1101,7 @@ func _build_lore_landmarks() -> void:
 		for sign_cfg: Array in [
 			[Vector2(7.2, -16.0), -0.55],
 			[Vector2(27.0, 22.0), 0.35],
+			[WorldRules.ZONE_RANCH_XZ + Vector2(12.0, 22.0), -0.35],
 		]:
 			var sp := sign_cfg[0] as Vector2
 			var sy := sample_footprint_min_y(sp.x, sp.y, 0.4) - 0.04
@@ -923,10 +1115,10 @@ func _build_lore_landmarks() -> void:
 			add_child(s_mi)
 			_driving_colliders.append(CollisionRules.make_circle(sp.x, sp.y, 0.42, false, 0))
 
-	# M1->M2 trail lore: toppled power pole + GeoTec seismic probe along the East canyon cut.
+	# M1->M2 trail lore: toppled power pole + GeoTec seismic probes along East Canyon and Salt Flats spurs.
 	var pole_mesh := get_prop_mesh("PowerPole")
 	if pole_mesh != null:
-		var pp := Vector2(31.5, -34.5)
+		var pp := WorldRules.M2_APPROACH_XZ + Vector2(-42.0, 26.0)
 		var py := sample_footprint_min_y(pp.x, pp.y, 0.8) + 0.14
 		var p_mi := MeshInstance3D.new()
 		p_mi.name = "ToppledTrailPole"
@@ -941,8 +1133,8 @@ func _build_lore_landmarks() -> void:
 	var probe_mesh := get_lore_mesh("GeoTecProbe")
 	if probe_mesh != null:
 		for probe_cfg: Array in [
-			[Vector2(35.0, -37.0), 0.4, 0.08],
-			[Vector2(54.0, 32.0), -1.1, -0.06],
+			[WorldRules.M2_APPROACH_XZ + Vector2(-38.0, 23.5), 0.4, 0.08],
+			[WorldRules.M3_APPROACH_XZ + Vector2(36.0, -44.0), -1.1, -0.06],
 		]:
 			var prp := probe_cfg[0] as Vector2
 			var pry := sample_footprint_min_y(prp.x, prp.y, 0.6) - 0.04

@@ -13,6 +13,7 @@ func _init() -> void:
 	_test_facing_yaw_math()
 	_test_mission_profiles_distinct()
 	_test_rocky_zones_and_wave_arc()
+	_test_named_zones_and_roads()
 	_test_zone_table_and_sun_arc()
 	_test_atmosphere_smoothing_and_bearing()
 	if _fails == 0:
@@ -51,20 +52,67 @@ func _test_mission_profiles_distinct() -> void:
 
 
 func _test_rocky_zones_and_wave_arc() -> void:
-	_check(WorldRules.terrain_zone_rockiness(98.0, -52.0) > 0.75, "canyon cave area is rocky ground")
-	_check(WorldRules.terrain_zone_rockiness(0.0, -26.0) < 0.15, "ranch gate area is open sandy flat")
-	_check(WorldRules.terrain_zone_rockiness(155.0, 0.0) > 0.5, "outer mesa rim is rocky")
+	_check(WorldRules.terrain_zone_rockiness(WorldRules.ZONE_CANYON_EAST_XZ.x, WorldRules.ZONE_CANYON_EAST_XZ.y) > 0.75, "canyon cave area is rocky ground")
+	_check(WorldRules.terrain_zone_rockiness(WorldRules.ZONE_RANCH_XZ.x, WorldRules.ZONE_RANCH_XZ.y) < 0.15, "ranch gate area is open sandy flat")
+	_check(WorldRules.terrain_zone_rockiness(WorldRules.ZONE_SALT_FLATS_XZ.x, WorldRules.ZONE_SALT_FLATS_XZ.y) < 0.15, "salt flats station area is open flat")
+	_check(WorldRules.salt_flats_intensity(WorldRules.ZONE_SALT_FLATS_XZ.x, WorldRules.ZONE_SALT_FLATS_XZ.y) > 0.9, "salt flats mask peaks at salt flats zone")
+	_check(WorldRules.terrain_zone_rockiness(1900.0, 0.0) > 0.5, "outer 4km mesa rim is rocky")
+	_check(WorldRules.terrain_zone_rockiness(400.0, 400.0) < 0.15, "open valley desert stays sandy beyond 165m")
 
 	var north_arc := WorldRules.compute_front_arc(Vector2(0.0, -1.0))
 	var mid := (north_arc.x + north_arc.y) * 0.5
 	_check(sin(mid) < -0.95, "front arc for North-facing station centers at -Z")
 
 
+func _test_named_zones_and_roads() -> void:
+	var named := WorldRules.get_named_zones()
+	_check(named.size() == 6, "world defines all 6 named zones (town, ranch, canyon, mine, salt_flats, nests)")
+	var ids := {}
+	for z in named:
+		var zid := String(z["id"])
+		ids[zid] = z["center"] as Vector2
+		var c := z["center"] as Vector2
+		_check(absf(c.x) < WorldRules.WORLD_HALF_EXTENT and absf(c.y) < WorldRules.WORLD_HALF_EXTENT, "zone %s inside 4096 bounds" % zid)
+	for req_id: String in ["town", "ranch", "canyon", "mine", "salt_flats", "nests"]:
+		_check(ids.has(req_id), "named zones includes %s" % req_id)
+	_check((ids["ranch"] as Vector2).distance_to(ids["canyon"] as Vector2) > 500.0, "zones span km-scale valley")
+	_check((ids["mine"] as Vector2).distance_to(ids["salt_flats"] as Vector2) > 1000.0, "mine and salt flats span valley")
+
+	var roads := WorldRules.get_road_network()
+	var kinds := {}
+	var shortcut_len := 0.0
+	var detour_len := 0.0
+	for r in roads:
+		var k := String(r["kind"])
+		kinds[k] = r
+		var pts: Array = r["points"]
+		var seg_sum := 0.0
+		for i in range(pts.size() - 1):
+			seg_sum += (pts[i] as Vector2).distance_to(pts[i + 1] as Vector2)
+		if k == WorldRules.ROAD_KIND_SAND_SHORTCUT:
+			shortcut_len = seg_sum
+		elif k == WorldRules.ROAD_KIND_ROCK_DETOUR:
+			detour_len = seg_sum
+	_check(kinds.has(WorldRules.ROAD_KIND_RING) and bool((kinds[WorldRules.ROAD_KIND_RING] as Dictionary)["closed"]), "road network has closed valley ring")
+	_check(kinds.has(WorldRules.ROAD_KIND_BRANCH), "road network has zone branches")
+	_check(kinds.has(WorldRules.ROAD_KIND_SAND_SHORTCUT) and not bool((kinds[WorldRules.ROAD_KIND_SAND_SHORTCUT] as Dictionary)["on_track"]), "sand shortcut stays off-track sand")
+	_check(kinds.has(WorldRules.ROAD_KIND_ROCK_DETOUR) and bool((kinds[WorldRules.ROAD_KIND_ROCK_DETOUR] as Dictionary)["on_track"]), "rock detour is drivable track")
+	_check(kinds.has(WorldRules.ROAD_KIND_TUNNEL) and bool((kinds[WorldRules.ROAD_KIND_TUNNEL] as Dictionary)["on_track"]), "mine tunnel is drivable track")
+	_check(shortcut_len > 0.0 and detour_len > shortcut_len, "sand shortcut is shorter than rock detour")
+
+	# Mechanical properties of the 3 route archetypes:
+	_check(not WorldRules.is_rock_blocked_for_worm(-560.0, 60.0), "sand shortcut crosses diggable sand")
+	_check(WorldRules.is_rock_blocked_for_worm(-1480.0, -180.0) and WorldRules.is_buggy_on_rock(-1480.0, -180.0), "rock detour protects buggy from worm burrowing")
+	var tun_mid := (WorldRules.MINE_TUNNEL_A_XZ + WorldRules.MINE_TUNNEL_B_XZ) * 0.5
+	_check(WorldRules.is_in_quiet_tunnel(tun_mid.x, tun_mid.y) and WorldRules.tunnel_noise_multiplier(tun_mid.x, tun_mid.y) < 0.5, "mine tunnel reduces vehicle noise")
+	_check(not WorldRules.is_in_quiet_tunnel(0.0, 0.0) and is_equal_approx(WorldRules.tunnel_noise_multiplier(0.0, 0.0), 1.0), "outside tunnel noise multiplier is 1.0")
+
+
 func _test_zone_table_and_sun_arc() -> void:
 	var zones := WorldRules.get_all_zones()
 	_check(zones.size() == WorldRules.TOTAL_ZONE_COUNT, "world defines all 6 campaign zones")
 	_check(bool(zones[0]["implemented"]) and bool(zones[3]["implemented"]) and bool(zones[4]["implemented"]) and bool(zones[5]["implemented"]), "all 6 valley zones are implemented")
-	_check(WorldRules.is_point_on_rock_shelf(-54.0, 66.0) and WorldRules.is_rock_blocked_for_worm(-54.0, 66.0), "M4 rock shelf blocks worm burrowing")
+	_check(WorldRules.is_point_on_rock_shelf(WorldRules.ZONE_CANYON_XZ.x + 2.0, WorldRules.ZONE_CANYON_XZ.y + 4.0) and WorldRules.is_rock_blocked_for_worm(WorldRules.ZONE_CANYON_XZ.x + 2.0, WorldRules.ZONE_CANYON_XZ.y + 4.0), "M4 rock shelf blocks worm burrowing")
 	_check(not WorldRules.is_rock_blocked_for_worm(WorldRules.M4_BOMB_A_XZ.x, WorldRules.M4_BOMB_A_XZ.y), "M4 bomb pocket stays burrowed sand")
 
 	# Single sun arc progresses monotonically Westward without huge azimuth jumps.
@@ -78,10 +126,10 @@ func _test_zone_table_and_sun_arc() -> void:
 	_check(absf(y2 - y1) < 60.0 and absf(y3 - y2) < 60.0, "sun azimuth delta between consecutive zones stays physical")
 	_check(float(p1["sun_pitch_deg"]) < float(p2["sun_pitch_deg"]) and float(p2["sun_pitch_deg"]) < float(p3["sun_pitch_deg"]), "sun elevation lowers from morning to dusk")
 
-	_check(WorldRules.is_in_zone_trigger(1, Vector2(0.0, -24.0)), "ranch gate triggers zone 1")
+	_check(WorldRules.is_in_zone_trigger(1, WorldRules.ZONE_RANCH_XZ + Vector2(0.0, 2.0)), "ranch gate triggers zone 1")
 	_check(not WorldRules.is_in_zone_trigger(1, Vector2(0.0, 6.0)), "PSS garage start is outside zone 1 combat trigger")
-	_check(WorldRules.is_in_zone_trigger(2, Vector2(58.0, -12.0)), "canyon approach triggers zone 2")
-	_check(WorldRules.is_in_zone_trigger(3, Vector2(18.0, 28.0)), "station approach triggers zone 3")
+	_check(WorldRules.is_in_zone_trigger(2, WorldRules.M2_APPROACH_XZ), "canyon approach triggers zone 2")
+	_check(WorldRules.is_in_zone_trigger(3, WorldRules.M3_APPROACH_XZ), "station approach triggers zone 3")
 	_check(WorldRules.is_in_garage_pad(WorldRules.GARAGE_REPAIR_XZ), "garage repair pad detects parked buggy")
 
 

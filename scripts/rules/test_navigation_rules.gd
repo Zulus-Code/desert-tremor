@@ -55,10 +55,10 @@ func _test_compass_projection_and_clamping() -> void:
 
 func _test_world_to_map_norm() -> void:
 	var center := NavigationRules.world_to_map_norm(Vector2.ZERO)
-	_check(center.is_equal_approx(Vector2(0.5, 0.5)), "origin maps to center of 380x380 map")
-	var north_gate := NavigationRules.world_to_map_norm(Vector2(0.0, -95.0))
+	_check(center.is_equal_approx(Vector2(0.5, 0.5)), "origin maps to center of 4096x4096 map")
+	var north_gate := NavigationRules.world_to_map_norm(Vector2(0.0, -1024.0))
 	_check(is_equal_approx(north_gate.x, 0.5) and north_gate.y < 0.3, "north coordinates map toward top (low Y)")
-	var south_east := NavigationRules.world_to_map_norm(Vector2(95.0, 95.0))
+	var south_east := NavigationRules.world_to_map_norm(Vector2(1024.0, 1024.0))
 	_check(south_east.x > 0.7 and south_east.y > 0.7, "southeast maps to lower-right quadrant")
 
 
@@ -82,7 +82,7 @@ func _test_contextual_nav_markers() -> void:
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 1,
 		"worms_alive": 0,
-		"pos_xz": Vector2(16.0, -86.0),
+		"pos_xz": WorldRules.M1_FUNNEL_XZ,
 		"fwd_xz": Vector2(0.0, -1.0),
 	})
 	_check(m1_done.size() == 1 and String(m1_done[0]["kind"]) == NavigationRules.KIND_RETURN, "M1 returns green report marker after worms cleared")
@@ -92,7 +92,7 @@ func _test_contextual_nav_markers() -> void:
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 2,
 		"bomb_state": BombRules.STATE_ARMED,
-		"pos_xz": Vector2(98.0, -52.0),
+		"pos_xz": WorldRules.ZONE_CANYON_EAST_XZ,
 		"fwd_xz": Vector2(0.0, -1.0),
 	})
 	_check(m2_armed.size() == 1 and String(m2_armed[0]["kind"]) == NavigationRules.KIND_URGENT, "M2 armed bomb flips compass to urgent canyon escape")
@@ -101,7 +101,7 @@ func _test_contextual_nav_markers() -> void:
 	var m4_one_left := NavigationRules.build_nav_markers({
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 4,
-		"pos_xz": Vector2(-50.0, 62.0),
+		"pos_xz": WorldRules.ZONE_CANYON_XZ + Vector2(6.0, 0.0),
 		"fwd_xz": Vector2(-1.0, 0.0),
 		"m4_bombs": [
 			{"state": BombRules.STATE_ARMED_WAIT, "pos_xz": WorldRules.M4_BOMB_A_XZ},
@@ -113,7 +113,7 @@ func _test_contextual_nav_markers() -> void:
 	var m4_escape := NavigationRules.build_nav_markers({
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 4,
-		"pos_xz": Vector2(-60.0, 46.0),
+		"pos_xz": WorldRules.M4_BOMB_B_XZ,
 		"fwd_xz": Vector2(-1.0, 0.0),
 		"m4_bombs": [
 			{"state": BombRules.STATE_ARMED, "pos_xz": WorldRules.M4_BOMB_A_XZ},
@@ -127,7 +127,7 @@ func _test_contextual_nav_markers() -> void:
 	var m5_gen := NavigationRules.build_nav_markers({
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 5,
-		"pos_xz": Vector2(-46.0, -8.0),
+		"pos_xz": WorldRules.ZONE_MINE_XZ + Vector2(2.0, 34.0),
 		"fwd_xz": Vector2(0.0, -1.0),
 		"m5_generator_destroyed": false,
 		"worms_alive": 2,
@@ -141,7 +141,7 @@ func _test_contextual_nav_markers() -> void:
 		"m5_generator_destroyed": true,
 		"worms_alive": 1,
 		"has_nearest_worm": true,
-		"nearest_worm_xz": Vector2(-60.0, -50.0),
+		"nearest_worm_xz": MineRules.GENERATOR_XZ + Vector2(-12.0, -8.0),
 	})
 	_check(m5_cleanup.size() == 1 and String(m5_cleanup[0]["id"]) == "m5_patrol", "M5 targets remaining patrol worm once generator destroyed")
 
@@ -150,10 +150,10 @@ func _test_contextual_nav_markers() -> void:
 		"mode": CampaignRules.MODE_ACTIVE,
 		"mission_no": 6,
 		"m6_stage": BossRules.STAGE_BOSS,
-		"pos_xz": Vector2(-50.0, 12.0),
+		"pos_xz": BossRules.QUARRY_CENTER_XZ + Vector2(28.0, 2.0),
 		"fwd_xz": Vector2(-1.0, 0.0),
 		"has_nearest_worm": true,
-		"nearest_worm_xz": Vector2(-78.0, 10.0),
+		"nearest_worm_xz": BossRules.QUARRY_CENTER_XZ,
 	})
 	_check(m6_boss.size() == 1 and String(m6_boss[0]["id"]) == "m6_boss" and String(m6_boss[0]["kind"]) == NavigationRules.KIND_URGENT, "M6 marks Blind Burrower boss urgently")
 	var m6_escape := NavigationRules.build_nav_markers({

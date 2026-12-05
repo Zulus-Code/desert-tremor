@@ -10,26 +10,26 @@ const RADIO_COMPLETE_DURATION := 7.0
 const M2_TURRET_DAMAGE_MULT := 1.5
 const MAX_SHARED_WORMS := 3
 
-const GATE_POS_XZ := Vector2(0.0, -26.0)
-const FUNNEL_POS_XZ := Vector2(16.0, -86.0)
+const GATE_POS_XZ := WorldRules.ZONE_RANCH_XZ
+const FUNNEL_POS_XZ := WorldRules.M1_FUNNEL_XZ
 const WORM_SPAWNS_M1_XZ: Array[Vector2] = [
-	Vector2(10.0, -72.0),
-	Vector2(24.0, -84.0),
-	Vector2(14.0, -98.0),
+	WorldRules.ZONE_RANCH_XZ + Vector2(10.0, -46.0),
+	WorldRules.ZONE_RANCH_XZ + Vector2(24.0, -58.0),
+	WorldRules.ZONE_RANCH_XZ + Vector2(14.0, -72.0),
 ]
 
-const CAVE_ZONE_XZ := Vector2(98.0, -52.0)
-const M2_APPROACH_XZ := Vector2(58.0, -12.0)
+const CAVE_ZONE_XZ := WorldRules.ZONE_CANYON_EAST_XZ
+const M2_APPROACH_XZ := WorldRules.M2_APPROACH_XZ
 const WORM_SPAWNS_M2_XZ: Array[Vector2] = [
-	Vector2(72.0, -28.0),
-	Vector2(108.0, -30.0),
-	Vector2(76.0, -68.0),
+	WorldRules.ZONE_CANYON_EAST_XZ + Vector2(-26.0, 24.0),
+	WorldRules.ZONE_CANYON_EAST_XZ + Vector2(10.0, 22.0),
+	WorldRules.ZONE_CANYON_EAST_XZ + Vector2(-22.0, -16.0),
 ]
 const SLAB_REST_LOCAL := Vector3(0.0, 6.2, -2.8)
 const SLAB_DROP_LOCAL := Vector3(0.0, -0.35, -3.2)
 
-const STATION_POS_XZ := Vector2(18.0, 92.0)
-const M3_SPAWN_XZ := Vector2(18.0, 28.0)
+const STATION_POS_XZ := WorldRules.ZONE_SALT_FLATS_XZ
+const M3_SPAWN_XZ := WorldRules.M3_APPROACH_XZ
 const STATION_DOOR_OFFSET_Z := 4.55
 const STATION_BLOCK_SIZE := Vector3(12.0, 5.0, 9.0)
 const STATION_DOOR_SIZE := Vector3(2.4, 3.2, 0.16)
@@ -38,21 +38,21 @@ const WAVE_SPAWN_MIN_R := 66.0
 const WAVE_SPAWN_MAX_R := 92.0
 
 const M4_WORM_SPAWNS: Array[Vector2] = [
-	Vector2(-48.0, 71.0),
-	Vector2(-65.0, 50.0),
+	WorldRules.ZONE_CANYON_XZ + Vector2(8.0, 9.0),
+	WorldRules.ZONE_CANYON_XZ + Vector2(-9.0, -12.0),
 ]
 const M4_WALL_PILLARS: Array[Array] = [
-	[Vector2(-68.0, 35.0), 0.3, Vector3(1.05, 1.05, 1.05)],
-	[Vector2(-73.0, 46.0), 1.1, Vector3(1.10, 1.08, 1.0)],
-	[Vector2(-77.0, 58.0), -0.4, Vector3(1.15, 1.12, 1.05)],
-	[Vector2(-73.0, 73.0), 0.8, Vector3(1.08, 1.02, 1.0)],
-	[Vector2(-64.0, 82.0), 0.1, Vector3(1.12, 1.05, 1.05)],
-	[Vector2(-50.0, 83.0), -0.5, Vector3(1.12, 1.06, 1.0)],
-	[Vector2(-37.0, 75.0), 0.9, Vector3(1.0, 0.96, 0.96)],
-	[Vector2(-43.0, 35.0), -0.3, Vector3(1.05, 1.05, 1.05)],
-	[Vector2(-39.0, 47.0), 0.6, Vector3(1.0, 1.0, 1.0)],
-	[Vector2(-67.0, 21.0), 0.4, Vector3(1.05, 1.0, 1.0)],
-	[Vector2(-45.0, 21.0), -0.4, Vector3(1.05, 1.0, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-12.0, -27.0), 0.3, Vector3(1.05, 1.05, 1.05)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-17.0, -16.0), 1.1, Vector3(1.10, 1.08, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-21.0, -4.0), -0.4, Vector3(1.15, 1.12, 1.05)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-17.0, 11.0), 0.8, Vector3(1.08, 1.02, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-8.0, 20.0), 0.1, Vector3(1.12, 1.05, 1.05)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(6.0, 21.0), -0.5, Vector3(1.12, 1.06, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(19.0, 13.0), 0.9, Vector3(1.0, 0.96, 0.96)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(13.0, -27.0), -0.3, Vector3(1.05, 1.05, 1.05)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(17.0, -15.0), 0.6, Vector3(1.0, 1.0, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(-11.0, -41.0), 0.4, Vector3(1.05, 1.0, 1.0)],
+	[WorldRules.ZONE_CANYON_XZ + Vector2(11.0, -41.0), -0.4, Vector3(1.05, 1.0, 1.0)],
 ]
 const MAX_ACID_SPIT_FX := 6
 const MAX_ACID_POOL_FX := 8
@@ -62,9 +62,9 @@ const MAX_TRAIL_MARKS := 96
 const TRAIL_STEP_DIST := 1.65
 const TRAIL_LIFE_SEC := 7.5
 const M5_WORM_SPAWNS: Array[Vector2] = [
-	Vector2(-34.0, -54.0),
-	Vector2(-62.0, -32.0),
-	Vector2(-38.0, -26.0),
+	MineRules.GENERATOR_XZ + Vector2(14.0, -12.0),
+	MineRules.GENERATOR_XZ + Vector2(-14.0, 10.0),
+	MineRules.GENERATOR_XZ + Vector2(10.0, 16.0),
 ]
 
 var worms: Array[Dictionary] = []
@@ -537,7 +537,7 @@ func update(
 	_step_decoys_logic(delta, buggy_pos, buggy_fwd, input)
 	_sync_turret_targets_in()
 
-	var noise := WormRules.noise_radius(speed, boosting)
+	var noise := WormRules.noise_radius(speed, boosting) * WorldRules.tunnel_noise_multiplier(buggy_pos.x, buggy_pos.z)
 	var bump_positions: Dictionary = {}
 	var just_hit := false
 	var just_exploded := false
@@ -1213,7 +1213,7 @@ func _build_mission4(parent_root: Node3D) -> void:
 		_track.register_mission_obb(bx, bz, 8.0, 3.0, 0.0, WorldRules.M4_BLOCKADE_ZONE_ID)
 		_track.register_mission_obstacle(Vector3(bx, _m4_barricade_base_y + 2.8, bz), 6.2, WorldRules.M4_BLOCKADE_ZONE_ID)
 
-	var probe_xz := Vector2(-49.0, 39.5)
+	var probe_xz := WorldRules.ZONE_CANYON_XZ + Vector2(7.0, -22.5)
 	var probe_y := _sample_footprint_min(probe_xz.x, probe_xz.y, 0.7) - 0.04
 	_make_prop_node("GeoTekProbe", "lore", Vector3(probe_xz.x, probe_y, probe_xz.y), 0.35, Vector3.ONE, _m4_root, true)
 	if _track != null:
@@ -1275,15 +1275,15 @@ func _build_mission5(parent_root: Node3D) -> void:
 
 	# 3. Supporting mine perimeter props (crates, probes, plateau rocks)
 	for crate_cfg: Array in [
-		[Vector2(-35.0, -52.0), 0.4],
-		[Vector2(-59.0, -29.0), -0.6],
+		[MineRules.GENERATOR_XZ + Vector2(13.0, -10.0), 0.4],
+		[MineRules.GENERATOR_XZ + Vector2(-11.0, 13.0), -0.6],
 	]:
 		var cp := crate_cfg[0] as Vector2
 		var cy := _sample_footprint_min(cp.x, cp.y, 0.9) - 0.05
 		_make_prop_node("BarrelCrate", "props", Vector3(cp.x, cy, cp.y), float(crate_cfg[1]), Vector3.ONE * 1.15, _m5_root, true)
 		if _track != null:
 			_track.register_mission_circle(cp.x, cp.y, 1.0, 5)
-	for pr_xz: Vector2 in [Vector2(-41.0, -49.0), Vector2(-56.0, -52.0)]:
+	for pr_xz: Vector2 in [MineRules.GENERATOR_XZ + Vector2(7.0, -7.0), MineRules.GENERATOR_XZ + Vector2(-8.0, -10.0)]:
 		var py := _sample_footprint_min(pr_xz.x, pr_xz.y, 0.7) - 0.04
 		_make_prop_node("GeoTecProbe", "lore", Vector3(pr_xz.x, py, pr_xz.y), 0.25, Vector3.ONE, _m5_root, true)
 		if _track != null:
@@ -1411,8 +1411,8 @@ func _build_mission6(parent_root: Node3D) -> void:
 	var by := _sample_footprint_min(bx, bz, 2.2) - 0.02
 	_m6_bomb_pos = Vector3(bx, by, bz)
 
-	var nx := -85.5
-	var nz := 10.0
+	var nx := bx - 7.5
+	var nz := bz
 	var ny := _sample_footprint_min(nx, nz, 4.2, 4.2) - 0.12
 	_m6_nest_pos = Vector3(nx, ny, nz)
 	_m6_nest_mesh = _make_prop_node("MatriarchNest", "quarry", _m6_nest_pos, PI * 0.5, Vector3.ONE, _m6_root, true)
@@ -1423,9 +1423,9 @@ func _build_mission6(parent_root: Node3D) -> void:
 		_track.register_mission_obstacle(Vector3(nx, ny + 2.8, nz), 4.0, 6)
 
 	for cocoon_cfg: Array in [
-		[Vector2(-81.5, 3.2), 0.35],
-		[Vector2(-81.0, 16.8), -0.45],
-		[Vector2(-87.8, 4.6), 1.05],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-3.5, -6.8), 0.35],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-3.0, 6.8), -0.45],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-9.8, -5.4), 1.05],
 	]:
 		var cp := cocoon_cfg[0] as Vector2
 		var cy := _sample_footprint_min(cp.x, cp.y, 1.1) - 0.05
@@ -1434,10 +1434,10 @@ func _build_mission6(parent_root: Node3D) -> void:
 			_track.register_mission_circle(cp.x, cp.y, 1.2, 6)
 
 	for wall_cfg: Array in [
-		[Vector2(-94.0, 2.0), 0.35],
-		[Vector2(-94.0, 18.0), -0.35],
-		[Vector2(-82.0, -9.0), 1.45],
-		[Vector2(-82.0, 29.0), -1.45],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-16.0, -8.0), 0.35],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-16.0, 8.0), -0.35],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-4.0, -19.0), 1.45],
+		[BossRules.QUARRY_CENTER_XZ + Vector2(-4.0, 19.0), -1.45],
 	]:
 		var wp := wall_cfg[0] as Vector2
 		var wy := _sample_footprint_min(wp.x, wp.y, 3.6) - 0.25
@@ -3221,9 +3221,9 @@ func _build_ranch_gate(parent_root: Node3D) -> void:
 		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85, 1)
 		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85, 1)
 
-	var barn_pos := Vector2(-19.5, -42.0)
+	var barn_pos := GATE_POS_XZ + Vector2(-19.5, -16.0)
 	_make_prop_node("RanchBarn", "landmarks", Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) - 0.08, barn_pos.y), 0.42, Vector3.ONE, parent_root, true)
-	var mill_pos := Vector2(-10.8, -48.5)
+	var mill_pos := GATE_POS_XZ + Vector2(-10.8, -22.5)
 	_make_prop_node("RanchWindmill", "landmarks", Vector3(mill_pos.x, _sample_footprint_min(mill_pos.x, mill_pos.y, 1.4) - 0.08, mill_pos.y), 0.25, Vector3.ONE, parent_root, true)
 	if _track != null:
 		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42, 1)
@@ -3234,8 +3234,8 @@ func _build_ranch_gate(parent_root: Node3D) -> void:
 		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4, 1)
 
 	for supply: Array in [
-		[Vector2(-14.0, -37.2), 0.55],
-		[Vector2(7.6, -27.5), -0.4],
+		[GATE_POS_XZ + Vector2(-14.0, -11.2), 0.55],
+		[GATE_POS_XZ + Vector2(7.6, -1.5), -0.4],
 	]:
 		var sp: Vector2 = supply[0]
 		_make_prop_node("BarrelCrate", "props", Vector3(sp.x, _sample_footprint_min(sp.x, sp.y, 0.8) - 0.05, sp.y), float(supply[1]), Vector3.ONE, parent_root, true)

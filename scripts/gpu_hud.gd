@@ -236,14 +236,18 @@ class _WorldMapCanvas extends Control:
 			draw_line(Vector2(gx, origin.y), Vector2(gx, origin.y + map_size), Color(0.55, 0.62, 0.56, 0.14), 1.0)
 			draw_line(Vector2(origin.x, gy), Vector2(origin.x + map_size, gy), Color(0.55, 0.62, 0.56, 0.14), 1.0)
 
-		var road_pts := backdrop.get("road_pts", PackedVector2Array()) as PackedVector2Array
-		if road_pts.size() >= 3:
-			var mapped := PackedVector2Array()
-			for rp in road_pts:
-				mapped.append(origin + NavigationRules.world_to_map_norm(rp, half_w) * map_size)
-			mapped.append(mapped[0])
-			draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.85), 5.0, true)
-			draw_polyline(mapped, Color(0.66, 0.55, 0.36, 0.90), 2.4, true)
+		var roads: Array = backdrop.get("roads", [])
+		if not roads.is_empty():
+			_draw_road_network(roads, origin, map_size, half_w)
+		else:
+			var road_pts := backdrop.get("road_pts", PackedVector2Array()) as PackedVector2Array
+			if road_pts.size() >= 3:
+				var mapped := PackedVector2Array()
+				for rp in road_pts:
+					mapped.append(origin + NavigationRules.world_to_map_norm(rp, half_w) * map_size)
+				mapped.append(mapped[0])
+				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.85), 5.0, true)
+				draw_polyline(mapped, Color(0.66, 0.55, 0.36, 0.90), 2.4, true)
 
 		_draw_m4_canyon_features(origin, map_size, half_w, font)
 		_draw_garage_and_zones(origin, map_size, half_w, font)
@@ -259,6 +263,47 @@ class _WorldMapCanvas extends Control:
 			]:
 				draw_string(font, c_entry[1] as Vector2, String(c_entry[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.90, 0.92, 0.86, 0.75))
 
+	func _draw_road_network(roads: Array, origin: Vector2, map_size: float, half_w: float) -> void:
+		for item in roads:
+			if not (item is Dictionary):
+				continue
+			var r := item as Dictionary
+			var pts := r.get("points", PackedVector2Array()) as PackedVector2Array
+			if pts.size() < 2:
+				continue
+			var mapped := PackedVector2Array()
+			for rp in pts:
+				mapped.append(origin + NavigationRules.world_to_map_norm(rp, half_w) * map_size)
+			if bool(r.get("closed", false)):
+				mapped.append(mapped[0])
+			var kind := String(r.get("kind", WorldRules.ROAD_KIND_BRANCH))
+			if kind == WorldRules.ROAD_KIND_SAND_SHORTCUT:
+				_draw_dashed_polyline(mapped, Color(0.92, 0.78, 0.36, 0.78), 1.8, 7.0, 5.0)
+			elif kind == WorldRules.ROAD_KIND_ROCK_DETOUR:
+				draw_polyline(mapped, Color(0.22, 0.12, 0.08, 0.85), 4.2, true)
+				draw_polyline(mapped, Color(0.82, 0.46, 0.28, 0.90), 2.0, true)
+			elif kind == WorldRules.ROAD_KIND_TUNNEL:
+				draw_polyline(mapped, Color(0.10, 0.20, 0.22, 0.90), 5.6, true)
+				draw_polyline(mapped, Color(0.32, 0.90, 0.88, 0.95), 2.6, true)
+			else:
+				var w := 4.4 if kind == WorldRules.ROAD_KIND_RING else 3.4
+				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.82), w, true)
+				draw_polyline(mapped, Color(0.68, 0.56, 0.36, 0.88), w * 0.52, true)
+
+	func _draw_dashed_polyline(pts: PackedVector2Array, col: Color, width: float, dash_len: float, gap_len: float) -> void:
+		for i in range(pts.size() - 1):
+			var a := pts[i]
+			var b := pts[i + 1]
+			var seg_len := a.distance_to(b)
+			if seg_len < 0.5:
+				continue
+			var d := 0.0
+			while d < seg_len:
+				var t0 := d / seg_len
+				var t1 := minf(1.0, (d + dash_len) / seg_len)
+				draw_line(a.lerp(b, t0), a.lerp(b, t1), col, width)
+				d += dash_len + gap_len
+
 	func _to_canvas(world_xz: Vector2, origin: Vector2, map_size: float, half_w: float) -> Vector2:
 		return origin + NavigationRules.world_to_map_norm(world_xz, half_w) * map_size
 
@@ -267,8 +312,8 @@ class _WorldMapCanvas extends Control:
 		for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
 			var c := shelf["center"] as Vector2
 			var mc := _to_canvas(c, origin, map_size, half_w)
-			var hx := float(shelf["hx"]) * px_per_m
-			var hz := float(shelf["hz"]) * px_per_m
+			var hx := maxf(float(shelf["hx"]) * px_per_m, 2.2)
+			var hz := maxf(float(shelf["hz"]) * px_per_m, 1.4)
 			var yaw := float(shelf["yaw"])
 			var cy := cos(yaw)
 			var sy := sin(yaw)
@@ -280,7 +325,7 @@ class _WorldMapCanvas extends Control:
 			draw_colored_polygon(corners, Color(0.62, 0.66, 0.70, 0.72))
 
 		var b_center := _to_canvas(WorldRules.M4_BLOCKADE_XZ, origin, map_size, half_w)
-		var b_half_w := 8.0 * px_per_m
+		var b_half_w := maxf(8.0 * px_per_m, 4.0)
 		var open := bool(map_state.get("m4_blockade_open", false))
 		var b_col := Color(0.32, 0.92, 0.48, 0.88) if open else Color(0.95, 0.34, 0.22, 0.92)
 		if open:
@@ -311,6 +356,25 @@ class _WorldMapCanvas extends Control:
 					draw_string(font, mp + Vector2(7.0, 4.0), labels[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, bc)
 
 	func _draw_garage_and_zones(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
+		var px_per_m := map_size / maxf(half_w * 2.0, 1.0)
+		for nz: Dictionary in WorldRules.get_named_zones():
+			var nid := String(nz.get("id", ""))
+			if nid == "town":
+				continue
+			var npos := _to_canvas(nz.get("center", Vector2.ZERO) as Vector2, origin, map_size, half_w)
+			var nrad := maxf(float(nz.get("radius", 100.0)) * px_per_m, 13.0)
+			var surf := String(nz.get("surface", "sand"))
+			var zcol := Color(0.86, 0.78, 0.62, 0.26)
+			if surf == "rock":
+				zcol = Color(0.86, 0.50, 0.32, 0.32)
+			elif surf == "salt":
+				zcol = Color(0.92, 0.94, 0.88, 0.30)
+			draw_arc(npos, nrad, 0.0, TAU, 24, zcol, 1.2)
+			if font != null:
+				var zlbl := String(nz.get("short", ""))
+				var zsz := font.get_string_size(zlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+				draw_string(font, npos + Vector2(-zsz.x * 0.5, -nrad - 5.0), zlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.92, 0.94, 0.88, 0.82))
+
 		var gp := _to_canvas(WorldRules.GARAGE_POS_XZ, origin, map_size, half_w)
 		var rep_ready := bool(map_state.get("garage_repair_ready", false))
 		var g_col := Color(0.36, 0.96, 0.58, 0.98) if rep_ready else Color(0.45, 0.86, 0.86, 0.92)
@@ -319,7 +383,7 @@ class _WorldMapCanvas extends Control:
 			var rp := 8.5 + 2.0 * sin(pulse_time * 5.0)
 			draw_arc(gp, rp, 0.0, TAU, 24, g_col, 1.5)
 		if font != null:
-			draw_string(font, gp + Vector2(8.0, 4.0), "PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, g_col)
+			draw_string(font, gp + Vector2(-28.0, 18.0), "Гараж PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, g_col)
 
 		var completed: Dictionary = map_state.get("completed_zones", {})
 		var target_no := int(map_state.get("target_mission_no", 1))
@@ -346,7 +410,7 @@ class _WorldMapCanvas extends Control:
 				draw_line(mp + Vector2(-2.5, 0.2), mp + Vector2(-0.4, 2.4), Color(0.06, 0.12, 0.08, 0.95), 1.8)
 				draw_line(mp + Vector2(-0.4, 2.4), mp + Vector2(3.0, -2.0), Color(0.06, 0.12, 0.08, 0.95), 1.8)
 			if font != null:
-				draw_string(font, mp + Vector2(7.0, 4.0), "M%d" % zid, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+				draw_string(font, mp + Vector2(8.0, 11.0), "M%d" % zid, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 	func _draw_nav_vectors_and_player(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
 		var p_xz := map_state.get("player_xz", Vector2.ZERO) as Vector2
@@ -1159,7 +1223,7 @@ func _build_world_map_overlay() -> void:
 	var header := HBoxContainer.new()
 	root_vbox.add_child(header)
 	var title_lbl := Label.new()
-	title_lbl.text = "КАРТА ДОЛИНЫ ПЕРФЕКШН · 380×380 м"
+	title_lbl.text = "КАРТА ДОЛИНЫ ПЕРФЕКШН · 4096×4096 м"
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title_lbl.add_theme_font_size_override("font_size", 16)
 	title_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 0.92))
@@ -1208,7 +1272,7 @@ func _refresh_map_sidebar(map_state: Dictionary, nav_markers: Array) -> void:
 		nav_lines = "• Свободный маршрут\n"
 	var barrier_st := "Проход открыт к М5" if bool(map_state.get("m4_blockade_open", false)) else "Завал в каньоне М4"
 	_map_info_lbl.text = (
-		"%s\n\nЦель:\n%s\n\nКурс: %s (%03d°)\nКоорд.: %.0f, %.0f\n\nОриентиры:\n%s\nЛегенда:\n▲ Багги (курс)\n● Цель / Миссия\n■ Гараж PSS\n▬ %s\n[OK] Сектор зачищен"
+		"%s\n\nЦель:\n%s\n\nКурс: %s (%03d°)\nКоорд.: %.0f, %.0f\n\nОриентиры:\n%s\nЛегенда:\n▲ Багги · ● Миссия\n■ Гараж PSS\n━ Трасса · ┈ Срезка\n━ Скалы · ━ Туннель\n▬ %s"
 		% [sec, obj, NavigationRules.heading_label(float(hdg)), hdg, p_xz.x, p_xz.y, nav_lines, barrier_st]
 	)
 

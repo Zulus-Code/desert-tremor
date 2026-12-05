@@ -2,8 +2,8 @@ class_name BossRules
 extends RefCounted
 ## Pure rules for Mission 6 (Western Quarry): guard waves, Blind Burrower boss stealth/decoy AI, thermobaric nest bomb, and outro camera path.
 
-const QUARRY_CENTER_XZ := Vector2(-78.0, 10.0)
-const NEST_ESCAPE_XZ := Vector2(-42.0, 12.0)
+const QUARRY_CENTER_XZ := WorldRules.ZONE_NESTS_XZ
+const NEST_ESCAPE_XZ := WorldRules.ZONE_NESTS_XZ + Vector2(36.0, 2.0)
 
 const GUARD_WAVE_SIZES: Array[int] = [2, 3, 3]
 const GUARD_WAVE_DELAY_SEC := 1.4
@@ -34,21 +34,21 @@ static func get_cleanup_stragglers() -> Array[Dictionary]:
 			"label": "Беглая особь 1 · Ранчо",
 			"short": "1/3",
 			"variant": WormRules.VARIANT_NORMAL,
-			"xz": Vector2(14.0, -64.0),
+			"xz": WorldRules.ZONE_RANCH_XZ + Vector2(18.0, -40.0),
 		},
 		{
 			"id": "straggler_1",
 			"label": "Беглая особь 2 · Восток",
 			"short": "2/3",
 			"variant": WormRules.VARIANT_NORMAL,
-			"xz": Vector2(40.0, -8.0),
+			"xz": Vector2(620.0, -160.0),
 		},
 		{
 			"id": "straggler_2",
 			"label": "Беглый плевун 3 · Юг",
 			"short": "3/3",
 			"variant": WormRules.VARIANT_SPITTER,
-			"xz": Vector2(18.0, 52.0),
+			"xz": WorldRules.ZONE_SALT_FLATS_XZ + Vector2(40.0, -120.0),
 		},
 	]
 
@@ -160,11 +160,11 @@ static func step_boss_worm(
 
 static func get_outro_keyframes() -> Array[Dictionary]:
 	return [
-		{"t": 0.0, "pos": Vector3(-52.0, 20.0, 24.0), "look_at": Vector3(-78.0, 2.0, 10.0)},
-		{"t": 3.0, "pos": Vector3(-34.0, 22.0, -24.0), "look_at": Vector3(-48.0, 3.0, -44.0)},
-		{"t": 6.0, "pos": Vector3(-36.0, 20.0, 48.0), "look_at": Vector3(-56.0, 2.0, 42.0)},
-		{"t": 9.0, "pos": Vector3(36.0, 21.0, 68.0), "look_at": Vector3(18.0, 4.0, 92.0)},
-		{"t": 12.0, "pos": Vector3(72.0, 24.0, -24.0), "look_at": Vector3(98.0, 3.0, -52.0)},
+		{"t": 0.0, "pos": QUARRY_CENTER_XZ.x * Vector3.RIGHT + QUARRY_CENTER_XZ.y * Vector3.BACK + Vector3(26.0, 22.0, 14.0), "look_at": QUARRY_CENTER_XZ.x * Vector3.RIGHT + QUARRY_CENTER_XZ.y * Vector3.BACK + Vector3(0.0, 2.0, 0.0)},
+		{"t": 3.0, "pos": MineRules.GENERATOR_XZ.x * Vector3.RIGHT + MineRules.GENERATOR_XZ.y * Vector3.BACK + Vector3(24.0, 32.0, 28.0), "look_at": MineRules.GENERATOR_XZ.x * Vector3.RIGHT + MineRules.GENERATOR_XZ.y * Vector3.BACK + Vector3(0.0, 3.0, 0.0)},
+		{"t": 6.0, "pos": WorldRules.ZONE_CANYON_XZ.x * Vector3.RIGHT + WorldRules.ZONE_CANYON_XZ.y * Vector3.BACK + Vector3(28.0, 26.0, -24.0), "look_at": WorldRules.ZONE_CANYON_XZ.x * Vector3.RIGHT + WorldRules.ZONE_CANYON_XZ.y * Vector3.BACK + Vector3(0.0, 2.0, 0.0)},
+		{"t": 9.0, "pos": WorldRules.ZONE_SALT_FLATS_XZ.x * Vector3.RIGHT + WorldRules.ZONE_SALT_FLATS_XZ.y * Vector3.BACK + Vector3(26.0, 24.0, -28.0), "look_at": WorldRules.ZONE_SALT_FLATS_XZ.x * Vector3.RIGHT + WorldRules.ZONE_SALT_FLATS_XZ.y * Vector3.BACK + Vector3(0.0, 4.0, 0.0)},
+		{"t": 12.0, "pos": WorldRules.ZONE_CANYON_EAST_XZ.x * Vector3.RIGHT + WorldRules.ZONE_CANYON_EAST_XZ.y * Vector3.BACK + Vector3(-32.0, 26.0, 30.0), "look_at": WorldRules.ZONE_CANYON_EAST_XZ.x * Vector3.RIGHT + WorldRules.ZONE_CANYON_EAST_XZ.y * Vector3.BACK + Vector3(0.0, 3.0, 0.0)},
 		{"t": 15.0, "pos": Vector3(-16.0, 14.0, 22.0), "look_at": Vector3(-2.0, 2.5, 4.0)},
 	]
 
