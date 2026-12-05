@@ -1158,76 +1158,104 @@ func _sync_worm_visuals(delta: float, buggy_pos: Vector3, bump_positions: Dictio
 
 
 func _build_mission1(parent_root: Node3D) -> void:
-	_build_ranch_gate(parent_root)
-	_build_field_funnel(parent_root)
-	_build_report_ring(parent_root)
+	var res := build_clear_site(parent_root, GATE_POS_XZ, FUNNEL_POS_XZ, true, 1)
+	_report_ring = res["report_ring"] as MeshInstance3D
 
 
 func _build_mission2(parent_root: Node3D) -> void:
-	var zx := CAVE_ZONE_XZ.x
-	var zz := CAVE_ZONE_XZ.y
-	_cave_zone_pos = Vector3(zx, _sample_y(zx, zz), zz)
-	_build_cave_prop(parent_root)
-	_build_bomb_zone_ring(parent_root)
-	_build_bomb_mesh(parent_root)
-	_build_blast_fx(parent_root)
+	var res := build_bomb_site(parent_root, CAVE_ZONE_XZ, M2_APPROACH_XZ, 2)
+	_cave_zone_pos = res["zone_pos"] as Vector3
+	_cave_root = res["cave_root"] as Node3D
+	_cave_slab = res["cave_slab"] as MeshInstance3D
+	_clutch_glow_light = res["glow"] as OmniLight3D
+	_bomb_zone_ring = res["ring"] as MeshInstance3D
+	_bomb_mesh = res["bomb_mesh"] as MeshInstance3D
+	_bomb_mat = res["bomb_mat"] as StandardMaterial3D
+	var fx := res["fx"] as Dictionary
+	_blast_light = fx["light"] as OmniLight3D
+	_blast_dust = fx["dust"] as GPUParticles3D
+	_crater_ring = fx["crater"] as MeshInstance3D
 
 
 func _build_mission3(parent_root: Node3D) -> void:
-	var sx := STATION_POS_XZ.x
-	var sz := STATION_POS_XZ.y
-	_station_pos = Vector3(sx, _sample_y(sx, sz), sz)
-	var door_z := sz - STATION_DOOR_OFFSET_Z
-	_station_door_pos = Vector3(sx, _sample_y(sx, door_z), door_z)
-	_build_station_prop(parent_root)
-	_build_door_ring(parent_root)
+	var res := build_defense_site(parent_root, STATION_POS_XZ, STATION_DOOR_OFFSET_Z, 3)
+	_station_root = res["root"] as Node3D
+	_station_pos = res["station_pos"] as Vector3
+	_station_door_pos = res["door_pos"] as Vector3
+	_station_beacon_mat = res["beacon_mat"] as StandardMaterial3D
+	_door_ring = res["door_ring"] as MeshInstance3D
+	_door_ring_mat = res["door_ring_mat"] as StandardMaterial3D
 
 
 func _build_mission4(parent_root: Node3D) -> void:
-	_m4_root = Node3D.new()
-	_m4_root.name = "CanyonZone"
-	parent_root.add_child(_m4_root)
+	var res := build_canyon_bomb_site(parent_root, WorldRules.ZONE_CANYON_XZ, 4, WorldRules.M4_BLOCKADE_ZONE_ID)
+	_m4_root = res["root"] as Node3D
+	_m4_barricade_base_y = float(res["barricade_base_y"])
+	_m4_blockade_pos = res["blockade_pos"] as Vector3
+	_m4_barricade = res["barricade"] as MeshInstance3D
+	_m4_bomb_positions = res["bomb_positions"] as Array[Vector3]
+	_m4_bomb_rings = res["bomb_rings"] as Array[MeshInstance3D]
+	_m4_bomb_ring_mats = res["bomb_ring_mats"] as Array[StandardMaterial3D]
+	_m4_bomb_meshes = res["bomb_meshes"] as Array[MeshInstance3D]
+	_m4_bomb_mats = res["bomb_mats"] as Array[StandardMaterial3D]
+	var fx := res["fx"] as Dictionary
+	_m4_blast_light = fx["light"] as OmniLight3D
+	_m4_blast_dust = fx["dust"] as GPUParticles3D
+	_m4_crater_ring = fx["crater"] as MeshInstance3D
+
+
+func build_canyon_bomb_site(
+	parent_root: Node3D,
+	center_xz: Vector2,
+	zone_id: int = 4,
+	blockade_zone_id: int = WorldRules.M4_BLOCKADE_ZONE_ID
+) -> Dictionary:
+	var delta := center_xz - WorldRules.ZONE_CANYON_XZ
+	var m4_root := Node3D.new()
+	m4_root.name = "CanyonZone"
+	parent_root.add_child(m4_root)
 
 	for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
-		var c := shelf["center"] as Vector2
+		var c := (shelf["center"] as Vector2) + delta
 		var sy := _sample_y(c.x, c.y) + 0.06
-		_make_prop_node("RockShelfPlate", "canyon", Vector3(c.x, sy, c.y), float(shelf["yaw"]), Vector3.ONE, _m4_root, true)
+		_make_prop_node("RockShelfPlate", "canyon", Vector3(c.x, sy, c.y), float(shelf["yaw"]), Vector3.ONE, m4_root, true)
 
 	for entry: Array in M4_WALL_PILLARS:
-		var p := entry[0] as Vector2
+		var p := (entry[0] as Vector2) + delta
 		var pyaw := float(entry[1])
 		var psc := entry[2] as Vector3
 		var py := _sample_footprint_min(p.x, p.y, 4.0 * psc.x, 3.2 * psc.z) - 0.35
-		_make_prop_node("CanyonWallPillar", "canyon", Vector3(p.x, py, p.y), pyaw, psc, _m4_root, true)
+		_make_prop_node("CanyonWallPillar", "canyon", Vector3(p.x, py, p.y), pyaw, psc, m4_root, true)
 		if _track != null:
 			var r_col := 4.3 * maxf(psc.x, psc.z)
-			_track.register_mission_circle(p.x, p.y, r_col, 4)
-			_track.register_mission_obstacle(Vector3(p.x, py + 4.5, p.y), 4.0 * maxf(psc.x, psc.z), 4)
+			_track.register_mission_circle(p.x, p.y, r_col, zone_id)
+			_track.register_mission_obstacle(Vector3(p.x, py + 4.5, p.y), 4.0 * maxf(psc.x, psc.z), zone_id)
 
-	var bx := WorldRules.M4_BLOCKADE_XZ.x
-	var bz := WorldRules.M4_BLOCKADE_XZ.y
-	_m4_barricade_base_y = _sample_footprint_min(bx, bz, 6.5, 2.5) - 0.10
-	_m4_blockade_pos = Vector3(bx, _sample_y(bx, bz), bz)
-	_m4_barricade = _make_prop_node("CanyonRockBarricade", "canyon", Vector3(bx, _m4_barricade_base_y, bz), 0.0, Vector3.ONE, _m4_root, true)
+	var bx := WorldRules.M4_BLOCKADE_XZ.x + delta.x
+	var bz := WorldRules.M4_BLOCKADE_XZ.y + delta.y
+	var barricade_base_y := _sample_footprint_min(bx, bz, 6.5, 2.5) - 0.10
+	var blockade_pos := Vector3(bx, _sample_y(bx, bz), bz)
+	var barricade := _make_prop_node("CanyonRockBarricade", "canyon", Vector3(bx, barricade_base_y, bz), 0.0, Vector3.ONE, m4_root, true)
 	if _track != null:
-		_track.register_mission_obb(bx, bz, 8.0, 3.0, 0.0, WorldRules.M4_BLOCKADE_ZONE_ID)
-		_track.register_mission_obstacle(Vector3(bx, _m4_barricade_base_y + 2.8, bz), 6.2, WorldRules.M4_BLOCKADE_ZONE_ID)
+		_track.register_mission_obb(bx, bz, 8.0, 3.0, 0.0, blockade_zone_id)
+		_track.register_mission_obstacle(Vector3(bx, barricade_base_y + 2.8, bz), 6.2, blockade_zone_id)
 
-	var probe_xz := WorldRules.ZONE_CANYON_XZ + Vector2(7.0, -22.5)
+	var probe_xz := center_xz + Vector2(7.0, -22.5)
 	var probe_y := _sample_footprint_min(probe_xz.x, probe_xz.y, 0.7) - 0.04
-	_make_prop_node("GeoTekProbe", "lore", Vector3(probe_xz.x, probe_y, probe_xz.y), 0.35, Vector3.ONE, _m4_root, true)
+	_make_prop_node("GeoTekProbe", "lore", Vector3(probe_xz.x, probe_y, probe_xz.y), 0.35, Vector3.ONE, m4_root, true)
 	if _track != null:
-		_track.register_mission_circle(probe_xz.x, probe_xz.y, 0.70, 4)
+		_track.register_mission_circle(probe_xz.x, probe_xz.y, 0.70, zone_id)
 
-	_m4_bomb_positions.clear()
-	_m4_bomb_rings.clear()
-	_m4_bomb_ring_mats.clear()
-	_m4_bomb_meshes.clear()
-	_m4_bomb_mats.clear()
+	var bomb_positions: Array[Vector3] = []
+	var bomb_rings: Array[MeshInstance3D] = []
+	var bomb_ring_mats: Array[StandardMaterial3D] = []
+	var bomb_meshes: Array[MeshInstance3D] = []
+	var bomb_mats: Array[StandardMaterial3D] = []
 	var site_idx := 0
-	for b_xz: Vector2 in [WorldRules.M4_BOMB_A_XZ, WorldRules.M4_BOMB_B_XZ]:
+	for b_base: Vector2 in [WorldRules.M4_BOMB_A_XZ, WorldRules.M4_BOMB_B_XZ]:
+		var b_xz := b_base + delta
 		var bp := Vector3(b_xz.x, _sample_y(b_xz.x, b_xz.y), b_xz.y)
-		_m4_bomb_positions.append(bp)
+		bomb_positions.append(bp)
 		var ring := _make_ground_ring(
 			"M4BombZoneRing_%d" % site_idx,
 			BombRules.ZONE_RADIUS - 0.35,
@@ -1235,84 +1263,117 @@ func _build_mission4(parent_root: Node3D) -> void:
 			Color(1.0, 0.72, 0.20, 0.76),
 			bp + Vector3(0.0, 0.10, 0.0),
 			true,
-			_m4_root
+			m4_root
 		)
-		_m4_bomb_rings.append(ring)
-		_m4_bomb_ring_mats.append(ring.material_override as StandardMaterial3D)
-		var bomb_node := _make_bomb_mesh_node("M4ArmedBomb_%d" % site_idx, bp + Vector3(0.0, 0.45, 0.0), _m4_root)
-		_m4_bomb_meshes.append(bomb_node["mesh"] as MeshInstance3D)
-		_m4_bomb_mats.append(bomb_node["mat"] as StandardMaterial3D)
+		bomb_rings.append(ring)
+		bomb_ring_mats.append(ring.material_override as StandardMaterial3D)
+		var bomb_node := _make_bomb_mesh_node("M4ArmedBomb_%d" % site_idx, bp + Vector3(0.0, 0.45, 0.0), m4_root)
+		bomb_meshes.append(bomb_node["mesh"] as MeshInstance3D)
+		bomb_mats.append(bomb_node["mat"] as StandardMaterial3D)
 		site_idx += 1
 
-	var fx := _make_blast_fx_bundle("M4", _m4_blockade_pos, _m4_root, 4.6, 8.4)
-	_m4_blast_light = fx["light"] as OmniLight3D
-	_m4_blast_dust = fx["dust"] as GPUParticles3D
-	_m4_crater_ring = fx["crater"] as MeshInstance3D
+	var fx := _make_blast_fx_bundle("M4", blockade_pos, m4_root, 4.6, 8.4)
+	return {
+		"root": m4_root,
+		"barricade_base_y": barricade_base_y,
+		"blockade_pos": blockade_pos,
+		"barricade": barricade,
+		"bomb_positions": bomb_positions,
+		"bomb_rings": bomb_rings,
+		"bomb_ring_mats": bomb_ring_mats,
+		"bomb_meshes": bomb_meshes,
+		"bomb_mats": bomb_mats,
+		"fx": fx,
+	}
 
 
 func _build_mission5(parent_root: Node3D) -> void:
-	_m5_root = Node3D.new()
-	_m5_root.name = "GeoTecMineZone"
-	parent_root.add_child(_m5_root)
-
-	# 1. Mine portal entrance facing South (+Z) toward plateau arena
-	var mpx := MineRules.MINE_PORTAL_XZ.x
-	var mpz := MineRules.MINE_PORTAL_XZ.y
-	var mpy := _sample_footprint_min(mpx, mpz, 5.5, 4.0) - 0.15
-	_make_prop_node("MinePortal", "mine", Vector3(mpx, mpy, mpz), 0.0, Vector3.ONE, _m5_root, true)
-	if _track != null:
-		_track.register_mission_obb(mpx, mpz + 1.2, 6.2, 4.2, 0.0, 5)
-		_track.register_mission_obstacle(Vector3(mpx, mpy + 3.2, mpz + 1.2), 5.6, 5)
-
-	# 2. Corporate drill derrick on west flank
-	var drx := MineRules.DRILL_RIG_XZ.x
-	var drz := MineRules.DRILL_RIG_XZ.y
-	var dry := _sample_footprint_min(drx, drz, 2.8, 2.8) - 0.08
-	_make_prop_node("GeoTecDrillRig", "mine", Vector3(drx, dry, drz), 0.45, Vector3.ONE, _m5_root, true)
-	if _track != null:
-		_track.register_mission_circle(drx, drz, 2.7, 5)
-		_track.register_mission_obstacle(Vector3(drx, dry + 4.5, drz), 2.5, 5)
-
-	# 3. Supporting mine perimeter props (crates, probes, plateau rocks)
-	for crate_cfg: Array in [
-		[MineRules.GENERATOR_XZ + Vector2(13.0, -10.0), 0.4],
-		[MineRules.GENERATOR_XZ + Vector2(-11.0, 13.0), -0.6],
-	]:
-		var cp := crate_cfg[0] as Vector2
-		var cy := _sample_footprint_min(cp.x, cp.y, 0.9) - 0.05
-		_make_prop_node("BarrelCrate", "props", Vector3(cp.x, cy, cp.y), float(crate_cfg[1]), Vector3.ONE * 1.15, _m5_root, true)
-		if _track != null:
-			_track.register_mission_circle(cp.x, cp.y, 1.0, 5)
-	for pr_xz: Vector2 in [MineRules.GENERATOR_XZ + Vector2(7.0, -7.0), MineRules.GENERATOR_XZ + Vector2(-8.0, -10.0)]:
-		var py := _sample_footprint_min(pr_xz.x, pr_xz.y, 0.7) - 0.04
-		_make_prop_node("GeoTecProbe", "lore", Vector3(pr_xz.x, py, pr_xz.y), 0.25, Vector3.ONE, _m5_root, true)
-		if _track != null:
-			_track.register_mission_circle(pr_xz.x, pr_xz.y, 0.70, 5)
-
-	# 4. Central destructible SeismicGenerator (jammer) + wreck + blast FX
-	var gx := MineRules.GENERATOR_XZ.x
-	var gz := MineRules.GENERATOR_XZ.y
-	var gy := _sample_footprint_min(gx, gz, 2.6, 2.4) - 0.04
-	_m5_gen_pos = Vector3(gx, gy, gz)
-	_m5_gen_mesh = _make_prop_node("SeismicGenerator", "mine", _m5_gen_pos, 0.0, Vector3.ONE, _m5_root, true)
-	_m5_gen_wreck = _make_prop_node("SeismicGeneratorWreck", "mine", _m5_gen_pos, 0.0, Vector3.ONE, _m5_root, true)
-	_m5_gen_wreck.visible = false
-	if _track != null:
-		_track.register_mission_circle(gx, gz, 2.8, 5)
-
-	_m5_gen_light = OmniLight3D.new()
-	_m5_gen_light.name = "GeoTekJammerLight"
-	_m5_gen_light.light_color = Color(1.0, 0.26, 0.12)
-	_m5_gen_light.omni_range = 18.0
-	_m5_gen_light.light_energy = 2.4
-	_m5_gen_light.shadow_enabled = false
-	_m5_gen_light.position = _m5_gen_pos + Vector3(0.0, 4.9, 0.0)
-	_m5_root.add_child(_m5_gen_light)
-
-	var m5_fx := _make_blast_fx_bundle("M5", _m5_gen_pos, _m5_root, 3.8, 7.2)
+	var res := build_jammer_site(parent_root, MineRules.GENERATOR_XZ, MineRules.MINE_PORTAL_XZ, MineRules.DRILL_RIG_XZ, 5)
+	_m5_root = res["root"] as Node3D
+	_m5_gen_pos = res["gen_pos"] as Vector3
+	_m5_gen_mesh = res["gen_mesh"] as MeshInstance3D
+	_m5_gen_wreck = res["gen_wreck"] as MeshInstance3D
+	_m5_gen_light = res["gen_light"] as OmniLight3D
+	var m5_fx := res["fx"] as Dictionary
 	_m5_blast_light = m5_fx["light"] as OmniLight3D
 	_m5_blast_dust = m5_fx["dust"] as GPUParticles3D
 	_m5_crater_ring = m5_fx["crater"] as MeshInstance3D
+
+
+func build_jammer_site(
+	parent_root: Node3D,
+	gen_xz: Vector2,
+	portal_xz: Vector2,
+	drill_xz: Vector2,
+	zone_id: int = 5
+) -> Dictionary:
+	var m5_root := Node3D.new()
+	m5_root.name = "GeoTecMineZone"
+	parent_root.add_child(m5_root)
+
+	# 1. Mine portal entrance facing South (+Z) toward plateau arena
+	var mpx := portal_xz.x
+	var mpz := portal_xz.y
+	var mpy := _sample_footprint_min(mpx, mpz, 5.5, 4.0) - 0.15
+	_make_prop_node("MinePortal", "mine", Vector3(mpx, mpy, mpz), 0.0, Vector3.ONE, m5_root, true)
+	if _track != null:
+		_track.register_mission_obb(mpx, mpz + 1.2, 6.2, 4.2, 0.0, zone_id)
+		_track.register_mission_obstacle(Vector3(mpx, mpy + 3.2, mpz + 1.2), 5.6, zone_id)
+
+	# 2. Corporate drill derrick on west flank
+	var drx := drill_xz.x
+	var drz := drill_xz.y
+	var dry := _sample_footprint_min(drx, drz, 2.8, 2.8) - 0.08
+	_make_prop_node("GeoTecDrillRig", "mine", Vector3(drx, dry, drz), 0.45, Vector3.ONE, m5_root, true)
+	if _track != null:
+		_track.register_mission_circle(drx, drz, 2.7, zone_id)
+		_track.register_mission_obstacle(Vector3(drx, dry + 4.5, drz), 2.5, zone_id)
+
+	# 3. Supporting mine perimeter props (crates, probes, plateau rocks)
+	for crate_cfg: Array in [
+		[gen_xz + Vector2(13.0, -10.0), 0.4],
+		[gen_xz + Vector2(-11.0, 13.0), -0.6],
+	]:
+		var cp := crate_cfg[0] as Vector2
+		var cy := _sample_footprint_min(cp.x, cp.y, 0.9) - 0.05
+		_make_prop_node("BarrelCrate", "props", Vector3(cp.x, cy, cp.y), float(crate_cfg[1]), Vector3.ONE * 1.15, m5_root, true)
+		if _track != null:
+			_track.register_mission_circle(cp.x, cp.y, 1.0, zone_id)
+	for pr_xz: Vector2 in [gen_xz + Vector2(7.0, -7.0), gen_xz + Vector2(-8.0, -10.0)]:
+		var py := _sample_footprint_min(pr_xz.x, pr_xz.y, 0.7) - 0.04
+		_make_prop_node("GeoTecProbe", "lore", Vector3(pr_xz.x, py, pr_xz.y), 0.25, Vector3.ONE, m5_root, true)
+		if _track != null:
+			_track.register_mission_circle(pr_xz.x, pr_xz.y, 0.70, zone_id)
+
+	# 4. Central destructible SeismicGenerator (jammer) + wreck + blast FX
+	var gx := gen_xz.x
+	var gz := gen_xz.y
+	var gy := _sample_footprint_min(gx, gz, 2.6, 2.4) - 0.04
+	var gen_pos := Vector3(gx, gy, gz)
+	var gen_mesh := _make_prop_node("SeismicGenerator", "mine", gen_pos, 0.0, Vector3.ONE, m5_root, true)
+	var gen_wreck := _make_prop_node("SeismicGeneratorWreck", "mine", gen_pos, 0.0, Vector3.ONE, m5_root, true)
+	gen_wreck.visible = false
+	if _track != null:
+		_track.register_mission_circle(gx, gz, 2.8, zone_id)
+
+	var gen_light := OmniLight3D.new()
+	gen_light.name = "GeoTekJammerLight"
+	gen_light.light_color = Color(1.0, 0.26, 0.12)
+	gen_light.omni_range = 18.0
+	gen_light.light_energy = 2.4
+	gen_light.shadow_enabled = false
+	gen_light.position = gen_pos + Vector3(0.0, 4.9, 0.0)
+	m5_root.add_child(gen_light)
+
+	var fx := _make_blast_fx_bundle("M5", gen_pos, m5_root, 3.8, 7.2)
+	return {
+		"root": m5_root,
+		"gen_pos": gen_pos,
+		"gen_mesh": gen_mesh,
+		"gen_wreck": gen_wreck,
+		"gen_light": gen_light,
+		"fx": fx,
+	}
 
 
 func _reset_mission5() -> void:
@@ -1402,76 +1463,101 @@ func _trigger_m5_explosion() -> void:
 
 
 func _build_mission6(parent_root: Node3D) -> void:
-	_m6_root = Node3D.new()
-	_m6_root.name = "WesternQuarryNestZone"
-	parent_root.add_child(_m6_root)
+	var res := build_nest_site(parent_root, BossRules.QUARRY_CENTER_XZ, 6)
+	_m6_root = res["root"] as Node3D
+	_m6_bomb_pos = res["bomb_pos"] as Vector3
+	_m6_nest_pos = res["nest_pos"] as Vector3
+	_m6_nest_mesh = res["nest_mesh"] as MeshInstance3D
+	_m6_nest_collapsed = res["nest_collapsed"] as MeshInstance3D
+	_m6_nest_light = res["nest_light"] as OmniLight3D
+	_m6_bomb_zone_ring = res["bomb_zone_ring"] as MeshInstance3D
+	_m6_bomb_mesh = res["bomb_mesh"] as MeshInstance3D
+	_m6_bomb_mat = res["bomb_mat"] as StandardMaterial3D
+	var fx := res["fx"] as Dictionary
+	_m6_blast_light = fx["light"] as OmniLight3D
+	_m6_blast_dust = fx["dust"] as GPUParticles3D
+	_m6_crater_ring = fx["crater"] as MeshInstance3D
 
-	var bx := BossRules.QUARRY_CENTER_XZ.x
-	var bz := BossRules.QUARRY_CENTER_XZ.y
+
+func build_nest_site(parent_root: Node3D, quarry_xz: Vector2, zone_id: int = 6) -> Dictionary:
+	var m6_root := Node3D.new()
+	m6_root.name = "WesternQuarryNestZone"
+	parent_root.add_child(m6_root)
+
+	var bx := quarry_xz.x
+	var bz := quarry_xz.y
 	var by := _sample_footprint_min(bx, bz, 2.2) - 0.02
-	_m6_bomb_pos = Vector3(bx, by, bz)
+	var bomb_pos := Vector3(bx, by, bz)
 
 	var nx := bx - 7.5
 	var nz := bz
 	var ny := _sample_footprint_min(nx, nz, 4.2, 4.2) - 0.12
-	_m6_nest_pos = Vector3(nx, ny, nz)
-	_m6_nest_mesh = _make_prop_node("MatriarchNest", "quarry", _m6_nest_pos, PI * 0.5, Vector3.ONE, _m6_root, true)
-	_m6_nest_collapsed = _make_prop_node("MatriarchNestCollapsed", "quarry", _m6_nest_pos, PI * 0.5, Vector3.ONE, _m6_root, true)
-	_m6_nest_collapsed.visible = false
+	var nest_pos := Vector3(nx, ny, nz)
+	var nest_mesh := _make_prop_node("MatriarchNest", "quarry", nest_pos, PI * 0.5, Vector3.ONE, m6_root, true)
+	var nest_collapsed := _make_prop_node("MatriarchNestCollapsed", "quarry", nest_pos, PI * 0.5, Vector3.ONE, m6_root, true)
+	nest_collapsed.visible = false
 	if _track != null:
-		_track.register_mission_circle(nx, nz, 4.4, 6)
-		_track.register_mission_obstacle(Vector3(nx, ny + 2.8, nz), 4.0, 6)
+		_track.register_mission_circle(nx, nz, 4.4, zone_id)
+		_track.register_mission_obstacle(Vector3(nx, ny + 2.8, nz), 4.0, zone_id)
 
 	for cocoon_cfg: Array in [
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-3.5, -6.8), 0.35],
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-3.0, 6.8), -0.45],
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-9.8, -5.4), 1.05],
+		[quarry_xz + Vector2(-3.5, -6.8), 0.35],
+		[quarry_xz + Vector2(-3.0, 6.8), -0.45],
+		[quarry_xz + Vector2(-9.8, -5.4), 1.05],
 	]:
 		var cp := cocoon_cfg[0] as Vector2
 		var cy := _sample_footprint_min(cp.x, cp.y, 1.1) - 0.05
-		_make_prop_node("NestCocoon", "quarry", Vector3(cp.x, cy, cp.y), float(cocoon_cfg[1]), Vector3.ONE, _m6_root, true)
+		_make_prop_node("NestCocoon", "quarry", Vector3(cp.x, cy, cp.y), float(cocoon_cfg[1]), Vector3.ONE, m6_root, true)
 		if _track != null:
-			_track.register_mission_circle(cp.x, cp.y, 1.2, 6)
+			_track.register_mission_circle(cp.x, cp.y, 1.2, zone_id)
 
 	for wall_cfg: Array in [
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-16.0, -8.0), 0.35],
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-16.0, 8.0), -0.35],
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-4.0, -19.0), 1.45],
-		[BossRules.QUARRY_CENTER_XZ + Vector2(-4.0, 19.0), -1.45],
+		[quarry_xz + Vector2(-16.0, -8.0), 0.35],
+		[quarry_xz + Vector2(-16.0, 8.0), -0.35],
+		[quarry_xz + Vector2(-4.0, -19.0), 1.45],
+		[quarry_xz + Vector2(-4.0, 19.0), -1.45],
 	]:
 		var wp := wall_cfg[0] as Vector2
 		var wy := _sample_footprint_min(wp.x, wp.y, 3.6) - 0.25
-		_make_prop_node("QuarryRockWall", "quarry", Vector3(wp.x, wy, wp.y), float(wall_cfg[1]), Vector3.ONE * 1.15, _m6_root, true)
+		_make_prop_node("QuarryRockWall", "quarry", Vector3(wp.x, wy, wp.y), float(wall_cfg[1]), Vector3.ONE * 1.15, m6_root, true)
 		if _track != null:
-			_track.register_mission_circle(wp.x, wp.y, 3.5, 6)
+			_track.register_mission_circle(wp.x, wp.y, 3.5, zone_id)
 
-	_m6_nest_light = OmniLight3D.new()
-	_m6_nest_light.name = "QuarryNestGlow"
-	_m6_nest_light.light_color = Color(1.0, 0.30, 0.14)
-	_m6_nest_light.omni_range = 24.0
-	_m6_nest_light.light_energy = 2.6
-	_m6_nest_light.shadow_enabled = false
-	_m6_nest_light.position = _m6_nest_pos + Vector3(1.8, 2.6, 0.0)
-	_m6_root.add_child(_m6_nest_light)
+	var nest_light := OmniLight3D.new()
+	nest_light.name = "QuarryNestGlow"
+	nest_light.light_color = Color(1.0, 0.30, 0.14)
+	nest_light.omni_range = 24.0
+	nest_light.light_energy = 2.6
+	nest_light.shadow_enabled = false
+	nest_light.position = nest_pos + Vector3(1.8, 2.6, 0.0)
+	m6_root.add_child(nest_light)
 
-	_m6_bomb_zone_ring = _make_ground_ring(
+	var bomb_zone_ring := _make_ground_ring(
 		"M6ThermoBombRing",
 		BombRules.ZONE_RADIUS - 0.35,
 		BombRules.ZONE_RADIUS,
 		Color(1.0, 0.42, 0.12, 0.78),
-		_m6_bomb_pos + Vector3(0.0, 0.10, 0.0),
+		bomb_pos + Vector3(0.0, 0.10, 0.0),
 		false,
-		_m6_root
+		m6_root
 	)
 
-	var bnode := _make_bomb_mesh_node("M6ThermoBombMesh", _m6_bomb_pos + Vector3(0.0, 0.44, 0.0), _m6_root)
-	_m6_bomb_mesh = bnode["mesh"] as MeshInstance3D
-	_m6_bomb_mat = bnode["mat"] as StandardMaterial3D
-
-	var fx := _make_blast_fx_bundle("M6", _m6_bomb_pos, _m6_root, 4.8, 8.8)
-	_m6_blast_light = fx["light"] as OmniLight3D
-	_m6_blast_dust = fx["dust"] as GPUParticles3D
-	_m6_crater_ring = fx["crater"] as MeshInstance3D
+	var bnode := _make_bomb_mesh_node("M6ThermoBombMesh", bomb_pos + Vector3(0.0, 0.44, 0.0), m6_root)
+	var bomb_mesh := bnode["mesh"] as MeshInstance3D
+	var bomb_mat := bnode["mat"] as StandardMaterial3D
+	var fx := _make_blast_fx_bundle("M6", bomb_pos, m6_root, 4.8, 8.8)
+	return {
+		"root": m6_root,
+		"bomb_pos": bomb_pos,
+		"nest_pos": nest_pos,
+		"nest_mesh": nest_mesh,
+		"nest_collapsed": nest_collapsed,
+		"nest_light": nest_light,
+		"bomb_zone_ring": bomb_zone_ring,
+		"bomb_mesh": bomb_mesh,
+		"bomb_mat": bomb_mat,
+		"fx": fx,
+	}
 
 
 func _reset_mission6() -> void:
@@ -1562,12 +1648,13 @@ func _make_patrol_worm_dict(
 func _spawn_quarry_wave(wave_idx: int, count: int) -> void:
 	var list: Array[Dictionary] = []
 	var c_xz := BossRules.QUARRY_CENTER_XZ
+	var max_ext := WorldRules.WORLD_HALF_EXTENT - 40.0
 	for i in count:
 		var ang := lerpf(-1.05, 1.05, float(i) / float(maxi(count - 1, 1)))
 		var r := 15.0 + 3.5 * float((wave_idx + i) % 2)
 		var sp_xz := Vector2(
-			clampf(c_xz.x + cos(ang) * r, -110.0, -52.0),
-			clampf(c_xz.y + sin(ang) * r, -14.0, 34.0)
+			clampf(c_xz.x + cos(ang) * r, -max_ext, max_ext),
+			clampf(c_xz.y + sin(ang) * r, -max_ext, max_ext)
 		)
 		var is_spitter := wave_idx >= 1 and i == 0
 		var variant := WormRules.VARIANT_SPITTER if is_spitter else WormRules.VARIANT_NORMAL
@@ -2606,6 +2693,7 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 	var span := arc_max - arc_min
 	var avoid_origin := M3_SPAWN_XZ if wave_idx == 0 else Vector2(_station_door_pos.x, _station_door_pos.z)
 
+	var max_ext := WorldRules.WORLD_HALF_EXTENT - 40.0
 	for i in count:
 		var t0 := float(i) / float(maxi(count, 1))
 		var t1 := float(i + 1) / float(maxi(count, 1))
@@ -2615,7 +2703,7 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 			var dist := _wave_rng.randf_range(WAVE_SPAWN_MIN_R, WAVE_SPAWN_MAX_R)
 			var cx := _station_pos.x + cos(ang) * dist
 			var cz := _station_pos.z + sin(ang) * dist
-			if absf(cx) > 165.0 or absf(cz) > 165.0:
+			if absf(cx) > max_ext or absf(cz) > max_ext:
 				continue
 			if wave_idx == 0 and Vector2(cx, cz).distance_to(avoid_origin) < 30.0:
 				continue
@@ -2625,8 +2713,8 @@ func _spawn_station_wave(wave_idx: int, count: int) -> void:
 			var fallback_ang := arc_min + span * ((t0 + t1) * 0.5)
 			var fallback_r := (WAVE_SPAWN_MIN_R + WAVE_SPAWN_MAX_R) * 0.5
 			sp_xz = Vector2(
-				clampf(_station_pos.x + cos(fallback_ang) * fallback_r, -165.0, 165.0),
-				clampf(_station_pos.z + sin(fallback_ang) * fallback_r, -165.0, 165.0)
+				clampf(_station_pos.x + cos(fallback_ang) * fallback_r, -max_ext, max_ext),
+				clampf(_station_pos.z + sin(fallback_ang) * fallback_r, -max_ext, max_ext)
 			)
 
 		var sy := _sample_y(sp_xz.x, sp_xz.y)
@@ -2881,14 +2969,22 @@ func _build_worm_visuals() -> void:
 		_visuals.append(vis)
 
 
-func _build_station_prop(parent_root: Node3D) -> void:
-	_station_root = Node3D.new()
-	_station_root.name = "SeismicStation"
-	_station_root.position = _station_pos
-	_station_root.rotation.y = PI
-	parent_root.add_child(_station_root)
+func build_defense_site(
+	parent_root: Node3D,
+	station_xz: Vector2,
+	door_offset_z: float = STATION_DOOR_OFFSET_Z,
+	zone_id: int = 3
+) -> Dictionary:
+	var st_pos := Vector3(station_xz.x, _sample_y(station_xz.x, station_xz.y), station_xz.y)
+	var door_z := station_xz.y - door_offset_z
+	var door_pos := Vector3(station_xz.x, _sample_y(station_xz.x, door_z), door_z)
+	var st_root := Node3D.new()
+	st_root.name = "SeismicStation"
+	st_root.position = st_pos
+	st_root.rotation.y = PI
+	parent_root.add_child(st_root)
 
-	var bunker := _make_prop_node("StationBunker", "landmarks", Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, _station_root, true)
+	var bunker := _make_prop_node("StationBunker", "landmarks", Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, st_root, true)
 	bunker.name = "StationBlock"
 
 	var door_mat := StandardMaterial3D.new()
@@ -2901,8 +2997,8 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	door.name = "StationDoor"
 	door.mesh = door_mesh
 	door.material_override = door_mat
-	door.position = Vector3(0.0, 1.65, STATION_DOOR_OFFSET_Z - 0.12)
-	_station_root.add_child(door)
+	door.position = Vector3(0.0, 1.65, door_offset_z - 0.12)
+	st_root.add_child(door)
 
 	var pedestal_mesh := BoxMesh.new()
 	pedestal_mesh.size = Vector3(2.2, 0.85, 2.2)
@@ -2914,9 +3010,9 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	pedestal.mesh = pedestal_mesh
 	pedestal.material_override = pedestal_mat
 	pedestal.position = Vector3(3.2, 4.95, -1.4)
-	_station_root.add_child(pedestal)
+	st_root.add_child(pedestal)
 
-	var dish := _make_prop_node("StationDishTower", "landmarks", Vector3(3.2, 5.15, -1.4), 0.3, Vector3(1.12, 1.0, 1.12), _station_root, true)
+	var dish := _make_prop_node("StationDishTower", "landmarks", Vector3(3.2, 5.15, -1.4), 0.3, Vector3(1.12, 1.0, 1.12), st_root, true)
 	dish.name = "AntennaMast"
 
 	var beacon_mesh := SphereMesh.new()
@@ -2925,19 +3021,19 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	beacon_mesh.radial_segments = 10
 	beacon_mesh.rings = 6
 
-	_station_beacon_mat = StandardMaterial3D.new()
-	_station_beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
-	_station_beacon_mat.emission_enabled = true
-	_station_beacon_mat.emission = Color(1.0, 0.14, 0.08)
-	_station_beacon_mat.emission_energy_multiplier = 2.0
-	_station_beacon_mat.roughness = 0.30
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.albedo_color = Color(1.0, 0.18, 0.12)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.14, 0.08)
+	beacon_mat.emission_energy_multiplier = 2.0
+	beacon_mat.roughness = 0.30
 
 	var beacon := MeshInstance3D.new()
 	beacon.name = "AntennaBeacon"
 	beacon.mesh = beacon_mesh
-	beacon.material_override = _station_beacon_mat
+	beacon.material_override = beacon_mat
 	beacon.position = Vector3(3.2, 13.95, -1.4)
-	_station_root.add_child(beacon)
+	st_root.add_child(beacon)
 
 	var pad_light := OmniLight3D.new()
 	pad_light.name = "PadFloodLight"
@@ -2946,7 +3042,7 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	pad_light.light_energy = 2.6
 	pad_light.shadow_enabled = false
 	pad_light.position = Vector3(0.0, 4.4, 6.2)
-	_station_root.add_child(pad_light)
+	st_root.add_child(pad_light)
 
 	var side_light := OmniLight3D.new()
 	side_light.name = "CompoundCoolLight"
@@ -2955,12 +3051,12 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	side_light.light_energy = 1.5
 	side_light.shadow_enabled = false
 	side_light.position = Vector3(-5.2, 3.8, -1.8)
-	_station_root.add_child(side_light)
+	st_root.add_child(side_light)
 
 	var st_basis := Basis(Vector3.UP, PI)
 	if _track != null:
-		_track.register_mission_obb(_station_pos.x, _station_pos.z, 6.3, 4.9, PI, 3)
-		_track.register_mission_obstacle(_station_pos + Vector3(0.0, 2.5, 0.0), 5.6, 3)
+		_track.register_mission_obb(st_pos.x, st_pos.z, 6.3, 4.9, PI, zone_id)
+		_track.register_mission_obstacle(st_pos + Vector3(0.0, 2.5, 0.0), 5.6, zone_id)
 
 	for entry: Array in [
 		[Vector3(-9.5, 0.0, 7.6), -0.45],
@@ -2970,94 +3066,107 @@ func _build_station_prop(parent_root: Node3D) -> void:
 	]:
 		var bp: Vector3 = entry[0]
 		var b_yaw := float(entry[1])
-		var world_b := _station_pos + st_basis * bp
+		var world_b := st_pos + st_basis * bp
 		var ground_y := _sample_footprint_min(world_b.x, world_b.z, 1.4, 0.6)
-		var by := ground_y - _station_pos.y - 0.06
-		_make_prop_node("ConcreteBarrier", "landmarks", Vector3(bp.x, by, bp.z), b_yaw, Vector3.ONE, _station_root, true)
+		var by := ground_y - st_pos.y - 0.06
+		_make_prop_node("ConcreteBarrier", "landmarks", Vector3(bp.x, by, bp.z), b_yaw, Vector3.ONE, st_root, true)
 		if _track != null:
-			_track.register_mission_obb(world_b.x, world_b.z, 1.45, 0.48, PI + b_yaw, 3)
+			_track.register_mission_obb(world_b.x, world_b.z, 1.45, 0.48, PI + b_yaw, zone_id)
 
 	for entry: Array in [
 		[Vector3(-7.4, 0.0, 1.6), 0.5],
 		[Vector3(7.4, 0.0, -2.2), -0.7],
 	]:
 		var dp: Vector3 = entry[0]
-		var world_d := _station_pos + st_basis * dp
-		var dy := _sample_footprint_min(world_d.x, world_d.z, 0.9) - _station_pos.y - 0.06
-		_make_prop_node("BarrelCrate", "props", Vector3(dp.x, dy, dp.z), float(entry[1]), Vector3.ONE * 1.1, _station_root, true)
+		var world_d := st_pos + st_basis * dp
+		var dy := _sample_footprint_min(world_d.x, world_d.z, 0.9) - st_pos.y - 0.06
+		_make_prop_node("BarrelCrate", "props", Vector3(dp.x, dy, dp.z), float(entry[1]), Vector3.ONE * 1.1, st_root, true)
 		if _track != null:
-			_track.register_mission_circle(world_d.x, world_d.z, 1.0, 3)
+			_track.register_mission_circle(world_d.x, world_d.z, 1.0, zone_id)
 
 	for sx: float in [-11.5, 11.5]:
-		var world_p := _station_pos + st_basis * Vector3(sx, 0.0, 10.8)
-		var py := _sample_footprint_min(world_p.x, world_p.z, 0.4) - _station_pos.y - 0.08
-		_make_prop_node("PowerPole", "props", Vector3(sx, py, 10.8), 0.0, Vector3.ONE, _station_root, true)
+		var world_p := st_pos + st_basis * Vector3(sx, 0.0, 10.8)
+		var py := _sample_footprint_min(world_p.x, world_p.z, 0.4) - st_pos.y - 0.08
+		_make_prop_node("PowerPole", "props", Vector3(sx, py, 10.8), 0.0, Vector3.ONE, st_root, true)
 		if _track != null:
-			_track.register_mission_circle(world_p.x, world_p.z, 0.40, 3)
+			_track.register_mission_circle(world_p.x, world_p.z, 0.40, zone_id)
 
-
-func _build_door_ring(parent_root: Node3D) -> void:
-	_door_ring = _make_ground_ring(
+	var door_ring := _make_ground_ring(
 		"StationDoorRing",
 		StationRules.DOOR_RADIUS - 0.35,
 		StationRules.DOOR_RADIUS,
 		Color(0.28, 0.82, 1.0, 0.72),
-		_station_door_pos + Vector3(0.0, 0.10, 0.0),
+		door_pos + Vector3(0.0, 0.10, 0.0),
 		true,
 		parent_root
 	)
-	_door_ring_mat = _door_ring.material_override as StandardMaterial3D
+	return {
+		"root": st_root,
+		"station_pos": st_pos,
+		"door_pos": door_pos,
+		"beacon_mat": beacon_mat,
+		"door_ring": door_ring,
+		"door_ring_mat": door_ring.material_override as StandardMaterial3D,
+	}
 
 
-func _build_cave_prop(parent_root: Node3D) -> void:
-	var into_cave := Vector3(CAVE_ZONE_XZ.x - M2_APPROACH_XZ.x, 0.0, CAVE_ZONE_XZ.y - M2_APPROACH_XZ.y).normalized()
+func build_bomb_site(
+	parent_root: Node3D,
+	cave_xz: Vector2,
+	approach_xz: Vector2,
+	zone_id: int = 2
+) -> Dictionary:
+	var zone_pos := Vector3(cave_xz.x, _sample_y(cave_xz.x, cave_xz.y), cave_xz.y)
+	var into_cave := Vector3(cave_xz.x - approach_xz.x, 0.0, cave_xz.y - approach_xz.y)
+	if into_cave.length_squared() < 0.01:
+		into_cave = Vector3(1.0, 0.0, -1.0)
+	into_cave = into_cave.normalized()
 	var yaw := atan2(-into_cave.x, -into_cave.z)
 	var cave_basis := Basis(Vector3.UP, yaw)
 
-	_cave_root = Node3D.new()
-	_cave_root.name = "CaveProp"
-	_cave_root.position = _cave_zone_pos
-	_cave_root.rotation.y = yaw
-	parent_root.add_child(_cave_root)
+	var cave_root := Node3D.new()
+	cave_root.name = "CaveProp"
+	cave_root.position = zone_pos
+	cave_root.rotation.y = yaw
+	parent_root.add_child(cave_root)
 
-	_make_prop_node("CaveCliffArch", "landmarks", Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), _cave_root, true)
+	_make_prop_node("CaveCliffArch", "landmarks", Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), cave_root, true)
 	if _track != null:
-		var l_wall := _cave_zone_pos + cave_basis * Vector3(-10.0, 0.0, -4.0)
-		var r_wall := _cave_zone_pos + cave_basis * Vector3(10.0, 0.0, -4.0)
-		var back_wall := _cave_zone_pos + cave_basis * Vector3(0.0, 0.0, -10.8)
-		_track.register_mission_obb(l_wall.x, l_wall.z, 4.6, 5.8, yaw, 2)
-		_track.register_mission_obb(r_wall.x, r_wall.z, 4.6, 5.8, yaw, 2)
-		_track.register_mission_obb(back_wall.x, back_wall.z, 9.6, 3.4, yaw, 2)
+		var l_wall := zone_pos + cave_basis * Vector3(-10.0, 0.0, -4.0)
+		var r_wall := zone_pos + cave_basis * Vector3(10.0, 0.0, -4.0)
+		var back_wall := zone_pos + cave_basis * Vector3(0.0, 0.0, -10.8)
+		_track.register_mission_obb(l_wall.x, l_wall.z, 4.6, 5.8, yaw, zone_id)
+		_track.register_mission_obb(r_wall.x, r_wall.z, 4.6, 5.8, yaw, zone_id)
+		_track.register_mission_obb(back_wall.x, back_wall.z, 9.6, 3.4, yaw, zone_id)
 
-	_cave_slab = _make_prop_node("CaveCollapseRock", "landmarks", SLAB_REST_LOCAL, 0.0, Vector3.ONE, _cave_root, true)
-	_cave_slab.name = "CaveSlabRoof"
+	var cave_slab := _make_prop_node("CaveCollapseRock", "landmarks", SLAB_REST_LOCAL, 0.0, Vector3.ONE, cave_root, true)
+	cave_slab.name = "CaveSlabRoof"
 
 	for egg_cfg: Array in [[Vector3(0.0, -0.05, -4.4), 0.25, 1.15], [Vector3(3.1, -0.05, -5.8), 1.9, 0.85]]:
 		var ep: Vector3 = egg_cfg[0]
-		var ew := _cave_zone_pos + cave_basis * ep
-		var ey := _sample_footprint_min(ew.x, ew.z, 1.4) - _cave_zone_pos.y - 0.05
+		var ew := zone_pos + cave_basis * ep
+		var ey := _sample_footprint_min(ew.x, ew.z, 1.4) - zone_pos.y - 0.05
 		var esc := float(egg_cfg[2])
-		_make_prop_node("EggClutch", "landmarks", Vector3(ep.x, ey, ep.z), float(egg_cfg[1]), Vector3.ONE * esc, _cave_root, true)
+		_make_prop_node("EggClutch", "landmarks", Vector3(ep.x, ey, ep.z), float(egg_cfg[1]), Vector3.ONE * esc, cave_root, true)
 		if _track != null:
-			_track.register_mission_circle(ew.x, ew.z, 1.5 * esc, 2)
+			_track.register_mission_circle(ew.x, ew.z, 1.5 * esc, zone_id)
 
-	_clutch_glow_light = OmniLight3D.new()
-	_clutch_glow_light.name = "ClutchGlowLight"
-	_clutch_glow_light.light_color = Color(1.0, 0.56, 0.18)
-	_clutch_glow_light.omni_range = 10.0
-	_clutch_glow_light.light_energy = 1.25
-	_clutch_glow_light.shadow_enabled = false
-	_clutch_glow_light.position = Vector3(0.0, 1.0, -5.2)
-	_cave_root.add_child(_clutch_glow_light)
+	var glow := OmniLight3D.new()
+	glow.name = "ClutchGlowLight"
+	glow.light_color = Color(1.0, 0.56, 0.18)
+	glow.omni_range = 10.0
+	glow.light_energy = 1.25
+	glow.shadow_enabled = false
+	glow.position = Vector3(0.0, 1.0, -5.2)
+	cave_root.add_child(glow)
 
-	# GeoTec abandoned survey cache + active seismic relay probe outside left canyon flank
-	var cache_w := _cave_zone_pos + cave_basis * Vector3(-7.6, 0.0, 4.8)
-	_make_prop_node("BarrelCrate", "props", Vector3(-7.6, _sample_footprint_min(cache_w.x, cache_w.z, 0.9) - _cave_zone_pos.y - 0.06, 4.8), 0.65, Vector3.ONE * 1.15, _cave_root, true)
-	var relay_w := _cave_zone_pos + cave_basis * Vector3(-5.6, 0.0, 5.2)
-	_make_prop_node("GeoTecProbe", "lore", Vector3(-5.6, _sample_footprint_min(relay_w.x, relay_w.z, 0.7) - _cave_zone_pos.y - 0.04, 5.2), 0.25, Vector3.ONE, _cave_root, true)
+	var cache_w := zone_pos + cave_basis * Vector3(-7.6, 0.0, 4.8)
+	_make_prop_node("BarrelCrate", "props", Vector3(-7.6, _sample_footprint_min(cache_w.x, cache_w.z, 0.9) - zone_pos.y - 0.06, 4.8), 0.65, Vector3.ONE * 1.15, cave_root, true)
+	var relay_w := zone_pos + cave_basis * Vector3(-5.6, 0.0, 5.2)
+	_make_prop_node("GeoTecProbe", "lore", Vector3(-5.6, _sample_footprint_min(relay_w.x, relay_w.z, 0.7) - zone_pos.y - 0.04, 5.2), 0.25, Vector3.ONE, cave_root, true)
 	if _track != null:
-		_track.register_mission_circle(cache_w.x, cache_w.z, 1.05, 2)
-		_track.register_mission_circle(relay_w.x, relay_w.z, 0.70, 2)
+		_track.register_mission_circle(cache_w.x, cache_w.z, 1.05, zone_id)
+		_track.register_mission_circle(relay_w.x, relay_w.z, 0.70, zone_id)
 
 	for spire: Array in [
 		[Vector3(-24.0, 0.0, 14.0), Vector3(1.9, 2.2, 1.7), 0.4],
@@ -3069,14 +3178,14 @@ func _build_cave_prop(parent_root: Node3D) -> void:
 	]:
 		var lp: Vector3 = spire[0]
 		var sc: Vector3 = spire[1]
-		var w := _cave_zone_pos + cave_basis * lp
-		var ly := _sample_footprint_min(w.x, w.z, sc.x * 3.8, sc.z * 3.0) - _cave_zone_pos.y - 0.15
-		_make_prop_node("MesaButte", "props", Vector3(lp.x, ly, lp.z), float(spire[2]), sc, _cave_root, false)
+		var w := zone_pos + cave_basis * lp
+		var ly := _sample_footprint_min(w.x, w.z, sc.x * 3.8, sc.z * 3.0) - zone_pos.y - 0.15
+		_make_prop_node("MesaButte", "props", Vector3(lp.x, ly, lp.z), float(spire[2]), sc, cave_root, false)
 		if _track != null:
 			var spire_r := maxf(sc.x, sc.z) * 4.3
-			_track.register_mission_circle(w.x, w.z, spire_r, 2)
+			_track.register_mission_circle(w.x, w.z, spire_r, zone_id)
 			if lp.z < -10.0:
-				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0, 2)
+				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0, zone_id)
 
 	for boulder: Array in [
 		[Vector3(-13.5, 0.0, 2.5), "RockBoulderA", 1.35, 0.4],
@@ -3086,29 +3195,33 @@ func _build_cave_prop(parent_root: Node3D) -> void:
 	]:
 		var bp: Vector3 = boulder[0]
 		var bsc := float(boulder[2])
-		var bw := _cave_zone_pos + cave_basis * bp
-		var by := _sample_footprint_min(bw.x, bw.z, bsc * 1.2) - _cave_zone_pos.y - 0.10
-		_make_prop_node(String(boulder[1]), "props", Vector3(bp.x, by, bp.z), float(boulder[3]), Vector3.ONE * bsc, _cave_root, true)
+		var bw := zone_pos + cave_basis * bp
+		var by := _sample_footprint_min(bw.x, bw.z, bsc * 1.2) - zone_pos.y - 0.10
+		_make_prop_node(String(boulder[1]), "props", Vector3(bp.x, by, bp.z), float(boulder[3]), Vector3.ONE * bsc, cave_root, true)
 		if _track != null:
-			_track.register_mission_circle(bw.x, bw.z, bsc * 1.2, 2)
+			_track.register_mission_circle(bw.x, bw.z, bsc * 1.2, zone_id)
 
-
-func _build_bomb_zone_ring(parent_root: Node3D) -> void:
-	_bomb_zone_ring = _make_ground_ring(
+	var ring := _make_ground_ring(
 		"BombZoneRing",
 		BombRules.ZONE_RADIUS - 0.35,
 		BombRules.ZONE_RADIUS,
 		Color(1.0, 0.72, 0.20, 0.76),
-		_cave_zone_pos + Vector3(0.0, 0.10, 0.0),
+		zone_pos + Vector3(0.0, 0.10, 0.0),
 		true,
 		parent_root
 	)
-
-
-func _build_bomb_mesh(parent_root: Node3D) -> void:
-	var res := _make_bomb_mesh_node("ArmedBomb", _cave_zone_pos + Vector3(0.0, 0.45, 0.0), parent_root)
-	_bomb_mesh = res["mesh"] as MeshInstance3D
-	_bomb_mat = res["mat"] as StandardMaterial3D
+	var bres := _make_bomb_mesh_node("ArmedBomb", zone_pos + Vector3(0.0, 0.45, 0.0), parent_root)
+	var fx := _make_blast_fx_bundle("", zone_pos, parent_root, 4.2, 7.4)
+	return {
+		"zone_pos": zone_pos,
+		"cave_root": cave_root,
+		"cave_slab": cave_slab,
+		"glow": glow,
+		"ring": ring,
+		"bomb_mesh": bres["mesh"] as MeshInstance3D,
+		"bomb_mat": bres["mat"] as StandardMaterial3D,
+		"fx": fx,
+	}
 
 
 func _make_bomb_mesh_node(node_name: String, pos: Vector3, parent_root: Node3D) -> Dictionary:
@@ -3133,13 +3246,6 @@ func _make_bomb_mesh_node(node_name: String, pos: Vector3, parent_root: Node3D) 
 	mesh_node.visible = false
 	parent_root.add_child(mesh_node)
 	return {"mesh": mesh_node, "mat": mat}
-
-
-func _build_blast_fx(parent_root: Node3D) -> void:
-	var fx := _make_blast_fx_bundle("", _cave_zone_pos, parent_root, 4.2, 7.4)
-	_blast_light = fx["light"] as OmniLight3D
-	_blast_dust = fx["dust"] as GPUParticles3D
-	_crater_ring = fx["crater"] as MeshInstance3D
 
 
 func _make_blast_fx_bundle(
@@ -3210,37 +3316,136 @@ func _make_blast_fx_bundle(
 	return {"light": light, "dust": dust, "crater": crater}
 
 
-func _build_ranch_gate(parent_root: Node3D) -> void:
-	var gx := GATE_POS_XZ.x
-	var gz := GATE_POS_XZ.y
+func build_clear_site(
+	parent_root: Node3D,
+	gate_xz: Vector2,
+	funnel_xz: Vector2,
+	with_gate: bool = true,
+	zone_id: int = 1
+) -> Dictionary:
+	if with_gate:
+		_build_ranch_gate_at(parent_root, gate_xz, zone_id)
+	_build_field_funnel_at(parent_root, funnel_xz, zone_id)
+	var report_ring := _build_report_ring_at(parent_root, gate_xz)
+	return {
+		"funnel_xz": funnel_xz,
+		"report_ring": report_ring,
+	}
+
+
+func build_recon_site(parent_root: Node3D, center_xz: Vector2, zone_id: int = 100) -> Dictionary:
+	var root := Node3D.new()
+	root.name = "ReconSurveySite"
+	parent_root.add_child(root)
+
+	var probes: Array[Vector3] = []
+	for p_off: Vector2 in [Vector2(-6.0, -5.0), Vector2(6.5, 4.5)]:
+		var p_xz := center_xz + p_off
+		var py := _sample_footprint_min(p_xz.x, p_xz.y, 0.7) - 0.04
+		var p3 := Vector3(p_xz.x, py, p_xz.y)
+		probes.append(p3)
+		_make_prop_node("GeoTecProbe", "lore", p3, p_off.angle(), Vector3.ONE, root, true)
+		if _track != null:
+			_track.register_mission_circle(p_xz.x, p_xz.y, 0.70, zone_id)
+
+	var c_xz := center_xz + Vector2(-9.5, 3.0)
+	var cy := _sample_footprint_min(c_xz.x, c_xz.y, 0.9) - 0.05
+	_make_prop_node("BarrelCrate", "props", Vector3(c_xz.x, cy, c_xz.y), 0.4, Vector3.ONE * 1.1, root, true)
+	if _track != null:
+		_track.register_mission_circle(c_xz.x, c_xz.y, 1.0, zone_id)
+
+	var ring_pos := Vector3(center_xz.x, _sample_y(center_xz.x, center_xz.y) + 0.10, center_xz.y)
+	var scan_ring := _make_ground_ring("ReconScanRing", 9.6, 10.0, Color(0.28, 0.88, 0.96, 0.75), ring_pos, true, root)
+	return {
+		"root": root,
+		"probe_positions": probes,
+		"ring": scan_ring,
+	}
+
+
+func build_contract_site(
+	archetype: String,
+	center_xz: Vector2,
+	parent_root: Node3D,
+	zone_id: int = 100
+) -> Dictionary:
+	match archetype:
+		ContractRules.ARCH_CLEAR:
+			return build_clear_site(parent_root, center_xz, center_xz + Vector2(12.0, -32.0), false, zone_id)
+		ContractRules.ARCH_BOMB:
+			return build_bomb_site(parent_root, center_xz, center_xz + Vector2(-36.0, 36.0), zone_id)
+		ContractRules.ARCH_DEFENSE:
+			return build_defense_site(parent_root, center_xz, STATION_DOOR_OFFSET_Z, zone_id)
+		ContractRules.ARCH_RECON:
+			return build_recon_site(parent_root, center_xz, zone_id)
+		ContractRules.ARCH_NEST:
+			return build_nest_site(parent_root, center_xz, zone_id)
+		ContractRules.ARCH_ELITE:
+			return build_jammer_site(parent_root, center_xz, center_xz + Vector2(0.0, -40.0), center_xz + Vector2(-24.0, 18.0), zone_id)
+	return build_clear_site(parent_root, center_xz, center_xz + Vector2(12.0, -32.0), false, zone_id)
+
+
+func build_contract_worms(
+	center_xz: Vector2,
+	count: int,
+	spitter_share: float = 0.25,
+	hp_mult: float = 1.0,
+	elite_count: int = 0
+) -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+	var max_ext := WorldRules.WORLD_HALF_EXTENT - 40.0
+	var spitter_budget := roundi(float(count) * clampf(spitter_share, 0.0, 1.0))
+	for i in count:
+		var ang := (float(i) / float(maxi(count, 1))) * TAU + 0.35
+		var rad := 26.0 + 10.0 * float(i % 3)
+		var sp_xz := Vector2(
+			clampf(center_xz.x + cos(ang) * rad, -max_ext, max_ext),
+			clampf(center_xz.y + sin(ang) * rad, -max_ext, max_ext)
+		)
+		var is_spitter := i < spitter_budget
+		var variant := WormRules.VARIANT_SPITTER if is_spitter else WormRules.VARIANT_NORMAL
+		var is_elite := i < elite_count
+		var label := "Элитный страж" if is_elite else ("Кислотный страж %d" % (i + 1) if is_spitter else ("Грабоид %d" % (i + 1)))
+		var w := _make_patrol_worm_dict("contract_w_%d" % i, label, variant, sp_xz, 0.5 + float(i) * 0.6)
+		var scaled_hp := float(w["hp"]) * hp_mult * (1.25 if is_elite else 1.0)
+		w["hp"] = scaled_hp
+		w["max_hp"] = scaled_hp
+		w["elite"] = is_elite
+		list.append(w)
+	return list
+
+
+func _build_ranch_gate_at(parent_root: Node3D, gate_xz: Vector2, zone_id: int) -> void:
+	var gx := gate_xz.x
+	var gz := gate_xz.y
 	var gy_center := _sample_footprint_min(gx, gz, 6.2, 0.5)
 	_make_prop_node("RanchArch", "landmarks", Vector3(gx, gy_center - 0.06, gz), 0.0, Vector3.ONE, parent_root, true)
 	if _track != null:
-		_track.register_mission_circle(gx - 6.2, gz, 0.85, 1)
-		_track.register_mission_circle(gx + 6.2, gz, 0.85, 1)
-		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85, 1)
-		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85, 1)
+		_track.register_mission_circle(gx - 6.2, gz, 0.85, zone_id)
+		_track.register_mission_circle(gx + 6.2, gz, 0.85, zone_id)
+		_track.register_mission_obstacle(Vector3(gx - 6.2, gy_center + 2.5, gz), 0.85, zone_id)
+		_track.register_mission_obstacle(Vector3(gx + 6.2, gy_center + 2.5, gz), 0.85, zone_id)
 
-	var barn_pos := GATE_POS_XZ + Vector2(-19.5, -16.0)
+	var barn_pos := gate_xz + Vector2(-19.5, -16.0)
 	_make_prop_node("RanchBarn", "landmarks", Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) - 0.08, barn_pos.y), 0.42, Vector3.ONE, parent_root, true)
-	var mill_pos := GATE_POS_XZ + Vector2(-10.8, -22.5)
+	var mill_pos := gate_xz + Vector2(-10.8, -22.5)
 	_make_prop_node("RanchWindmill", "landmarks", Vector3(mill_pos.x, _sample_footprint_min(mill_pos.x, mill_pos.y, 1.4) - 0.08, mill_pos.y), 0.25, Vector3.ONE, parent_root, true)
 	if _track != null:
-		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42, 1)
+		_track.register_mission_obb(barn_pos.x, barn_pos.y, 5.4, 4.1, 0.42, zone_id)
 		var porch := barn_pos + Vector2(cos(0.42), -sin(0.42)) * 6.2
-		_track.register_mission_obb(porch.x, porch.y, 1.5, 3.4, 0.42, 1)
-		_track.register_mission_obstacle(Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) + 2.5, barn_pos.y), 5.0, 1)
-		_track.register_mission_circle(mill_pos.x, mill_pos.y, 1.65, 1)
-		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4, 1)
+		_track.register_mission_obb(porch.x, porch.y, 1.5, 3.4, 0.42, zone_id)
+		_track.register_mission_obstacle(Vector3(barn_pos.x, _sample_y(barn_pos.x, barn_pos.y) + 2.5, barn_pos.y), 5.0, zone_id)
+		_track.register_mission_circle(mill_pos.x, mill_pos.y, 1.65, zone_id)
+		_track.register_mission_obstacle(Vector3(mill_pos.x, _sample_y(mill_pos.x, mill_pos.y) + 3.0, mill_pos.y), 1.4, zone_id)
 
 	for supply: Array in [
-		[GATE_POS_XZ + Vector2(-14.0, -11.2), 0.55],
-		[GATE_POS_XZ + Vector2(7.6, -1.5), -0.4],
+		[gate_xz + Vector2(-14.0, -11.2), 0.55],
+		[gate_xz + Vector2(7.6, -1.5), -0.4],
 	]:
 		var sp: Vector2 = supply[0]
 		_make_prop_node("BarrelCrate", "props", Vector3(sp.x, _sample_footprint_min(sp.x, sp.y, 0.8) - 0.05, sp.y), float(supply[1]), Vector3.ONE, parent_root, true)
 		if _track != null:
-			_track.register_mission_circle(sp.x, sp.y, 0.95, 1)
+			_track.register_mission_circle(sp.x, sp.y, 0.95, zone_id)
 
 	var wood_mat := StandardMaterial3D.new()
 	wood_mat.albedo_color = Color(0.42, 0.29, 0.17)
@@ -3268,7 +3473,7 @@ func _build_ranch_gate(parent_root: Node3D) -> void:
 			if side > 0.0 and s == 1:
 				_make_prop_node("ChewedPost", "landmarks", Vector3(x1, y1 - 0.05, gz), 0.7, Vector3.ONE, parent_root, true)
 				if _track != null:
-					_track.register_mission_circle(x1, gz, 0.32, 1)
+					_track.register_mission_circle(x1, gz, 0.32, zone_id)
 				continue
 
 			var fpost := MeshInstance3D.new()
@@ -3289,7 +3494,7 @@ func _build_ranch_gate(parent_root: Node3D) -> void:
 			var mid_x := (ax + bx) * 0.5
 			var mid_y := (ay + by) * 0.5
 			if _track != null:
-				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0, 1)
+				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0, zone_id)
 			for rail_h: float in [0.55, 1.12]:
 				var rail_mesh := BoxMesh.new()
 				rail_mesh.size = Vector3(span_len, 0.12, 0.10)
@@ -3302,9 +3507,9 @@ func _build_ranch_gate(parent_root: Node3D) -> void:
 				parent_root.add_child(rail)
 
 
-func _build_field_funnel(parent_root: Node3D) -> void:
-	var fx := FUNNEL_POS_XZ.x
-	var fz := FUNNEL_POS_XZ.y
+func _build_field_funnel_at(parent_root: Node3D, funnel_xz: Vector2, zone_id: int) -> void:
+	var fx := funnel_xz.x
+	var fz := funnel_xz.y
 	var fy := _sample_y(fx, fz)
 
 	var funnel := _make_ground_ring(
@@ -3342,13 +3547,13 @@ func _build_field_funnel(parent_root: Node3D) -> void:
 		var pz := fz + post_off.y
 		_make_prop_node("ChewedPost", "landmarks", Vector3(px, _sample_y(px, pz) - 0.06, pz), post_off.x, Vector3.ONE * 1.1, parent_root, true)
 		if _track != null:
-			_track.register_mission_circle(px, pz, 0.34, 1)
+			_track.register_mission_circle(px, pz, 0.34, zone_id)
 
 	var sx := fx - 6.2
 	var sz := fz - 3.0
 	_make_prop_node("BarrelCrate", "props", Vector3(sx, _sample_footprint_min(sx, sz, 0.8) - 0.05, sz), 0.85, Vector3.ONE, parent_root, true)
 	if _track != null:
-		_track.register_mission_circle(sx, sz, 0.95, 1)
+		_track.register_mission_circle(sx, sz, 0.95, zone_id)
 
 	# First GeoTec lore clue planted on the edge of the ranch funnel
 	var prx := fx + 3.8
@@ -3357,7 +3562,7 @@ func _build_field_funnel(parent_root: Node3D) -> void:
 	var clue := _make_prop_node("GeoTecProbe", "lore", Vector3(prx, pry, prz), -0.4, Vector3.ONE, parent_root, true)
 	clue.rotation.x = 0.11
 	if _track != null:
-		_track.register_mission_circle(prx, prz, 0.65, 1)
+		_track.register_mission_circle(prx, prz, 0.65, zone_id)
 
 
 func _make_prop_node(
@@ -3396,14 +3601,14 @@ func _make_prop_node(
 	return mi
 
 
-func _build_report_ring(parent_root: Node3D) -> void:
-	var gy := _sample_y(GATE_POS_XZ.x, GATE_POS_XZ.y)
-	_report_ring = _make_ground_ring(
+func _build_report_ring_at(parent_root: Node3D, center_xz: Vector2) -> MeshInstance3D:
+	var gy := _sample_y(center_xz.x, center_xz.y)
+	return _make_ground_ring(
 		"ReportZoneRing",
 		REPORT_RADIUS - 0.35,
 		REPORT_RADIUS,
 		Color(0.32, 0.95, 0.45, 0.72),
-		Vector3(GATE_POS_XZ.x, gy + 0.10, GATE_POS_XZ.y),
+		Vector3(center_xz.x, gy + 0.10, center_xz.y),
 		true,
 		parent_root
 	)
