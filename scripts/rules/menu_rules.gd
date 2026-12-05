@@ -184,6 +184,11 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 	return entries
 
 
+## Net connection fields are shown only on root menu pages that expose Host/Join buttons.
+func shows_net_fields() -> bool:
+	return not net_active and subpage == "" and not victory_screen
+
+
 func _append_net_entries(entries: Array[Dictionary]) -> void:
 	if victory_screen:
 		return

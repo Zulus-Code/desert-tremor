@@ -364,7 +364,7 @@ func _rebuild_buttons() -> void:
 		_buttons.append(btn)
 
 	if _net_box != null:
-		_net_box.visible = not rules.net_active
+		_net_box.visible = rules.shows_net_fields()
 	_refresh_selection_visuals()
 
 
