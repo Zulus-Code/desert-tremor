@@ -141,6 +141,39 @@ static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
 	return _enrich_markers(raw_markers, pos_xz, fwd_xz)
 
 
+## Co-op hunt compass: nearest live worm as the primary marker, teammates as secondary pips.
+## `mates` entries: {id, name, world_xz, dead}.
+static func build_coop_markers(
+	pos_xz: Vector2,
+	fwd_xz: Vector2,
+	mates: Array,
+	has_worm: bool,
+	worm_xz: Vector2
+) -> Array[Dictionary]:
+	var raw: Array[Dictionary] = []
+	if has_worm:
+		raw.append({
+			"id": "coop_worm",
+			"label": "Ближайший червь",
+			"short_label": "ЧЕРВЬ",
+			"kind": KIND_URGENT,
+			"world_xz": worm_xz,
+			"priority": 0,
+		})
+	for i in mates.size():
+		var m := mates[i] as Dictionary
+		var mate_name := String(m.get("name", "Охотник"))
+		raw.append({
+			"id": "coop_mate_%s" % String(m.get("id", str(i))),
+			"label": ("%s (подбит)" % mate_name) if bool(m.get("dead", false)) else mate_name,
+			"short_label": mate_name,
+			"kind": KIND_TEASER,
+			"world_xz": m.get("world_xz", Vector2.ZERO) as Vector2,
+			"priority": i + 1,
+		})
+	return _enrich_markers(raw, pos_xz, fwd_xz)
+
+
 static func _maybe_append_repair(out: Array[Dictionary], ctx: Dictionary) -> void:
 	if not bool(ctx.get("garage_repair_ready", false)):
 		return

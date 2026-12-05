@@ -19,6 +19,8 @@ var hud: GpuHud
 var game_menu: GameMenu
 var mission: Mission
 var turret: Turret
+var net_session: NetSession
+var net_hunt: NetHunt
 var input := InputController.new()
 var campaign := CampaignRules.new()
 var _active_mission_no := 1
@@ -58,6 +60,7 @@ func _ready() -> void:
 	_build_camera()
 	_build_hud()
 	_build_combat_and_mission()
+	_build_net()
 	_build_menu()
 	_atmo_current = WorldRules.get_scene_profile(1, true)
 	_apply_atmosphere_dict(_atmo_current)
@@ -67,6 +70,7 @@ func _ready() -> void:
 		campaign.mode = CampaignRules.MODE_MENU
 	if hud != null:
 		hud.set_menu_mode(true)
+	_apply_cmdline_net()
 
 
 func _build_world() -> void:
@@ -130,16 +134,24 @@ func _step_atmosphere(dt: float, in_menu: bool) -> void:
 
 
 func _build_buggy() -> void:
+	rig = _make_rig()
+	if rig == null:
+		return
+	rig.name = "BuggyRig"
+	print("BuggyRig ready: ", rig.summary())
+
+
+## Builds a Chaborz rig from the GLB; the caller owns its placement. Also used for teammates' buggies.
+func _make_rig() -> BuggyRig:
 	var packed: PackedScene = load(MODEL_PATH)
 	if packed == null:
 		push_error("main: cannot load %s" % MODEL_PATH)
-		return
+		return null
 	var instance := packed.instantiate() as Node3D
-	rig = BuggyRig.new()
-	rig.name = "BuggyRig"
-	add_child(rig)
-	rig.setup(instance)
-	print("BuggyRig ready: ", rig.summary())
+	var new_rig := BuggyRig.new()
+	add_child(new_rig)
+	new_rig.setup(instance)
+	return new_rig
 
 
 func _build_camera() -> void:
@@ -173,6 +185,120 @@ func _build_combat_and_mission() -> void:
 	add_child(mission)
 
 
+func _build_net() -> void:
+	net_session = NetSession.new()
+	net_session.name = "NetSession"
+	add_child(net_session)
+	net_session.session_started.connect(_on_net_session_started)
+	net_session.session_ended.connect(_on_net_session_ended)
+
+	net_hunt = NetHunt.new()
+	net_hunt.name = "NetHunt"
+	add_child(net_hunt)
+	# NetHunt parents teammates' rigs itself, so the factory hands them over detached.
+	net_hunt.setup(track, turret, net_session, _make_detached_rig)
+
+
+func _make_detached_rig() -> BuggyRig:
+	var new_rig := _make_rig()
+	if new_rig != null:
+		remove_child(new_rig)
+	return new_rig
+
+
+## `godot --path . -- --host [--relay=key@vps] [--name=Max]` or `-- --join=1.2.3.4[:port] [--name=Petya]`.
+func _apply_cmdline_net() -> void:
+	var player := ""
+	var join_addr := ""
+	var relay := ""
+	var want_host := false
+	for arg in OS.get_cmdline_user_args():
+		if arg == "--host":
+			want_host = true
+		elif arg.begins_with("--join="):
+			join_addr = arg.substr(7)
+		elif arg.begins_with("--name="):
+			player = arg.substr(7)
+		elif arg.begins_with("--relay="):
+			relay = arg.substr(8)
+	if want_host:
+		_net_host(player, relay)
+	elif not join_addr.is_empty():
+		_net_join(join_addr, player)
+
+
+func _net_host(player: String, relay: String) -> void:
+	_leave_single_player()
+	var err := net_session.host(CoopRules.DEFAULT_PORT, player, relay)
+	if not err.is_empty():
+		print("NetSession not started: ", err)
+		if game_menu != null:
+			game_menu.leave_net(err, true)
+
+
+func _net_join(address: String, player: String) -> void:
+	_leave_single_player()
+	var err := net_session.join(address, player)
+	if game_menu != null:
+		game_menu.set_status(err if not err.is_empty() else "Подключение к %s…" % address, not err.is_empty())
+
+
+## Puts the shared valley into a quiet state: no mission logic, every landmark built.
+func _leave_single_player() -> void:
+	if mission != null:
+		mission.start_world_campaign(track, self, campaign, false)
+		campaign.mode = CampaignRules.MODE_MENU
+		for zno in range(2, MenuRules.MISSION_COUNT + 1):
+			mission.ensure_zone_built(zno, campaign)
+		mission.set_radio_paused(false)
+	if turret != null:
+		turret.damage_mult = 1.0
+		turret.reset()
+	if rig != null:
+		rig.set_armor_plates(false)
+	_boost_cd_mult = 1.0
+	if hud != null:
+		hud.set_radar_upgrade(false)
+		hud.set_world_map_open(false)
+
+
+func _on_net_session_started(is_host: bool, slot: int) -> void:
+	net_hunt.start()
+	_place_at_net_spawn(slot)
+	if game_menu != null:
+		game_menu.save_net_fields()
+		game_menu.enter_net()
+	if hud != null:
+		hud.set_menu_mode(false)
+	input.suppress_combat_until_release()
+	print("NetSession started: host=%s slot=%d peer=%d" % [is_host, slot, net_session.local_peer_id()])
+
+
+func _on_net_session_ended(reason: String) -> void:
+	_end_net_view(reason, true)
+
+
+func _end_net_view(reason: String, is_error: bool) -> void:
+	net_hunt.stop()
+	print("NetSession ended: ", reason)
+	if game_menu != null:
+		game_menu.leave_net(reason, is_error)
+	if hud != null:
+		hud.set_menu_mode(true)
+	_reset_buggy()
+
+
+func _place_at_net_spawn(slot: int) -> void:
+	var sp := CoopRules.spawn_point_for_slot(slot)
+	_place_buggy_at(sp["xz"] as Vector2, float(sp["yaw"]))
+	if turret != null:
+		turret.reset()
+
+
+func _is_net_on() -> bool:
+	return net_hunt != null and net_hunt.active
+
+
 func _build_menu() -> void:
 	game_menu = GameMenu.new()
 	game_menu.name = "GameMenu"
@@ -200,7 +326,7 @@ func _on_menu_action(action: Dictionary) -> void:
 		input.suppress_combat_until_release()
 		return
 	if kind == "restart_checkpoint":
-		_restart_from_checkpoint()
+		_restart_from_checkpoint(_is_net_on())
 		if hud != null:
 			hud.set_world_map_open(false)
 			hud.set_menu_mode(false)
@@ -215,6 +341,16 @@ func _on_menu_action(action: Dictionary) -> void:
 		if mission != null:
 			mission.cleanup()
 		get_tree().quit()
+		return
+	if kind == "net_host":
+		_net_host(game_menu.get_player_name(), game_menu.get_relay_spec())
+		return
+	if kind == "net_join":
+		_net_join(game_menu.get_join_address(), game_menu.get_player_name())
+		return
+	if kind == "net_leave":
+		net_session.leave("")
+		_end_net_view("Вы покинули сетевую охоту", false)
 		return
 	if kind == "start_mission":
 		_start_mission(
@@ -244,25 +380,6 @@ func _return_to_main_menu() -> void:
 		mission.start_world_campaign(track, self, campaign, false)
 		mission.set_radio_paused(false)
 	campaign.mode = CampaignRules.MODE_MENU
-
-
-func _restart_from_checkpoint() -> void:
-	if campaign.mode == CampaignRules.MODE_FREEROAM:
-		_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, PI * 0.25)
-		if turret != null:
-			turret.reset()
-		if mission != null:
-			mission.restart_active_zone(campaign)
-		return
-	var cp := campaign.restart_checkpoint()
-	_active_mission_no = int(cp["mission_no"])
-	_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
-	if turret != null:
-		turret.reset()
-	if mission != null:
-		mission.restart_active_zone(campaign)
-	if game_menu != null:
-		game_menu.rules.active_mission_no = campaign.target_mission_no
 
 
 func _start_mission(mission_no: int, reset_upgrades: bool, launch_mode: String = "debug") -> void:
@@ -354,6 +471,7 @@ func _process(delta: float) -> void:
 		return
 
 	input.poll(dt)
+	var net_on := _is_net_on()
 	if game_menu != null and input.menu_pressed:
 		if not game_menu.is_open() and hud != null and hud.is_world_map_open():
 			hud.set_world_map_open(false)
@@ -369,23 +487,7 @@ func _process(delta: float) -> void:
 		return
 
 	if game_menu != null and game_menu.is_open():
-		game_menu.set_device_hint(input.active_device)
-		if input.menu_back_pressed:
-			if game_menu.handle_back():
-				return
-			if game_menu.rules.has_active_mission:
-				game_menu.close_menu()
-				if hud != null:
-					hud.set_menu_mode(false)
-				if mission != null:
-					mission.set_radio_paused(false)
-				input.suppress_combat_until_release()
-				return
-		if input.menu_move_y != 0:
-			game_menu.move_selection(input.menu_move_y)
-		if input.menu_confirm_pressed:
-			game_menu.activate_selected()
-		_update_menu_backdrop(dt)
+		_step_open_menu(dt, net_on)
 		return
 
 	if hud != null and hud.is_dialog_pointer_blocked() and input.fire_held:
@@ -404,15 +506,15 @@ func _process(delta: float) -> void:
 			mission.ping_next_goal_radio(campaign, rig.global_position, -rig.global_transform.basis.z)
 
 	if input.restart_pressed:
-		_restart_from_checkpoint()
+		_restart_from_checkpoint(net_on)
 		return
 
 	_cam_dist = clampf(_cam_dist + input.zoom_delta, 4.5, 14.0)
 	_cam_yaw_offset = wrapf(_cam_yaw_offset - input.mouse_orbit_delta.x * 0.0055 - input.camera_stick.x * 2.0 * dt, -PI, PI)
 	_cam_pitch_deg = clampf(_cam_pitch_deg + input.mouse_orbit_delta.y * 0.25 + input.camera_stick.y * 50.0 * dt, 6.0, 52.0)
 
-	var mission_failed := mission != null and mission.is_failed()
-	var outro_active := mission != null and mission.is_outro_active()
+	var mission_failed := net_hunt.is_local_dead() if net_on else (mission != null and mission.is_failed())
+	var outro_active := not net_on and mission != null and mission.is_outro_active()
 	_update_boost(dt, mission_failed or outro_active)
 
 	var on_track := track.is_on_track(_pos.x, _pos.z) or WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z)
@@ -457,7 +559,17 @@ func _process(delta: float) -> void:
 	var turret_targets: Array[Dictionary] = []
 	var bump_positions: Dictionary = {}
 	var mission_info: Dictionary = {}
-	if mission != null and campaign.mode != CampaignRules.MODE_MENU:
+	if net_on:
+		mission_info = _step_net(dt)
+		turret_targets = net_hunt.worms
+		bump_positions = net_hunt.bump_positions()
+		if mission_failed:
+			input.suppress_combat_until_release()
+			turret_targets = []
+		if bool(mission_info.get("just_hit", false)):
+			_cam_shake = 0.35
+			input.rumble(0.65, 0.90, 0.28)
+	elif mission != null and campaign.mode != CampaignRules.MODE_MENU:
 		mission_info = mission.update(dt, rig.global_position, buggy_fwd, _speed, boosting, input, campaign)
 		_active_mission_no = campaign.target_mission_no
 		if game_menu != null:
@@ -486,7 +598,7 @@ func _process(delta: float) -> void:
 		var reward_mult := float(mission_info.get("damage_mult_reward", 1.0))
 		if reward_mult > turret.damage_mult:
 			turret.damage_mult = reward_mult
-		if not mission_failed and not outro_active:
+		if net_on or (not mission_failed and not outro_active):
 			weapon_info = turret.step(dt, rig, track, input, turret_targets, bump_positions)
 
 	if hud != null:
@@ -501,7 +613,9 @@ func _process(delta: float) -> void:
 			BOOST_COOLDOWN * _boost_cd_mult,
 			on_rock
 		)
-		if not mission_info.is_empty():
+		if net_on and not mission_info.is_empty():
+			_push_net_hud(mission_info)
+		elif not mission_info.is_empty():
 			if bool(mission_info.get("radar_upgrade", false)):
 				hud.set_radar_upgrade(true)
 			if rig != null and track != null:
@@ -537,6 +651,98 @@ func _process(delta: float) -> void:
 		else:
 			hud.set_radar_visible(false)
 		hud.update_reticle(camera, weapon_info, input.active_device)
+
+
+func _step_open_menu(dt: float, net_on: bool) -> void:
+	game_menu.set_device_hint(input.active_device)
+	if net_on:
+		# The shared hunt never pauses: keep streaming and simulating behind the menu.
+		_speed = move_toward(_speed, 0.0, 24.0 * dt)
+		_step_net(dt)
+	if game_menu.is_text_editing():
+		_update_menu_backdrop(dt)
+		return
+	if input.menu_back_pressed:
+		if game_menu.handle_back():
+			return
+		if game_menu.rules.has_active_mission:
+			game_menu.close_menu()
+			if hud != null:
+				hud.set_menu_mode(false)
+			if mission != null:
+				mission.set_radio_paused(false)
+			input.suppress_combat_until_release()
+			return
+	if input.menu_move_y != 0:
+		game_menu.move_selection(input.menu_move_y)
+	if input.menu_confirm_pressed:
+		game_menu.activate_selected()
+	_update_menu_backdrop(dt)
+
+
+## Backspace: back to the garage in co-op, otherwise restart the zone or campaign checkpoint.
+func _restart_from_checkpoint(net_on: bool) -> void:
+	if net_on:
+		_place_at_net_spawn(net_session.local_slot)
+		return
+	if campaign.mode == CampaignRules.MODE_FREEROAM:
+		_place_buggy_at(WorldRules.GARAGE_REPAIR_XZ, PI * 0.25)
+		if turret != null:
+			turret.reset()
+		if mission != null:
+			mission.restart_active_zone(campaign)
+		return
+	var cp := campaign.restart_checkpoint()
+	_active_mission_no = int(cp["mission_no"])
+	_place_buggy_at(cp["spawn_pos"] as Vector2, float(cp["spawn_yaw"]))
+	if turret != null:
+		turret.reset()
+	if mission != null:
+		mission.restart_active_zone(campaign)
+	if game_menu != null:
+		game_menu.rules.active_mission_no = campaign.target_mission_no
+
+
+## Runs one co-op frame (also behind the menu) and handles respawn teleports.
+func _step_net(dt: float) -> Dictionary:
+	var local := {
+		"xform": rig.global_transform,
+		"pos": rig.global_position,
+		"fwd": -rig.global_transform.basis.z,
+		"speed": _speed,
+		"steer_deg": _steer_deg,
+		"boosting": _boost_active > 0.0,
+		"turret_rot": Vector2(
+			rig.turret_yaw.rotation.y if rig.turret_yaw != null else 0.0,
+			rig.turret_pitch.rotation.x if rig.turret_pitch != null else 0.0
+		),
+	}
+	var info := net_hunt.step(dt, local)
+	if net_hunt.consume_respawn():
+		_place_at_net_spawn(net_session.local_slot)
+	return info
+
+
+func _push_net_hud(info: Dictionary) -> void:
+	hud.set_radar(info["pings"] as Array, float(info["max_range"]))
+	hud.set_compass_and_map(
+		info["nav_markers"] as Array,
+		float(info["player_heading_deg"]),
+		{},
+		{}
+	)
+	hud.set_combat_status(
+		int(info["worms_alive"]),
+		int(info["worms_total"]),
+		float(info["player_hp"]),
+		float(info["noise_radius"]),
+		String(info["objective"]),
+		String(info["notice"]),
+		false,
+		false,
+		input.active_device,
+		info
+	)
 
 
 func _update_boost(dt: float, disabled: bool) -> void:

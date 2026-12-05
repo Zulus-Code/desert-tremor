@@ -17,6 +17,7 @@ var campaign_won := false
 var victory_screen := false
 var dev_mode := false
 var subpage := ""
+var net_active := false
 
 
 static func get_missions() -> Array[Dictionary]:
@@ -173,6 +174,27 @@ func build_entries(allow_debug: bool = dev_mode) -> Array[Dictionary]:
 	return entries
 
 
+## Session is live: the menu closes and Esc behaves like a pause toggle over the shared hunt.
+func enter_net() -> void:
+	net_active = true
+	has_active_mission = true
+	campaign_won = false
+	victory_screen = false
+	subpage = ""
+	is_open = false
+	selected_index = 0
+
+
+## Back to the boot menu after leaving or losing a session.
+func leave_net() -> void:
+	net_active = false
+	has_active_mission = false
+	is_open = true
+	victory_screen = false
+	subpage = ""
+	selected_index = 0
+
+
 func move_selection(delta: int) -> int:
 	var entries := build_entries()
 	var count := entries.size()
@@ -295,5 +317,7 @@ func activate_entry(index: int) -> Dictionary:
 		return {"action": "main_menu"}
 	if kind == "quit":
 		return {"action": "quit"}
+	if kind == "net_host" or kind == "net_join" or kind == "net_leave":
+		return {"action": kind, "mission_no": active_mission_no, "reset_upgrades": false}
 	var launch_mode := "campaign" if kind == "start_new" else "debug"
 	return start_mission_direct(int(chosen["mission_no"]), true, launch_mode)

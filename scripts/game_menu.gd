@@ -6,6 +6,7 @@ signal action_triggered(action: Dictionary)
 
 const HINT_KBM := "W/S или ↑/↓ — выбор  ·  Enter / Пробел / Клик — запуск  ·  Esc — пауза / назад"
 const HINT_PAD := "LS / D-Pad — выбор  ·  A — запуск  ·  B / Start — пауза / назад"
+const NET_CONFIG_PATH := "user://net.cfg"
 
 var rules := MenuRules.new()
 
@@ -16,6 +17,10 @@ var _buttons_box: VBoxContainer
 var _hint_label: Label
 var _buttons: Array[Button] = []
 var _device := "kbm"
+var _net_box: VBoxContainer
+var _addr_edit: LineEdit
+var _name_edit: LineEdit
+var _relay_edit: LineEdit
 
 var _style_normal: StyleBoxFlat
 var _style_primary: StyleBoxFlat
@@ -53,9 +58,54 @@ func is_open() -> bool:
 	return rules.is_open
 
 
-func set_status(text: String) -> void:
+## True while a text field owns the keyboard, so W/S/Space must not drive the menu.
+func is_text_editing() -> bool:
+	var vp := get_viewport()
+	if vp == null:
+		return false
+	var focus := vp.gui_get_focus_owner()
+	return focus != null and (focus == _addr_edit or focus == _name_edit or focus == _relay_edit)
+
+
+func get_join_address() -> String:
+	return _addr_edit.text if _addr_edit != null else ""
+
+
+func get_player_name() -> String:
+	return _name_edit.text if _name_edit != null else ""
+
+
+func get_relay_spec() -> String:
+	return _relay_edit.text if _relay_edit != null else ""
+
+
+## Remembers the last address and name between launches.
+func save_net_fields() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("net", "address", get_join_address())
+	cfg.set_value("net", "name", get_player_name())
+	cfg.set_value("net", "relay", get_relay_spec())
+	cfg.save(NET_CONFIG_PATH)
+
+
+func enter_net() -> void:
+	rules.enter_net()
+	set_status("")
+	_rebuild_buttons()
+	_sync_visibility()
+
+
+func leave_net(status_text: String = "", is_error: bool = false) -> void:
+	rules.leave_net()
+	_rebuild_buttons()
+	set_status(status_text, is_error)
+	_sync_visibility()
+
+
+func set_status(text: String, is_error: bool = false) -> void:
 	if _status_label == null:
 		return
+	_status_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.36) if is_error else Color(0.55, 0.92, 0.56))
 	_status_label.text = text
 	_status_label.visible = not text.is_empty()
 
@@ -210,6 +260,8 @@ func _build_ui() -> void:
 	_buttons_box.add_theme_constant_override("separation", 8)
 	vbox.add_child(_buttons_box)
 
+	_build_net_fields(vbox)
+
 	var sep_bottom := HSeparator.new()
 	sep_bottom.modulate = Color(1.0, 1.0, 1.0, 0.16)
 	vbox.add_child(sep_bottom)
@@ -224,6 +276,58 @@ func _build_ui() -> void:
 	vbox.add_child(_hint_label)
 
 
+func _build_net_fields(parent: VBoxContainer) -> void:
+	_net_box = VBoxContainer.new()
+	_net_box.name = "NetFields"
+	_net_box.add_theme_constant_override("separation", 6)
+	parent.add_child(_net_box)
+
+	var cfg := ConfigFile.new()
+	cfg.load(NET_CONFIG_PATH)
+	var row1 := _make_net_row()
+	_addr_edit = _make_net_field(
+		row1,
+		"Адрес хоста:",
+		String(cfg.get_value("net", "address", "127.0.0.1:%d" % CoopRules.DEFAULT_PORT)),
+		"IP или IP:порт хоста / relay",
+		true
+	)
+	_name_edit = _make_net_field(row1, "Имя:", String(cfg.get_value("net", "name", "")), "Охотник", false)
+	var row2 := _make_net_row()
+	_relay_edit = _make_net_field(
+		row2,
+		"Relay (для хоста):",
+		String(cfg.get_value("net", "relay", "")),
+		"ключ@IP-сервера — пусто = без relay",
+		true
+	)
+
+
+func _make_net_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_net_box.add_child(row)
+	return row
+
+
+func _make_net_field(row: HBoxContainer, caption: String, value: String, placeholder: String, expand: bool) -> LineEdit:
+	var lbl := Label.new()
+	lbl.text = caption
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(0.80, 0.78, 0.72))
+	row.add_child(lbl)
+	var edit := LineEdit.new()
+	edit.text = value
+	edit.placeholder_text = placeholder
+	edit.max_length = 96
+	edit.custom_minimum_size = Vector2(0.0 if expand else 130.0, 30.0)
+	if expand:
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.text_submitted.connect(func(_t: String) -> void: edit.release_focus())
+	row.add_child(edit)
+	return edit
+
+
 func _rebuild_buttons() -> void:
 	if _buttons_box == null:
 		return
@@ -236,9 +340,17 @@ func _rebuild_buttons() -> void:
 
 	var entries := rules.build_entries()
 	var added_test_header := false
+	var added_net_header := false
 	for i in entries.size():
 		var entry := entries[i]
 		var kind := String(entry["kind"])
+		if kind.begins_with("net_") and not added_net_header:
+			added_net_header = true
+			var net_header := Label.new()
+			net_header.text = "СЕТЕВАЯ ОХОТА (ДО %d ИГРОКОВ)" % CoopRules.MAX_PLAYERS
+			net_header.add_theme_font_size_override("font_size", 12)
+			net_header.add_theme_color_override("font_color", Color(0.45, 0.92, 0.90, 0.90))
+			_buttons_box.add_child(net_header)
 		if kind == "test" and not added_test_header:
 			added_test_header = true
 			var header := Label.new()
@@ -251,6 +363,8 @@ func _rebuild_buttons() -> void:
 		_buttons_box.add_child(btn)
 		_buttons.append(btn)
 
+	if _net_box != null:
+		_net_box.visible = not rules.net_active
 	_refresh_selection_visuals()
 
 
