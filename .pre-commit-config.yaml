@@ -118,6 +118,17 @@ repos:
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 
+      - id: director-rule-tests
+        name: Headless director rule tests
+        language: system
+        stages: [pre-commit]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_director_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
       - id: campaign-rule-tests
         name: Headless campaign rule tests
         language: system
@@ -370,6 +381,17 @@ repos:
         pass_filenames: false
         entry: >-
           bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_cargo_rules.gd 2>&1);
+          status=$?; printf "%s\n" "$out";
+          if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
+
+      - id: director-rule-tests-push
+        name: Headless director rule tests (pre-push)
+        language: system
+        stages: [pre-push]
+        files: \.gd$
+        pass_filenames: false
+        entry: >-
+          bash -c 'out=$(godot --headless --path . --script res://scripts/rules/test_director_rules.gd 2>&1);
           status=$?; printf "%s\n" "$out";
           if [ $status -ne 0 ] || printf "%s\n" "$out" | grep -qE "SCRIPT ERROR:|ERROR:"; then exit 1; fi'
 

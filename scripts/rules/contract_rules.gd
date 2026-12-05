@@ -154,6 +154,9 @@ static func baseline_rules(archetype: String, difficulty: String) -> Dictionary:
 		"storm_drag_mult": 1.0,
 		"night_ambient_scale": 1.0,
 		"elite_count": elite,
+		"heat_gain_mult": (0.85 + 0.20 * float(tier - 1)) * (1.15 if archetype == ARCH_ELITE else 1.0),
+		"heat_cool_mult": clampf(1.15 - 0.15 * float(tier - 1), 0.70, 1.25),
+		"director_max_extra": 1 + tier,
 	}
 
 
@@ -171,6 +174,7 @@ static func apply_modifiers(base_rules: Dictionary, modifiers: Array[String], di
 				r["radar_range_m"] = float(r["radar_range_m"]) * 0.65
 				r["storm_drag_mult"] = float(r["storm_drag_mult"]) * 0.90
 				r["noise_mult"] = float(r["noise_mult"]) * 0.85
+				r["heat_cool_mult"] = float(r.get("heat_cool_mult", 1.0)) * 1.15
 			MOD_JAMMER:
 				r["jam_level"] = clampf(float(r["jam_level"]) + 0.65, 0.0, 1.0)
 				r["radar_range_m"] = float(r["radar_range_m"]) * 0.72
@@ -179,11 +183,14 @@ static func apply_modifiers(base_rules: Dictionary, modifiers: Array[String], di
 				r["worm_count"] = maxi(wc + 2, roundi(float(wc) * 1.5))
 				r["worm_speed_mult"] = float(r["worm_speed_mult"]) * 1.12
 				r["worm_hp_mult"] = float(r["worm_hp_mult"]) * 0.90
+				r["heat_gain_mult"] = float(r.get("heat_gain_mult", 1.0)) * 1.20
+				r["director_max_extra"] = int(r.get("director_max_extra", 2)) + 1
 			MOD_QUIET:
 				var cap := 26.0 - 4.0 * float(tier - 1)
 				var prev := float(r["noise_limit_m"])
 				r["noise_limit_m"] = minf(prev, cap) if prev > 0.0 else cap
 				r["noise_mult"] = float(r["noise_mult"]) * 1.30
+				r["heat_gain_mult"] = float(r.get("heat_gain_mult", 1.0)) * 1.25
 	return r
 
 

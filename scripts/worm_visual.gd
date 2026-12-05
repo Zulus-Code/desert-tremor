@@ -153,9 +153,15 @@ func update(worm: Dictionary, delta: float, face_dir: Vector3 = Vector3.ZERO) ->
 	var vulnerable := phase == WormRules.PHASE_VULNERABLE
 
 	var extra_y := 0.0
-	var bump_mult := BOSS_BUMP_SCALE_MULT if _variant == WormRules.VARIANT_BOSS else 1.0
-	var target_scale := _base_bump_scale()
+	var is_hunter := bool(worm.get("hunter", false))
+	var is_elite := bool(worm.get("elite", false))
+	var bump_mult := BOSS_BUMP_SCALE_MULT if _variant == WormRules.VARIANT_BOSS else (1.24 if is_hunter else (1.14 if is_elite else 1.0))
+	var target_scale := _base_bump_scale() * bump_mult
 	var target_color := _sand_color()
+	if is_hunter:
+		target_color = target_color.lerp(Color(0.92, 0.24, 0.16), 0.55)
+	elif is_elite:
+		target_color = target_color.lerp(Color(0.92, 0.48, 0.18), 0.35)
 	var wobble_x := 0.0
 	var wobble_z := 0.0
 

@@ -182,6 +182,8 @@ static func radar_pings(worms: Array, origin: Vector3, forward: Vector3, max_ran
 			"distance": dist,
 			"strength": strength,
 			"phase": String(w.get("phase", PHASE_DORMANT)),
+			"elite": bool(w.get("elite", false)),
+			"hunter": bool(w.get("hunter", false)),
 		})
 
 	pings.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -314,8 +316,9 @@ static func _step_dormant(
 	out["target_pos"] = tgt
 	out["targeting_decoy"] = bool(sig["is_decoy"])
 	out["target_decoy_id"] = String(sig["decoy_id"])
+	var spd_scale := maxf(float(out.get("speed_scale", 1.0)), 0.1)
 	if dist > ATTACK_RADIUS:
-		out["pos"] = _move_with_rock_avoidance(worm_pos, tgt, DIG_SPEED * dt, rock_check)
+		out["pos"] = _move_with_rock_avoidance(worm_pos, tgt, DIG_SPEED * spd_scale * dt, rock_check)
 	return out
 
 
@@ -328,6 +331,9 @@ static func _step_approach(
 ) -> Dictionary:
 	var worm_pos := _get_vec3(out, "pos")
 	var sig := resolve_vibration_source(worm_pos, player, decoys)
+	var is_hunter := bool(out.get("hunter", false))
+	var spd_scale := maxf(float(out.get("speed_scale", 1.0)), 0.1)
+	var step_m := DIG_SPEED * spd_scale * dt
 	if bool(sig["has_signal"]):
 		out["target_pos"] = sig["pos"]
 		out["targeting_decoy"] = bool(sig["is_decoy"])
@@ -339,6 +345,8 @@ static func _step_approach(
 	var player_pos := sig["player_pos"] as Vector3
 	var p_dist := float(sig["player_dist"])
 	var p_noise := float(sig["player_noise"])
+	if is_hunter and not targeting_decoy:
+		out["target_pos"] = player_pos
 	if not targeting_decoy and p_dist <= ATTACK_RADIUS:
 		return _enter_attack(out, "bite", player_pos)
 
@@ -349,9 +357,9 @@ static func _step_approach(
 
 	var is_spitter := String(out.get("variant", VARIANT_NORMAL)) == VARIANT_SPITTER
 	var spit_ready := is_spitter and float(out.get("spit_cd", 0.0)) <= 0.0
-	if spit_ready and atk_dist >= SPITTER_MIN_RANGE and atk_dist <= SPITTER_RANGE and (targeting_decoy or p_dist <= p_noise + 6.0):
+	if spit_ready and atk_dist >= SPITTER_MIN_RANGE and atk_dist <= SPITTER_RANGE and (targeting_decoy or is_hunter or p_dist <= p_noise + 6.0):
 		var target_on_rock := (not targeting_decoy and bool(player.get("on_rock", false))) or _is_rock_blocked(atk_target, rock_check)
-		var next_step := _move_with_rock_avoidance(worm_pos, atk_target, DIG_SPEED * dt, rock_check)
+		var next_step := _move_with_rock_avoidance(worm_pos, atk_target, step_m, rock_check)
 		var blocked := next_step.is_equal_approx(worm_pos)
 		if target_on_rock or blocked or atk_dist >= 11.0:
 			return _enter_attack(out, "acid_spit", atk_target)
@@ -361,13 +369,13 @@ static func _step_approach(
 		return out
 
 	var target_pos := _get_vec3(out, "target_pos")
-	var next_pos := _move_with_rock_avoidance(worm_pos, target_pos, DIG_SPEED * dt, rock_check)
+	var next_pos := _move_with_rock_avoidance(worm_pos, target_pos, step_m, rock_check)
 	out["pos"] = next_pos
 	var next_dist := _xz_distance(next_pos, atk_target)
 	if next_dist <= ATTACK_RADIUS:
 		return _enter_attack(out, "bite", atk_target)
 
-	if _xz_distance(next_pos, target_pos) <= 0.001 and not bool(sig["has_signal"]):
+	if not is_hunter and _xz_distance(next_pos, target_pos) <= 0.001 and not bool(sig["has_signal"]):
 		out["phase"] = PHASE_DORMANT
 		return out
 
@@ -473,7 +481,7 @@ static func _step_retreat(
 	var timer := float(out["phase_timer"]) if out.has("phase_timer") else RETREAT_SEC
 	var worm_pos := _get_vec3(out, "pos")
 	var player_pos := _get_vec3(player, "pos")
-	var move_dt := minf(dt, maxf(timer, 0.0))
+	var move_dt := minf(dt, maxf(timer, 0.0)) * maxf(float(out.get("speed_scale", 1.0)), 0.1)
 	var away_dir := _move_xz_away(worm_pos, player_pos, DIG_SPEED * move_dt)
 	var next_pos := _move_with_rock_avoidance(worm_pos, away_dir, DIG_SPEED * move_dt, rock_check)
 	out["pos"] = next_pos

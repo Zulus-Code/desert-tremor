@@ -31,6 +31,8 @@ var _holds: Dictionary = {}
 var _coop_credits: Dictionary = {}
 var _drops: Array[Dictionary] = []
 var _drop_seq := 0
+var _director: Dictionary = DirectorRules.make_state()
+var _host_kills_delta := 0
 var _spawn_cd := 0.0
 var _worm_seq := 0
 var _snapshot_t := 0.0
@@ -40,6 +42,9 @@ var _scoreboard: Dictionary = {}
 var _peer_cargo: Dictionary = {}
 var _replicated_drops: Array[Dictionary] = []
 var _drop_nodes: Dictionary = {}
+var _heat := 0.0
+var _heat_tier := 0
+var _heat_hunter := false
 ## peer -> {rig, label, target, speed, steer, turret, spin}.
 var _remotes: Dictionary = {}
 var _seen_attack_seq: Dictionary = {}
@@ -84,10 +89,15 @@ func start() -> void:
 	_coop_credits.clear()
 	_drops.clear()
 	_drop_seq = 0
+	_director = DirectorRules.reset_for_contract({}, maxi(1, _session.roster.size()), CoopRules.desired_worm_count(maxi(1, _session.roster.size())))
+	_host_kills_delta = 0
 	_scoreboard.clear()
 	_peer_cargo.clear()
 	_replicated_drops.clear()
 	_clear_drop_nodes()
+	_heat = 0.0
+	_heat_tier = 0
+	_heat_hunter = false
 	_seen_attack_seq.clear()
 	_spawn_cd = 2.0
 	_snapshot_t = 0.0
@@ -110,6 +120,10 @@ func stop() -> void:
 	_drops.clear()
 	_replicated_drops.clear()
 	_clear_drop_nodes()
+	_heat = 0.0
+	_heat_tier = 0
+	_heat_hunter = false
+	_host_kills_delta = 0
 	for pid: int in _remotes.keys():
 		_free_remote(pid)
 	for vis in _visuals:
@@ -148,6 +162,9 @@ func stats() -> Dictionary:
 		"scoreboard": _scoreboard.duplicate(true),
 		"drops": _replicated_drops.size(),
 		"cargo": _peer_cargo.duplicate(true),
+		"heat": _heat,
+		"heat_tier": _heat_tier,
+		"heat_hunter": _heat_hunter,
 	}
 
 
@@ -232,6 +249,10 @@ func step(dt: float, local: Dictionary) -> Dictionary:
 		"cargo_noise_mult": c_noise_mult,
 		"credits": int(my_cargo.get("credits", 0)),
 		"drops": _replicated_drops.size(),
+		"heat": _heat,
+		"heat_tier": _heat_tier,
+		"heat_hunter": _heat_hunter,
+		"heat_label": DirectorRules.tier_label(_heat_tier),
 	}
 
 
@@ -283,6 +304,8 @@ func _host_step(dt: float) -> void:
 	var rock_check := Callable(self, "_rock_blocked")
 
 	var active_slots := 0
+	var alive_worms := 0
+	var dir_spd := DirectorRules.worm_speed_mult(int(_director.get("tier", 0)))
 	for i in worms.size():
 		var w := worms[i]
 		if not bool(w.get("slot_active", false)):
@@ -294,12 +317,13 @@ func _host_step(dt: float) -> void:
 			if corpse <= 0.0:
 				worms[i] = CoopRules.empty_slot()
 			continue
+		alive_worms += 1
 		var idx := CoopRules.select_target(w, hunters)
 		var target_state := {"pos": UNREACHABLE_POS, "speed": 0.0, "boosting": false, "noise_radius": 0.0, "on_rock": false, "decoys": []}
 		if idx >= 0:
 			target_state = hunters[idx]
 			w["target_peer"] = int((hunters[idx] as Dictionary)["peer"])
-		var next_w := WormRules.step_worm(w, target_state, dt, rock_check)
+		var next_w := WormRules.step_worm(w, target_state, dt * dir_spd, rock_check)
 		if bool(next_w.get("just_attacked", false)):
 			next_w["attack_seq"] = int(next_w.get("attack_seq", 0)) + 1
 			var atk := next_w.get("last_attack", {}) as Dictionary
@@ -312,6 +336,7 @@ func _host_step(dt: float) -> void:
 	if _spawn_cd <= 0.0 and not anchors.is_empty() and active_slots < CoopRules.desired_worm_count(_session.roster.size()):
 		_host_spawn_worm(anchors, rock_check)
 
+	_host_step_director(dt, hunters, anchors, rock_check, alive_worms)
 	_host_step_cargo()
 	_sync_host_cargo_view()
 
@@ -410,6 +435,7 @@ func _host_damage_worm(worm_id: String, amount: float, shooter: int) -> void:
 func _host_credit_kill(shooter: int, worm: Dictionary) -> void:
 	_ensure_hunter(shooter)
 	_kills[shooter] = int(_kills.get(shooter, 0)) + 1
+	_host_kills_delta += 1
 	var wp := worm.get("pos", Vector3.ZERO) as Vector3
 	var item := CargoRules.loot_for_worm(String(worm.get("variant", "")), Vector2(wp.x, wp.z), bool(worm.get("elite", false)))
 	var add_res := CargoRules.add_loot(_holds.get(shooter, CargoRules.make_hold()) as Dictionary, item)
@@ -502,7 +528,67 @@ func _make_snapshot() -> Dictionary:
 	for pid: int in _session.roster:
 		var c := _peer_cargo.get(pid, {}) as Dictionary
 		hs.append([pid, float(c.get("weight_kg", 0.0)), int(c.get("value", 0)), int(c.get("credits", 0))])
-	return {"w": ws, "p": ps, "d": ds, "h": hs}
+	return {"w": ws, "p": ps, "d": ds, "h": hs, "t": [_heat, _heat_tier, _heat_hunter]}
+
+
+func _host_step_director(
+	dt: float,
+	hunters: Array[Dictionary],
+	anchors: Array[Vector2],
+	rock_check: Callable,
+	alive_worms: int
+) -> void:
+	var max_noise := 0.0
+	for h in hunters:
+		if bool(h.get("alive", true)):
+			max_noise = maxf(max_noise, float(h.get("noise_radius", 0.0)))
+	var d_res := DirectorRules.step_heat(
+		_director,
+		max_noise,
+		dt,
+		_host_kills_delta,
+		alive_worms,
+		maxi(1, _session.roster.size())
+	)
+	_director = d_res["state"] as Dictionary
+	_host_kills_delta = 0
+	_heat = float(d_res.get("heat", 0.0))
+	_heat_tier = int(d_res.get("tier", 0))
+	_heat_hunter = bool(d_res.get("hunter_active", false))
+
+	var req := String(d_res.get("spawn_request", DirectorRules.SPAWN_NONE))
+	if req == DirectorRules.SPAWN_NONE or anchors.is_empty():
+		return
+
+	var target_peer := DirectorRules.loudest_hunter_peer(hunters)
+	var slot := -1
+	for i in worms.size():
+		if not bool(worms[i].get("slot_active", false)):
+			slot = i
+			break
+	if slot >= 0:
+		var pick := CoopRules.pick_spawn_xz(_rng, anchors, rock_check)
+		if bool(pick["ok"]):
+			var xz := pick["xz"] as Vector2
+			_worm_seq += 1
+			var base_w := CoopRules.make_worm(_worm_seq, Vector3(xz.x, _track.sample_height(xz.x, xz.y), xz.y))
+			worms[slot] = DirectorRules.apply_director_to_worm(base_w, req, target_peer)
+			_visuals[slot].reset()
+	else:
+		# When all shared slots are busy (e.g. 4-player lobby), escalate an active regular worm in place.
+		for i in worms.size():
+			var cur := worms[i]
+			if bool(cur.get("slot_active", false)) and not _worm_dead(cur) and not bool(cur.get("hunter", false)):
+				worms[i] = DirectorRules.apply_director_to_worm(cur, req, target_peer)
+				break
+
+	if req == DirectorRules.SPAWN_HUNTER:
+		var t_name := _session.player_name(target_peer) if target_peer > 0 else "самый громкий"
+		_rpc_event.rpc("ЖАРА %d%%: вышел ОХОТНИК на сигнал %s!" % [roundi(_heat), t_name])
+	elif req == DirectorRules.SPAWN_ELITE:
+		_rpc_event.rpc("ЖАРА %d%%: обнаружен элитный грабоид!" % roundi(_heat))
+	else:
+		_rpc_event.rpc("ЖАРА %d%%: стая усиливается!" % roundi(_heat))
 
 
 static func _worm_dead(w: Dictionary) -> bool:
@@ -770,6 +856,11 @@ func _rpc_snapshot(data: Dictionary) -> void:
 				"value": int(h_row[2]),
 				"credits": int(h_row[3]),
 			}
+	var t_row := data.get("t", []) as Array
+	if t_row.size() >= 3:
+		_heat = float(t_row[0])
+		_heat_tier = int(t_row[1])
+		_heat_hunter = bool(t_row[2])
 	_apply_local_life(_scoreboard.get(_session.local_peer_id(), {}) as Dictionary)
 
 

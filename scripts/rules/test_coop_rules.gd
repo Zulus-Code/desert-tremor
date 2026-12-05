@@ -187,6 +187,15 @@ func _test_worm_packing_roundtrip() -> void:
 	var bytes := var_to_bytes([packed, packed, packed, packed, packed, packed])
 	_check(bytes.size() < 1000, "six packed worms fit well inside one UDP packet (%d bytes)" % bytes.size())
 
+	var hw := DirectorRules.apply_director_to_worm(w, DirectorRules.SPAWN_HUNTER, 7)
+	var h_back := CoopRules.unpack_worm(CoopRules.pack_worm(hw))
+	_check(bool(h_back.get("hunter", false)) and bool(h_back.get("elite", false)), "hunter and elite tier flags survive worm packing")
+	var far_loud := [
+		_hunter(1, Vector3(8.0, 0.0, 0.0), 10.0),
+		_hunter(7, Vector3(90.0, 0.0, 0.0), 75.0),
+	]
+	_check(CoopRules.select_target(hw, far_loud) == 1, "hunter worm chases loudest buggy across long range")
+
 
 func _test_address_parsing() -> void:
 	var plain := CoopRules.parse_address("100.64.0.7")

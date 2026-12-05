@@ -40,6 +40,9 @@ var _noise_fill: StyleBoxFlat
 var _cargo_val_lbl: Label
 var _cargo_bar: ProgressBar
 var _cargo_fill: StyleBoxFlat
+var _heat_val_lbl: Label
+var _heat_bar: ProgressBar
+var _heat_fill: StyleBoxFlat
 var _boost_slot_panel: PanelContainer
 var _boost_slot_style: StyleBoxFlat
 var _boost_slot_lbl: Label
@@ -480,10 +483,13 @@ class _RadarWidget extends Control:
 	var pulse_time := 0.0
 	var upgrade_enabled := false
 	var jam_level := 0.0
+	var heat := 0.0
+	var heat_tier := 0
+	var heat_hunter := false
 
 	func _draw() -> void:
-		var radius := minf(size.x, size.y) * 0.5 - 14.0
-		var center := size * 0.5
+		var radius := minf(size.x, size.y - 20.0) * 0.5 - 15.0
+		var center := Vector2(size.x * 0.5, (size.y - 20.0) * 0.5 + 1.0)
 		var jammed := jam_level > 0.01
 		_draw_casing(center, radius, jammed)
 		_draw_sonar_sweep(center, radius, jammed)
@@ -528,6 +534,18 @@ class _RadarWidget extends Control:
 			if not jammed:
 				var ssz := font.get_string_size(scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
 				draw_string(font, Vector2(center.x - ssz.x * 0.5, 13.0), scale_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, badge_col)
+			var h_col := DirectorRules.tier_color(heat_tier)
+			var h_ratio := DirectorRules.heat_ratio(heat)
+			if h_ratio > 0.01:
+				var arc_col := Color(h_col.r, h_col.g, h_col.b, 0.92 if not heat_hunter else (0.65 + 0.35 * sin(pulse_time * 9.0)))
+				draw_arc(center, outer_r + 3.0, -PI * 0.5, -PI * 0.5 + TAU * h_ratio, 40, arc_col, 2.4)
+			var h_txt := "ЖАРА %d%% · %s" % [roundi(heat), DirectorRules.tier_label(heat_tier)]
+			var hsz := font.get_string_size(h_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+			var pill_w := hsz.x + 14.0
+			var pill_rect := Rect2(center.x - pill_w * 0.5, size.y - 17.0, pill_w, 16.0)
+			draw_rect(pill_rect, Color(0.05, 0.07, 0.08, 0.92))
+			draw_rect(pill_rect, Color(h_col.r, h_col.g, h_col.b, 0.72), false, 1.0)
+			draw_string(font, Vector2(center.x - hsz.x * 0.5, size.y - 5.0), h_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, h_col)
 
 	func _draw_sonar_sweep(center: Vector2, radius: float, jammed: bool) -> void:
 		var sweep_ang := fmod(pulse_time * 1.45, TAU)
@@ -621,6 +639,11 @@ class _RadarWidget extends Control:
 				dot_r *= pulse
 				if phase == WormRules.PHASE_ATTACK or phase == WormRules.PHASE_VULNERABLE:
 					draw_arc(dot_pos, dot_r + 3.6, 0.0, TAU, 20, Color(1.0, 0.26, 0.14, 0.82), 1.6)
+			if bool(ping.get("hunter", false)):
+				var h_pulse := 1.0 + 0.25 * sin(pulse_time * 10.0)
+				draw_arc(dot_pos, (dot_r + 5.2) * h_pulse, 0.0, TAU, 20, Color(1.0, 0.18, 0.14, 0.96), 2.0)
+			elif bool(ping.get("elite", false)):
+				draw_arc(dot_pos, dot_r + 3.8, 0.0, TAU, 18, Color(1.0, 0.80, 0.22, 0.88), 1.5)
 			if upgrade_enabled and not jammed and ping.has("heading"):
 				var h_rad := deg_to_rad(float(ping["heading"]))
 				var h_dir := Vector2(sin(h_rad), -cos(h_rad))
@@ -830,14 +853,14 @@ func _build_ui() -> void:
 
 	_radar = _RadarWidget.new()
 	_radar.name = "SeismicRadar"
-	_radar.custom_minimum_size = Vector2(204.0, 204.0)
-	_radar.size = Vector2(204.0, 204.0)
+	_radar.custom_minimum_size = Vector2(204.0, 224.0)
+	_radar.size = Vector2(204.0, 224.0)
 	_radar.anchor_left = 1.0
 	_radar.anchor_top = 1.0
 	_radar.anchor_right = 1.0
 	_radar.anchor_bottom = 1.0
 	_radar.offset_left = -220.0
-	_radar.offset_top = -220.0
+	_radar.offset_top = -240.0
 	_radar.offset_right = -16.0
 	_radar.offset_bottom = -16.0
 	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -950,6 +973,14 @@ func _build_buggy_cluster(base_style: StyleBoxFlat) -> void:
 	_cargo_val_lbl.text = "0/120 кг · шум +0%"
 	_cargo_bar.value = 0.0
 	col.add_child(cargo_row["root"] as Control)
+
+	var heat_row := _make_gauge_row("HeatGauge", "ЖАРА ЗОНЫ", 6.0)
+	_heat_val_lbl = heat_row["val"] as Label
+	_heat_bar = heat_row["bar"] as ProgressBar
+	_heat_fill = heat_row["fill"] as StyleBoxFlat
+	_heat_val_lbl.text = "0% · НОРМА"
+	_heat_bar.value = 0.0
+	col.add_child(heat_row["root"] as Control)
 
 	var slots_row := HBoxContainer.new()
 	slots_row.name = "ModuleSlotsRow"
@@ -1067,7 +1098,8 @@ func set_radar(
 	jam_level: float = 0.0,
 	noise_m: float = 0.0,
 	on_rock: bool = false,
-	decoy_pings: Array = []
+	decoy_pings: Array = [],
+	heat_info: Dictionary = {}
 ) -> void:
 	if _radar == null:
 		return
@@ -1079,6 +1111,9 @@ func set_radar(
 	_radar.noise_m = maxf(noise_m, 0.0)
 	_radar.on_rock = on_rock
 	_radar.jam_level = clampf(jam_level, 0.0, 1.0)
+	_radar.heat = float(heat_info.get("heat", 0.0))
+	_radar.heat_tier = int(heat_info.get("heat_tier", 0))
+	_radar.heat_hunter = bool(heat_info.get("heat_hunter", false))
 	_radar.queue_redraw()
 
 
@@ -1673,6 +1708,7 @@ func set_combat_status(
 	if _noise_fill != null:
 		_noise_fill.bg_color = Color(n_col.r, n_col.g, n_col.b, 0.95)
 	_update_cargo_gauge(extra)
+	_update_heat_gauge(extra)
 
 	var decoy_cd := float(extra.get("decoy_cooldown", 0.0))
 	var decoy_max_cd := float(extra.get("decoy_max_cooldown", WormRules.DECOY_COOLDOWN))
@@ -1772,6 +1808,22 @@ func _update_cargo_gauge(extra: Dictionary) -> void:
 		_cargo_bar.value = clampf(w_kg / cap_kg, 0.0, 1.0)
 	if _cargo_fill != null:
 		_cargo_fill.bg_color = Color(col.r, col.g, col.b, 0.95)
+
+
+func _update_heat_gauge(extra: Dictionary) -> void:
+	if _heat_val_lbl == null:
+		return
+	var h := float(extra.get("heat", 0.0))
+	var tier := int(extra.get("heat_tier", 0))
+	var hunter := bool(extra.get("heat_hunter", false))
+	var s := DirectorRules.hud_summary(h, tier, hunter)
+	var col := s["color"] as Color
+	_heat_val_lbl.text = String(s["text"])
+	_heat_val_lbl.add_theme_color_override("font_color", col)
+	if _heat_bar != null:
+		_heat_bar.value = float(s["ratio"])
+	if _heat_fill != null:
+		_heat_fill.bg_color = Color(col.r, col.g, col.b, 0.95)
 
 
 func _update_dialog_panel(

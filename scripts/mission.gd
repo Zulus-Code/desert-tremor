@@ -212,6 +212,8 @@ var _cargo_pickup_seq := 0
 var _dropped_worm_ids: Dictionary = {}
 var _cargo_toast := ""
 var _cargo_toast_t := 0.0
+var _director: Dictionary = DirectorRules.make_state()
+var _director_kills := 0
 
 
 func start_world_campaign(
@@ -227,6 +229,8 @@ func start_world_campaign(
 	active = false
 	completed = false
 	failed = false
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	ensure_zone_built(1, campaign)
 	_hide_all_worms()
 	if announce_dispatch:
@@ -242,6 +246,8 @@ func start_debug_mission(
 	cleanup()
 	_init_shared_roots(track, world_parent)
 	player_hp = _max_hp(campaign)
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	for zno in range(1, mission_no + 1):
 		ensure_zone_built(zno, campaign)
 		if zno < mission_no:
@@ -320,6 +326,9 @@ func start_contract_transit(
 	_contract_station_hp = StationRules.STATION_HP
 	_contract_too_loud = false
 	_contract_notice_toast = ""
+	var c_rules := contract.get("rules", {}) as Dictionary
+	_director = DirectorRules.reset_for_contract(c_rules, 1, maxi(1, int(c_rules.get("worm_count", 3))))
+	_director_kills = 0
 	var ztitle := String(contract.get("zone_title", ""))
 	var atitle := String(contract.get("archetype_title", "Контракт"))
 	var reward := int(contract.get("reward", 0))
@@ -371,6 +380,8 @@ func _activate_contract(campaign: CampaignRules) -> void:
 		float(rules.get("worm_hp_mult", 1.0)),
 		int(rules.get("elite_count", 0))
 	)
+	_director = DirectorRules.reset_for_contract(rules, 1, maxi(1, wlist.size()))
+	_director_kills = 0
 	_spawn_worm_batch(wlist)
 	var b_ring := _contract_bomb_ring()
 	if b_ring != null:
@@ -401,6 +412,8 @@ func restart_active_zone(campaign: CampaignRules) -> void:
 	_clear_contract_zone()
 	_contract_notice_toast = ""
 	_dropped_worm_ids.clear()
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	if failed and campaign != null:
 		_clear_cargo_pickups()
 	active = campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE
@@ -622,6 +635,8 @@ func cleanup() -> void:
 	_clear_cargo_pickups()
 	_cargo_toast = ""
 	_cargo_toast_t = 0.0
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 
 	for container: Node3D in [_zones_container, _worms_root, _hub_root]:
 		if container != null and is_instance_valid(container):
@@ -718,8 +733,9 @@ func update(
 	_snapshot_worm_positions()
 
 	var cleanup_combat := not _outro_active and campaign != null and campaign.mode == CampaignRules.MODE_CLEANUP
+	var heat_spd_mult := DirectorRules.worm_speed_mult(int(_director.get("tier", 0))) if (active or cleanup_combat) else 1.0
 	if active and is_contract and not failed:
-		var spd_mult := float(c_rules.get("worm_speed_mult", 1.0))
+		var spd_mult := float(c_rules.get("worm_speed_mult", 1.0)) * heat_spd_mult
 		just_hit = _step_contract_worms(delta * spd_mult, buggy_pos, speed, boosting, noise, c_rules, input, campaign)
 		if not _acid_spits.is_empty() or not _acid_pools.is_empty():
 			if _step_m4_acid(delta, buggy_pos, input, campaign):
@@ -730,17 +746,19 @@ func update(
 		elif _mission_no == 3:
 			just_hit = _step_mission3(delta, buggy_pos, input, campaign)
 		else:
-			just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
+			just_hit = _step_standard_worms(delta * heat_spd_mult, buggy_pos, speed, boosting, noise, input, campaign)
 		if _mission_no == 4 or _mission_no == 6 or not _acid_spits.is_empty() or not _acid_pools.is_empty():
 			if _step_m4_acid(delta, buggy_pos, input, campaign):
 				just_hit = true
 	elif cleanup_combat and not failed:
-		just_hit = _step_standard_worms(delta, buggy_pos, speed, boosting, noise, input, campaign)
+		just_hit = _step_standard_worms(delta * heat_spd_mult, buggy_pos, speed, boosting, noise, input, campaign)
 		if _step_m4_acid(delta, buggy_pos, input, campaign):
 			just_hit = true
 
 	_update_worm_headings()
 	_poll_solo_worm_kills()
+	if (active or cleanup_combat) and not failed and not _outro_active and not completed:
+		_step_solo_director(delta, noise, buggy_pos, is_contract, c_rules)
 	_step_cargo_pickups(delta, buggy_pos, input, campaign)
 	_sync_worm_visuals(delta, buggy_pos, bump_positions)
 	_sync_m4_acid_fx()
@@ -898,6 +916,10 @@ func update(
 		"cargo_noise_mult": float(fx["noise_mult"]),
 		"cargo_toast": _cargo_toast,
 		"cargo_pickups": _pickup_positions_payload(),
+		"heat": float(_director.get("heat", 0.0)),
+		"heat_tier": int(_director.get("tier", 0)),
+		"heat_hunter": bool(_director.get("hunter_active", false)),
+		"heat_label": DirectorRules.tier_label(int(_director.get("tier", 0))),
 		"context_prompt": _context_prompt_code(buggy_pos, speed, bomb_st, campaign),
 	}
 
@@ -1161,6 +1183,8 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_clear_sand_trails()
 	_m5_turret_targets.clear()
 	_dropped_worm_ids.clear()
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	if not is_retry:
 		_radio_queue.clear()
 
@@ -1280,6 +1304,8 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	active = false
 	_hide_all_worms()
 	worms.clear()
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	_acid_spits.clear()
 	_acid_pools.clear()
 	_decoys.clear()
@@ -2581,6 +2607,8 @@ func _finish_contract_objective(campaign: CampaignRules, input: InputController)
 	active = false
 	_hide_all_worms()
 	worms.clear()
+	_director = DirectorRules.reset_for_contract({}, 1, 3)
+	_director_kills = 0
 	var res := campaign.complete_contract_objective()
 	var reward := int(res.get("reward", 0))
 	_queue_radio_entry("rhonda", "Цель контракта выполнена! Возвращайся в Гараж PSS за наградой (%d кр.)." % reward, RADIO_LINE_DURATION)
@@ -4214,6 +4242,7 @@ func _poll_solo_worm_kills() -> void:
 			_dropped_worm_ids.erase(wid)
 		elif not _dropped_worm_ids.has(wid):
 			_dropped_worm_ids[wid] = true
+			_director_kills += 1
 			var wp := w.get("pos", Vector3.ZERO) as Vector3
 			var origin := Vector2(wp.x, wp.z)
 			var is_elite := bool(w.get("elite", false)) or String(w.get("variant", "")) == WormRules.VARIANT_BOSS
@@ -4328,3 +4357,61 @@ func _pickup_positions_payload() -> Array[Dictionary]:
 			"item": p.get("item", {}),
 		})
 	return out
+
+
+func _step_solo_director(
+	delta: float,
+	noise: float,
+	buggy_pos: Vector3,
+	is_contract: bool,
+	c_rules: Dictionary
+) -> void:
+	var alive_n := _count_alive_worms()
+	var res := DirectorRules.step_heat(_director, noise, delta, _director_kills, alive_n, 1)
+	_director = res["state"] as Dictionary
+	_director_kills = 0
+	var req := String(res.get("spawn_request", DirectorRules.SPAWN_NONE))
+	if req == DirectorRules.SPAWN_NONE:
+		return
+	if not is_contract and _mission_no == 6 and _m6_stage == BossRules.STAGE_BOSS:
+		return
+	_spawn_director_reinforcement(req, buggy_pos, c_rules)
+
+
+func _spawn_director_reinforcement(kind: String, buggy_pos: Vector3, c_rules: Dictionary) -> void:
+	var n_seq := worms.size()
+	var spawned_count := int(_director.get("reinforcements_spawned", 1))
+	var max_ext := WorldRules.WORLD_HALF_EXTENT - 40.0
+	var ang := float(spawned_count) * 1.9 + _elapsed
+	var sp_xz := Vector2(buggy_pos.x + cos(ang) * 40.0, buggy_pos.z + sin(ang) * 40.0)
+	sp_xz = Vector2(clampf(sp_xz.x, -max_ext, max_ext), clampf(sp_xz.y, -max_ext, max_ext))
+	if _mission_no == 4 and _is_worm_rock_blocked(sp_xz.x, sp_xz.y):
+		sp_xz = Vector2(clampf(buggy_pos.x, -max_ext, max_ext), clampf(buggy_pos.z + 36.0, -max_ext, max_ext))
+	var use_spitter := (kind == DirectorRules.SPAWN_ELITE or kind == DirectorRules.SPAWN_HUNTER) and (spawned_count % 2 == 1)
+	var variant := WormRules.VARIANT_SPITTER if use_spitter else WormRules.VARIANT_NORMAL
+	var wid := "dir_w_%d_%d" % [spawned_count, n_seq]
+	var w := _make_patrol_worm_dict(wid, "Грабоид", variant, sp_xz, 0.4)
+	w = DirectorRules.apply_director_to_worm(w, kind, 1)
+	var hp_mult := maxf(float(c_rules.get("worm_hp_mult", 1.0)), 1.0)
+	if hp_mult > 1.01:
+		w["hp"] = float(w["hp"]) * hp_mult
+		w["max_hp"] = float(w["max_hp"]) * hp_mult
+	worms.append(w)
+	_ensure_visual_pool(worms.size())
+	var idx := worms.size() - 1
+	if idx >= 0 and idx < _visuals.size():
+		_visuals[idx].visible = true
+		_visuals[idx].set_variant(variant)
+		_visuals[idx].reset()
+		_visuals[idx].update(w, 0.0)
+	var heat_pct := roundi(float(_director.get("heat", 0.0)))
+	if kind == DirectorRules.SPAWN_HUNTER:
+		_cargo_toast = "ЖАРА %d%%: вышел ОХОТНИК!" % heat_pct
+		_cargo_toast_t = 3.8
+		_queue_radio_entry("rhonda", "Внимание, Барсук! Зона раскалена — на твой шум вышел Охотник!", 4.2)
+	elif kind == DirectorRules.SPAWN_ELITE:
+		_cargo_toast = "ЖАРА %d%%: элитный червь!" % heat_pct
+		_cargo_toast_t = 3.2
+	else:
+		_cargo_toast = "ЖАРА %d%%: подкрепление стаи!" % heat_pct
+		_cargo_toast_t = 2.8

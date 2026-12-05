@@ -701,7 +701,8 @@ func _process(delta: float) -> void:
 				float(mission_info.get("radar_jam", 0.0)),
 				float(mission_info.get("noise_radius", 0.0)),
 				on_rock,
-				mission_info.get("decoy_pings", []) as Array
+				mission_info.get("decoy_pings", []) as Array,
+				mission_info
 			)
 			hud.set_compass_and_map(
 				mission_info.get("nav_markers", []) as Array,
@@ -797,7 +798,7 @@ func _step_net(dt: float) -> Dictionary:
 
 
 func _push_net_hud(info: Dictionary, on_rock: bool = false) -> void:
-	hud.set_radar(info["pings"] as Array, float(info["max_range"]), {}, 0.0, float(info.get("noise_radius", 0.0)), on_rock)
+	hud.set_radar(info["pings"] as Array, float(info["max_range"]), {}, 0.0, float(info.get("noise_radius", 0.0)), on_rock, [], info)
 	hud.set_compass_and_map(
 		info["nav_markers"] as Array,
 		float(info["player_heading_deg"]),

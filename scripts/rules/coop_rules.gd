@@ -50,9 +50,12 @@ static func select_target(worm: Dictionary, players: Array) -> int:
 	if prev_idx >= 0 and STICKY_PHASES.has(phase):
 		return prev_idx
 
+	var is_hunter := bool(worm.get("hunter", false))
 	var worm_pos := worm.get("pos", Vector3.ZERO) as Vector3
 	var best_idx := -1
 	var best_score := -1.0
+	var loudest_idx := -1
+	var loudest_noise := -1.0
 	var nearest_idx := -1
 	var nearest_d := INF
 	for i in players.size():
@@ -61,12 +64,17 @@ static func select_target(worm: Dictionary, players: Array) -> int:
 			continue
 		var d := _xz_distance(worm_pos, p.get("pos", Vector3.ZERO) as Vector3)
 		var noise := float(p.get("noise_radius", 0.0))
+		if noise > loudest_noise:
+			loudest_noise = noise
+			loudest_idx = i
 		if d <= noise and noise - d > best_score:
 			best_score = noise - d
 			best_idx = i
 		if d < nearest_d:
 			nearest_d = d
 			nearest_idx = i
+	if is_hunter and loudest_idx >= 0:
+		return loudest_idx
 	if best_idx >= 0:
 		return best_idx
 	if prev_idx >= 0:
@@ -196,6 +204,7 @@ static func worm_id(seq: int) -> String:
 static func pack_worm(worm: Dictionary) -> Array:
 	if not bool(worm.get("slot_active", false)):
 		return []
+	var tier_code := 2 if bool(worm.get("hunter", false)) else (1 if bool(worm.get("elite", false)) else 0)
 	return [
 		int(worm.get("seq", 0)),
 		worm.get("pos", Vector3.ZERO) as Vector3,
@@ -207,6 +216,7 @@ static func pack_worm(worm: Dictionary) -> Array:
 		int(worm.get("target_peer", 0)),
 		int(worm.get("attack_seq", 0)),
 		maxi(ATTACK_KINDS.find(String(worm.get("attack_kind", "bite"))), 0),
+		tier_code,
 	]
 
 
@@ -222,6 +232,14 @@ static func unpack_worm(packed: Array) -> Dictionary:
 	w["target_peer"] = int(packed[7])
 	w["attack_seq"] = int(packed[8])
 	w["attack_kind"] = ATTACK_KINDS[clampi(int(packed[9]), 0, ATTACK_KINDS.size() - 1)]
+	var t_code := int(packed[10]) if packed.size() >= 11 else 0
+	if t_code >= 2:
+		w["hunter"] = true
+		w["elite"] = true
+		w["label"] = "Охотник сектора"
+	elif t_code == 1:
+		w["elite"] = true
+		w["label"] = "Элитный грабоид"
 	return w
 
 
