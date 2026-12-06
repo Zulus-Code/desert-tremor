@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_named_zones_and_roads()
 	_test_zone_table_and_sun_arc()
 	_test_atmosphere_smoothing_and_bearing()
+	_test_zonal_terrain_and_biomes()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -163,3 +164,55 @@ func _test_atmosphere_smoothing_and_bearing() -> void:
 	_check(not WorldRules.rings_overlap_xz(WorldRules.ZONE_MINE_XZ, 4.0, WorldRules.M5_ARCHIVE_XZ, 4.4), "M5 archive inspect ring stays clear of central generator")
 	_check(not WorldRules.rings_overlap_xz(WorldRules.ZONE_NESTS_XZ, 6.0, WorldRules.M6_LAB_XZ, 4.6), "M6 mobile lab inspect ring stays clear of thermobaric bomb ring")
 	_check(not WorldRules.is_point_on_rock_shelf(WorldRules.M4_RECON_XZ.x, WorldRules.M4_RECON_XZ.y, 0.5), "M4 recon station stays clear of rock shelf driving lane")
+
+
+func _test_zonal_terrain_and_biomes() -> void:
+	# M1 Ranch pasture flat and open
+	_check(WorldRules.ranch_pasture_intensity(6.0, -514.0) > 0.9, "M1 pasture mask peaks in corral basin")
+	_check(absf(WorldRules.terrain_height_at(6.0, -514.0)) < 0.35, "M1 ranch pasture terrain stays flat")
+	_check(WorldRules.terrain_zone_rockiness(6.0, -514.0) < 0.1, "M1 ranch pasture stays soft earth")
+
+	# M2 Red Mesa & recessed approach amphitheater
+	var into := (WorldRules.ZONE_CANYON_EAST_XZ - WorldRules.M2_APPROACH_XZ).normalized()
+	var mesa_back := WorldRules.ZONE_CANYON_EAST_XZ + into * 32.0
+	_check(WorldRules.east_mesa_rock_mask(mesa_back.x, mesa_back.y) > 0.85, "M2 back mesa masks rock cliff behind cave")
+	_check(WorldRules.terrain_height_at(mesa_back.x, mesa_back.y) > 12.0, "M2 Red Mesa rises behind cave vault")
+	_check(WorldRules.terrain_height_at(WorldRules.M2_APPROACH_XZ.x, WorldRules.M2_APPROACH_XZ.y) < 0.5, "M2 canyon approach stays drivable low level")
+
+	# M3 Flat Alkali Salt Flats
+	_check(absf(WorldRules.terrain_height_at(WorldRules.ZONE_SALT_FLATS_XZ.x, WorldRules.ZONE_SALT_FLATS_XZ.y) + 0.35) < 0.15, "M3 Salt Flats lakebed stays level near -0.35m")
+
+	# M4 SW Canyon extended gorge, diggable floor, rocky rims, clear northern road pass
+	_check(WorldRules.terrain_height_at(WorldRules.M4_BOMB_A_XZ.x, WorldRules.M4_BOMB_A_XZ.y) < -1.8, "M4 bomb A sits on sunken canyon gorge floor")
+	_check(WorldRules.terrain_height_at(-1035.0, 696.0) < -2.0, "M4 canyon gorge extends southwest past arena")
+	_check(not WorldRules.is_rock_blocked_for_worm(WorldRules.M4_BOMB_B_XZ.x, WorldRules.M4_BOMB_B_XZ.y), "M4 canyon gorge floor stays diggable around bomb B")
+	_check(WorldRules.terrain_height_at(-760.0, 610.0) > 10.0 and WorldRules.is_rock_blocked_for_worm(-760.0, 610.0), "M4 east corridor north canyon wall towers above road")
+	_check(WorldRules.terrain_height_at(-955.0, 710.0) > 10.0 and WorldRules.is_rock_blocked_for_worm(-955.0, 710.0), "M4 southwest gorge rim rises into rocky canyon cliff")
+	_check(WorldRules.sw_canyon_wall_rock_mask(-865.0, 595.0) < 0.15 and absf(WorldRules.terrain_height_at(-865.0, 595.0)) < 3.0, "M4 north pass stays clear of canyon walls for valley_ring and sand_shortcut")
+	_check(WorldRules.sw_canyon_wall_rock_mask(-955.0, 580.0) < 0.05 and absf(WorldRules.terrain_height_at(-955.0, 580.0)) < 3.0, "rock_detour north bypass stays outside canyon rim walls and elevation")
+
+	# M5 GeoTec Mine plateau, north cliff wall, & mountain flanks on quiet tunnel
+	_check(WorldRules.terrain_height_at(WorldRules.ZONE_MINE_XZ.x, WorldRules.ZONE_MINE_XZ.y) < 1.0, "M5 mine courtyard remains level pad")
+	_check(WorldRules.terrain_height_at(-760.0, -812.0) > 8.0 and WorldRules.is_rock_blocked_for_worm(-760.0, -812.0), "M5 rocky cliff rises directly behind mine portal")
+	var tun_mid := (WorldRules.MINE_TUNNEL_A_XZ + WorldRules.MINE_TUNNEL_B_XZ) * 0.5
+	_check(absf(WorldRules.terrain_height_at(tun_mid.x, tun_mid.y)) < 3.0, "quiet tunnel center stays flat low roadway")
+	_check(WorldRules.terrain_height_at(tun_mid.x, tun_mid.y + 26.0) > 10.0 and WorldRules.terrain_height_at(tun_mid.x, tun_mid.y - 26.0) > 10.0, "mountain flanks frame quiet tunnel on both sides")
+
+	# M6 Terraced Western Quarry & East Ramp
+	_check(WorldRules.terrain_height_at(WorldRules.ZONE_NESTS_XZ.x, WorldRules.ZONE_NESTS_XZ.y) < -3.8, "M6 quarry bowl is recessed below surrounding desert")
+	var quarry_west := WorldRules.ZONE_NESTS_XZ + Vector2(-56.0, 0.0)
+	_check(WorldRules.terrain_height_at(quarry_west.x, quarry_west.y) > 1.5 and WorldRules.is_rock_blocked_for_worm(quarry_west.x, quarry_west.y), "M6 west quarry rim rises above bowl")
+	var quarry_east := WorldRules.ZONE_NESTS_XZ + Vector2(60.0, 0.0)
+	_check(WorldRules.terrain_height_at(quarry_east.x, quarry_east.y) > -2.5 and not WorldRules.is_rock_blocked_for_worm(quarry_east.x, quarry_east.y), "M6 east entry ramp stays clear for shortcut approach")
+
+	# Distinct biome surface tints
+	var base_sand := Color(0.84, 0.72, 0.51)
+	var salt_col := Color(0.89, 0.87, 0.82)
+	var r_lo := Color(0.67, 0.44, 0.27)
+	var r_hi := Color(0.49, 0.28, 0.17)
+	var desert_c := WorldRules.terrain_biome_tint(400.0, 400.0, base_sand, salt_col, r_lo, 0.0, false)
+	var ranch_c := WorldRules.terrain_biome_tint(6.0, -514.0, base_sand, salt_col, r_lo, 0.0, false)
+	var mesa_rock := WorldRules.terrain_rock_strata_color(WorldRules.ZONE_CANYON_EAST_XZ.x, WorldRules.ZONE_CANYON_EAST_XZ.y, r_lo, r_hi, false)
+	var slate_rock := WorldRules.terrain_rock_strata_color(WorldRules.ZONE_MINE_XZ.x, WorldRules.ZONE_MINE_XZ.y, r_lo, r_hi, false)
+	_check(absf(desert_c.r - ranch_c.r) + absf(desert_c.g - ranch_c.g) > 0.20, "ranch pasture tints visibly greener/darker than open sand")
+	_check(mesa_rock.r > slate_rock.r + 0.15, "east canyon sandstone is distinctly redder than NW mine slate")

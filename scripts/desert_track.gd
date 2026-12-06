@@ -121,11 +121,11 @@ func get_world_map_backdrop(tex_size: int = 256) -> Dictionary:
 			var u := (float(px) + 0.5) / float(sz)
 			var wx := lerpf(-HALF_WORLD, HALF_WORLD, u)
 			var rock := WorldRules.terrain_zone_rockiness(wx, wz)
-			var salt := WorldRules.salt_flats_intensity(wx, wz)
 			var h := sample_height(wx, wz)
 			var shade := clampf(0.88 + h * 0.045, 0.65, 1.32)
 			var contour := 0.05 if absf(fposmod(h + 24.0, 2.5) - 1.25) < 0.12 else 0.0
-			var c := sand_col.lerp(salt_col, salt * 0.85).lerp(rock_col, rock) * shade
+			var rock_patch := WorldRules.terrain_rock_strata_color(wx, wz, rock_col * 1.12, rock_col * 0.72, false, 0.34)
+			var c := WorldRules.terrain_biome_tint(wx, wz, sand_col, salt_col, rock_patch, rock, false, 0.34) * shade
 			var rd := _closest_track_raw(wx, wz).x
 			if rd < px_m * 1.1:
 				c = c.lerp(road_col, 1.0 - smoothstep(0.0, px_m * 1.1, rd))
@@ -594,15 +594,7 @@ func _closest_segment_in_cells(
 
 
 func _desert_dune_height(x: float, z: float) -> float:
-	var dune1 := sin(x * 0.055 + z * 0.032) * 1.45
-	var dune2 := cos(z * 0.048 - x * 0.025) * 1.1
-	var ripple := sin(x * 0.19 - z * 0.14) * 0.18
-	if absf(x) < 1400.0 and absf(z) < 1400.0:
-		return dune1 + dune2 + ripple
-	var r2 := x * x + z * z
-	var rim_start := HALF_WORLD - 60.0
-	var rim := smoothstep(rim_start, HALF_WORLD - 5.0, sqrt(r2)) * 5.5 if r2 > rim_start * rim_start else 0.0
-	return dune1 + dune2 + ripple + rim
+	return WorldRules.terrain_height_at(x, z)
 
 
 ## Precomputes a 1024x1024 terrain height grid once at startup so runtime queries never re-eval noise.
@@ -766,16 +758,9 @@ func _terrain_vertex_color(x: float, z: float, d: float, shortcut_d: float, pale
 	var rock_dark_col := palette[6]
 
 	var rockiness := WorldRules.terrain_zone_rockiness(x, z)
-	var salt := WorldRules.salt_flats_intensity(x, z)
-	var ground_base := dune_col
-	if salt > 0.001:
-		ground_base = ground_base.lerp(salt_col, salt * 0.88)
-	var rock_patch := rock_light_col
-	if rockiness > 0.001:
-		var rock_mottle := 0.5 + 0.5 * sin(x * 0.17 + cos(z * 0.13) * 1.4)
-		rock_patch = rock_light_col.lerp(rock_dark_col, rock_mottle * 0.72)
-		var rock_w := rockiness if d >= TRACK_HALF_WIDTH + 4.0 else rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d)
-		ground_base = ground_base.lerp(rock_patch, rock_w)
+	var rock_w := rockiness if d >= TRACK_HALF_WIDTH + 4.0 else rockiness * smoothstep(TRACK_HALF_WIDTH - 1.5, TRACK_HALF_WIDTH + 4.0, d)
+	var rock_patch := WorldRules.terrain_rock_strata_color(x, z, rock_light_col, rock_dark_col, true)
+	var ground_base := WorldRules.terrain_biome_tint(x, z, dune_col, salt_col, rock_patch, rock_w, true)
 	if shortcut_d < 4.8:
 		var trail_w := 1.0 - smoothstep(1.2, 4.8, shortcut_d)
 		ground_base = ground_base.lerp(track_col, trail_w * 0.44)

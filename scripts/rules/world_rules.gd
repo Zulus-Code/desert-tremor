@@ -104,34 +104,38 @@ static func bearing_and_distance(from_xz: Vector2, fwd_xz: Vector2, target_xz: V
 static func terrain_zone_rockiness(x: float, z: float) -> float:
 	var p := Vector2(x, z)
 	var rock := 0.0
-	if x >= 870.0 and x <= 1050.0 and z >= -490.0 and z <= -310.0:
+	if x >= 850.0 and x <= 1130.0 and z >= -555.0 and z <= -290.0:
 		var east_canyon_d := p.distance_to(ZONE_CANYON_EAST_XZ)
 		var east_approach_d := _point_segment_dist(p, M2_APPROACH_XZ, ZONE_CANYON_EAST_XZ)
-		var east_canyon := 1.0 - smoothstep(14.0, 46.0, minf(east_canyon_d * 0.85, east_approach_d))
-		rock = maxf(rock, east_canyon * 0.92)
+		var east_canyon := 1.0 - smoothstep(14.0, 48.0, minf(east_canyon_d * 0.85, east_approach_d))
+		var east_mesa_w := east_mesa_rock_mask(x, z)
+		rock = maxf(rock, maxf(east_canyon * 0.92, east_mesa_w))
 
-	if x >= -825.0 and x <= -695.0 and z >= -825.0 and z <= -695.0:
-		var mine_zone := 1.0 - smoothstep(22.0, 56.0, p.distance_to(ZONE_MINE_XZ))
-		rock = maxf(rock, mine_zone * 0.82)
+	if x >= -855.0 and x <= -665.0 and z >= -885.0 and z <= -685.0:
+		var mine_zone := 1.0 - smoothstep(22.0, 58.0, p.distance_to(ZONE_MINE_XZ))
+		var mine_north_wall := smoothstep(783.0, 815.0, -z) * (1.0 - smoothstep(855.0, 882.0, -z)) * (1.0 - smoothstep(32.0, 72.0, absf(x - ZONE_MINE_XZ.x)))
+		rock = maxf(rock, maxf(mine_zone * 0.82, mine_north_wall * 0.92))
 
-	if x >= -940.0 and x <= -815.0 and z >= 560.0 and z <= 695.0:
+	if x >= -1210.0 and x <= -640.0 and z >= 550.0 and z <= 840.0:
 		var sw_corridor := _point_segment_dist(p, ZONE_CANYON_XZ + Vector2(12.0, 0.0), M4_BLOCKADE_XZ)
 		var sw_basin := p.distance_to(ZONE_CANYON_XZ + Vector2(-6.0, -2.0))
 		var sw_ridge := 1.0 - smoothstep(14.0, 44.0, minf(sw_corridor, sw_basin))
-		rock = maxf(rock, sw_ridge * 0.68)
+		var gorge_wall := sw_canyon_wall_rock_mask(x, z)
+		rock = maxf(rock, maxf(sw_ridge * 0.68, gorge_wall))
 
-	if x >= -1300.0 and x <= -1180.0 and z >= 20.0 and z <= 140.0:
-		var quarry := 1.0 - smoothstep(18.0, 52.0, p.distance_to(ZONE_NESTS_XZ))
-		rock = maxf(rock, quarry * 0.72)
+	if x >= -1365.0 and x <= -1115.0 and z >= -45.0 and z <= 205.0:
+		var quarry := 1.0 - smoothstep(18.0, 54.0, p.distance_to(ZONE_NESTS_XZ))
+		var quarry_rim := quarry_rim_rock_mask(x, z)
+		rock = maxf(rock, maxf(quarry * 0.72, quarry_rim))
 
 	if x >= -1515.0 and x <= -725.0 and z >= -755.0 and z <= 675.0:
 		var rd_d := _rock_detour_dist(p)
 		if rd_d < 26.0:
 			rock = maxf(rock, (1.0 - smoothstep(14.0, 26.0, rd_d)) * 0.92)
 
-	if x >= -990.0 and x <= -510.0 and z >= -670.0 and z <= -610.0:
-		var tunnel_corridor := 1.0 - smoothstep(12.0, 24.0, _point_segment_dist(p, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ))
-		rock = maxf(rock, tunnel_corridor * 0.90)
+	if x >= -995.0 and x <= -505.0 and z >= -705.0 and z <= -575.0:
+		var tunnel_corridor := 1.0 - smoothstep(14.0, 42.0, _point_segment_dist(p, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ))
+		rock = maxf(rock, tunnel_corridor * 0.92)
 
 	if absf(x) >= 1260.0 or absf(z) >= 1260.0:
 		var r2 := x * x + z * z
@@ -158,6 +162,231 @@ static func _rock_detour_dist(p: Vector2) -> float:
 static func salt_flats_intensity(x: float, z: float) -> float:
 	var d := Vector2(x - ZONE_SALT_FLATS_XZ.x, (z - ZONE_SALT_FLATS_XZ.y) * 1.25).length()
 	return 1.0 - smoothstep(160.0, 380.0, d)
+
+
+## Returns normalized pasture grass/loam intensity [0..1] across Farmer Val's ranch.
+static func ranch_pasture_intensity(x: float, z: float) -> float:
+	if x < -115.0 or x > 125.0 or z < -625.0 or z > -405.0:
+		return 0.0
+	var er := Vector2((x - 6.0) / 88.0, (z + 514.0) / 76.0).length()
+	return 1.0 - smoothstep(0.55, 1.0, er)
+
+
+## Returns distance in meters from the S-shaped SW Canyon (M4) gorge floor centerline.
+static func sw_canyon_gorge_dist(x: float, z: float) -> float:
+	var p := Vector2(x, z)
+	var c0 := Vector2(-690.0, 648.0)
+	var c1 := Vector2(-780.0, 644.0)
+	var c2 := ZONE_CANYON_XZ + Vector2(30.0, 0.0)
+	var c3 := ZONE_CANYON_XZ + Vector2(-4.0, 2.0)
+	var c4 := ZONE_CANYON_XZ + Vector2(-75.0, 36.0)
+	var c5 := ZONE_CANYON_XZ + Vector2(-155.0, 56.0)
+	var c6 := ZONE_CANYON_XZ + Vector2(-230.0, 98.0)
+	var alcove_tip := ZONE_CANYON_XZ + Vector2(-2.0, -28.0)
+	var d := minf(_point_segment_dist(p, c0, c1), _point_segment_dist(p, c1, c2))
+	d = minf(d, minf(_point_segment_dist(p, c2, c3), _point_segment_dist(p, c3, c4)))
+	d = minf(d, minf(_point_segment_dist(p, c4, c5), _point_segment_dist(p, c5, c6)))
+	return minf(d, _point_segment_dist(p, c3, alcove_tip))
+
+
+## Rock blocker intensity on flanking SW canyon walls (keeps central gorge floor & passes diggable sand).
+static func sw_canyon_wall_rock_mask(x: float, z: float) -> float:
+	if x < -1210.0 or x > -640.0 or z < 550.0 or z > 840.0:
+		return 0.0
+	var d := sw_canyon_gorge_dist(x, z)
+	var wall_band := smoothstep(21.0, 33.0, d) * (1.0 - smoothstep(48.0, 84.0, d))
+	var east_mouth := smoothstep(655.0, 715.0, -x)
+	var west_mouth := 1.0 - smoothstep(1090.0, 1145.0, -x)
+	var north_pass := (1.0 - smoothstep(26.0, 52.0, absf(x + 870.0))) * smoothstep(-630.0, -604.0, -z)
+	return clampf(wall_band * east_mouth * west_mouth * (1.0 - north_pass) * 0.96, 0.0, 1.0)
+
+
+## Rock intensity along the red sandstone mesa curving behind the M2 cave vault.
+static func east_mesa_rock_mask(x: float, z: float) -> float:
+	if x < 850.0 or x > 1130.0 or z < -555.0 or z > -290.0:
+		return 0.0
+	var p := Vector2(x, z)
+	var into := (ZONE_CANYON_EAST_XZ - M2_APPROACH_XZ).normalized()
+	var perp := Vector2(-into.y, into.x)
+	var rel := p - ZONE_CANYON_EAST_XZ
+	var u := rel.dot(into)
+	var v := absf(rel.dot(perp))
+	var back_wall := smoothstep(6.0, 22.0, u) * (1.0 - smoothstep(48.0, 92.0, u)) * (1.0 - smoothstep(32.0, 72.0, v))
+	var side_wall := smoothstep(-28.0, 0.0, u) * (1.0 - smoothstep(46.0, 88.0, u)) * smoothstep(18.0, 32.0, v) * (1.0 - smoothstep(48.0, 78.0, v))
+	return clampf(maxf(back_wall, side_wall) * 0.96, 0.0, 1.0)
+
+
+## Rock intensity along the western/northern/southern rim of the M6 quarry pit.
+static func quarry_rim_rock_mask(x: float, z: float) -> float:
+	if x < -1365.0 or x > -1115.0 or z < -45.0 or z > 205.0:
+		return 0.0
+	var d := Vector2(x, z).distance_to(ZONE_NESTS_XZ)
+	var rim_band := smoothstep(32.0, 48.0, d) * (1.0 - smoothstep(70.0, 98.0, d))
+	var ramp_open := smoothstep(-10.0, 22.0, x - ZONE_NESTS_XZ.x) * (1.0 - smoothstep(12.0, 28.0, absf(z - ZONE_NESTS_XZ.y)))
+	return clampf(rim_band * (1.0 - ramp_open) * 0.88, 0.0, 1.0)
+
+
+## Pure deterministic terrain elevation across base dunes and distinct valley biome landforms.
+static func terrain_height_at(x: float, z: float) -> float:
+	var dune1 := sin(x * 0.055 + z * 0.032) * 1.45
+	var dune2 := cos(z * 0.048 - x * 0.025) * 1.1
+	var ripple := sin(x * 0.19 - z * 0.14) * 0.18
+	var h := dune1 + dune2 + ripple
+
+	# Perfection town hub plaza
+	if absf(x) < 62.0 and absf(z) < 62.0:
+		var hub_w := 1.0 - smoothstep(28.0, 60.0, sqrt(x * x + z * z))
+		h = lerpf(h, 0.0, hub_w)
+
+	# M1 Ranch: leveled steppe pasture around barn, windmill & crater
+	var pasture_w := ranch_pasture_intensity(x, z)
+	if pasture_w > 0.001:
+		var pasture_h := 0.12 * sin(x * 0.035) + 0.10 * cos(z * 0.042)
+		h = lerpf(h, pasture_h, pasture_w)
+
+	# M2 Red Mesa & Cave Amphitheater
+	if x >= 850.0 and x <= 1130.0 and z >= -555.0 and z <= -290.0:
+		var p := Vector2(x, z)
+		var into := (ZONE_CANYON_EAST_XZ - M2_APPROACH_XZ).normalized()
+		var perp := Vector2(-into.y, into.x)
+		var rel := p - ZONE_CANYON_EAST_XZ
+		var u := rel.dot(into)
+		var v := absf(rel.dot(perp))
+		var pocket_w := (1.0 - smoothstep(12.0, 24.0, v)) * smoothstep(-64.0, -28.0, u) * (1.0 - smoothstep(4.0, 16.0, u))
+		h = lerpf(h, -0.95 + 0.25 * sin(x * 0.11 + z * 0.09), pocket_w)
+		var mesa_w := east_mesa_rock_mask(x, z)
+		if mesa_w > 0.001:
+			var mesa_top := 19.0 + 2.2 * sin(x * 0.07) * cos(z * 0.06)
+			h = maxf(h, lerpf(h, mesa_top, mesa_w))
+
+	# M3 Southern Salt Flats: flat alkali lake pan
+	if x >= -280.0 and x <= 520.0 and z >= 520.0 and z <= 1220.0:
+		var salt_w := salt_flats_intensity(x, z)
+		if salt_w > 0.001:
+			var pan_h := -0.35 + 0.03 * sin(x * 0.08) * cos(z * 0.08)
+			h = lerpf(h, pan_h, smoothstep(0.12, 0.68, salt_w))
+
+	# M4 Extended SW Canyon Gorge (-2.8m floor + 16.5m stratified canyon rims)
+	if x >= -1210.0 and x <= -640.0 and z >= 550.0 and z <= 840.0:
+		var dg := sw_canyon_gorge_dist(x, z)
+		var mouth_w := smoothstep(648.0, 705.0, -x) * (1.0 - smoothstep(1095.0, 1150.0, -x))
+		var floor_w := (1.0 - smoothstep(15.0, 26.0, dg)) * mouth_w
+		h = lerpf(h, -2.8 + 0.14 * ripple, floor_w)
+		var wall_w := sw_canyon_wall_rock_mask(x, z)
+		if wall_w > 0.001:
+			var rim_h := 16.5 + 2.4 * sin(x * 0.08 - z * 0.07)
+			h = maxf(h, lerpf(h, rim_h, wall_w))
+
+	# M5 GeoTec Mine Plateau, North Cliff Wall, & Mountain Ridge Flanking Quiet Tunnel
+	if x >= -1050.0 and x <= -490.0 and z >= -885.0 and z <= -565.0:
+		var pm := Vector2(x, z)
+		var mine_d := pm.distance_to(ZONE_MINE_XZ)
+		var mine_pad_w := 1.0 - smoothstep(26.0, 48.0, mine_d)
+		h = lerpf(h, 0.35, mine_pad_w)
+		var north_wall := smoothstep(783.0, 815.0, -z) * (1.0 - smoothstep(855.0, 882.0, -z)) * (1.0 - smoothstep(32.0, 72.0, absf(x - ZONE_MINE_XZ.x)))
+		h = maxf(h, lerpf(h, 13.5 + 1.4 * sin(x * 0.045), north_wall))
+		if z >= -705.0 and z <= -575.0:
+			var tun_d := _point_segment_dist(pm, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ)
+			var ridge_ends := smoothstep(-945.0, -895.0, x) * (1.0 - smoothstep(-605.0, -555.0, x))
+			var ridge_flanks := smoothstep(9.5, 25.0, tun_d) * (1.0 - smoothstep(36.0, 56.0, tun_d))
+			var ridge_w := ridge_ends * ridge_flanks
+			if ridge_w > 0.001:
+				h = maxf(h, lerpf(h, 12.2 + 1.2 * sin(x * 0.032) * cos(z * 0.045), ridge_w))
+
+	# M6 Terraced Western Quarry Pit + Eastern Entry Ramp
+	if x >= -1365.0 and x <= -1115.0 and z >= -45.0 and z <= 205.0:
+		var dq := Vector2(x, z).distance_to(ZONE_NESTS_XZ)
+		var outer_w := 1.0 - smoothstep(68.0, 108.0, dq)
+		if outer_w > 0.001:
+			var bowl_depth := -4.8 * (1.0 - smoothstep(26.0, 42.0, dq)) - 2.2 * (smoothstep(26.0, 36.0, dq) * (1.0 - smoothstep(46.0, 64.0, dq)))
+			var rim_lift := quarry_rim_rock_mask(x, z) * 5.2
+			var ramp_t := clampf((x - (ZONE_NESTS_XZ.x + 12.0)) / 48.0, 0.0, 1.0)
+			var ramp_w := (1.0 - smoothstep(10.0, 26.0, absf(z - ZONE_NESTS_XZ.y))) * smoothstep(-6.0, 14.0, x - ZONE_NESTS_XZ.x) * (1.0 - smoothstep(48.0, 74.0, x - ZONE_NESTS_XZ.x))
+			var target_q := bowl_depth + rim_lift
+			target_q = lerpf(target_q, lerpf(-4.2, 0.0, ramp_t), ramp_w)
+			h = lerpf(h, target_q, outer_w)
+
+	# Outer 4 km mesa border wall
+	if absf(x) >= 1400.0 or absf(z) >= 1400.0:
+		var r2 := x * x + z * z
+		var rim_start := WORLD_HALF_EXTENT - 60.0
+		if r2 > rim_start * rim_start:
+			h += smoothstep(rim_start, WORLD_HALF_EXTENT - 5.0, sqrt(r2)) * 5.5
+	return h
+
+
+static func _biome_tint_color(col: Color, as_linear: bool, tint_scale: float) -> Color:
+	var c := col * tint_scale
+	return c.srgb_to_linear() if as_linear else c
+
+
+## Localized bedrock/strata color for rocky outcrops, mesas, canyon cliffs, and dark mine slate.
+static func terrain_rock_strata_color(
+	x: float,
+	z: float,
+	rock_light: Color,
+	rock_dark: Color,
+	as_linear: bool = true,
+	tint_scale: float = 1.0
+) -> Color:
+	var strata := 0.5 + 0.5 * sin(x * 0.14 + cos(z * 0.13) * 1.4)
+	var r_lo := rock_light
+	var r_hi := rock_dark
+	if x >= 840.0 and x <= 1130.0 and z >= -555.0 and z <= -290.0:
+		r_lo = _biome_tint_color(Color(0.72, 0.36, 0.21), as_linear, tint_scale)
+		r_hi = _biome_tint_color(Color(0.46, 0.20, 0.12), as_linear, tint_scale)
+	elif x >= -1365.0 and x <= -490.0 and z >= -875.0 and z <= 205.0:
+		r_lo = _biome_tint_color(Color(0.36, 0.34, 0.33), as_linear, tint_scale)
+		r_hi = _biome_tint_color(Color(0.20, 0.19, 0.20), as_linear, tint_scale)
+	return r_lo.lerp(r_hi, strata * 0.72)
+
+
+## Returns localized biome tint blending pasture, eastern red rock, SW canyon ochre, mine slate, salt flats, and rock strata.
+static func terrain_biome_tint(
+	x: float,
+	z: float,
+	base_sand: Color,
+	salt_col: Color,
+	rock_patch: Color,
+	rock_weight: float,
+	as_linear: bool = true,
+	tint_scale: float = 1.0
+) -> Color:
+	var c := base_sand
+	var pasture := ranch_pasture_intensity(x, z)
+	if pasture > 0.001:
+		var loam := _biome_tint_color(Color(0.56, 0.44, 0.27), as_linear, tint_scale)
+		var grass := _biome_tint_color(Color(0.49, 0.48, 0.24), as_linear, tint_scale)
+		var tuft_n := 0.5 + 0.5 * sin(x * 0.21 + cos(z * 0.17) * 1.6)
+		var wind_dist := Vector2(x - (ZONE_RANCH_XZ.x - 10.8), z - (ZONE_RANCH_XZ.y - 22.5)).length()
+		var well_green := 1.0 - smoothstep(6.0, 32.0, wind_dist)
+		var ranch_col := loam.lerp(grass, clampf(tuft_n * 0.55 + well_green * 0.45, 0.0, 1.0))
+		c = c.lerp(ranch_col, pasture * 0.78)
+
+	var salt := salt_flats_intensity(x, z)
+	if salt > 0.001:
+		c = c.lerp(salt_col, salt * 0.90)
+
+	if x >= 840.0 and x <= 1130.0 and z >= -555.0 and z <= -290.0:
+		var east_w := 1.0 - smoothstep(42.0, 115.0, Vector2(x, z).distance_to(ZONE_CANYON_EAST_XZ))
+		if east_w > 0.001:
+			c = c.lerp(_biome_tint_color(Color(0.66, 0.36, 0.21), as_linear, tint_scale), east_w * 0.48)
+
+	if x >= -1210.0 and x <= -640.0 and z >= 550.0 and z <= 840.0:
+		var sw_w := 1.0 - smoothstep(46.0, 120.0, sw_canyon_gorge_dist(x, z))
+		if sw_w > 0.001:
+			c = c.lerp(_biome_tint_color(Color(0.58, 0.34, 0.20), as_linear, tint_scale), sw_w * 0.45)
+
+	if x >= -1365.0 and x <= -490.0 and z >= -875.0 and z <= 205.0:
+		var pm := Vector2(x, z)
+		var m5_d := minf(pm.distance_to(ZONE_MINE_XZ), _point_segment_dist(pm, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ) * 1.35)
+		var nw_w := maxf(1.0 - smoothstep(65.0, 155.0, m5_d), 1.0 - smoothstep(60.0, 130.0, pm.distance_to(ZONE_NESTS_XZ)))
+		if nw_w > 0.001:
+			c = c.lerp(_biome_tint_color(Color(0.32, 0.30, 0.29), as_linear, tint_scale), nw_w * 0.46)
+
+	if rock_weight > 0.001:
+		c = c.lerp(rock_patch, rock_weight)
+	return c
 
 
 static func is_in_quiet_tunnel(x: float, z: float) -> bool:
@@ -239,7 +468,12 @@ static func get_road_network() -> Array[Dictionary]:
 				Vector2(-480.0, 660.0),
 				ZONE_CANYON_XZ + Vector2(30.0, 0.0),
 				Vector2(-940.0, 160.0),
-				ZONE_MINE_XZ + Vector2(0.0, 80.0),
+				Vector2(-1035.0, -560.0),
+				Vector2(-1005.0, -660.0),
+				Vector2(-930.0, -705.0),
+				ZONE_MINE_XZ + Vector2(0.0, 50.0),
+				Vector2(-570.0, -705.0),
+				Vector2(-485.0, -630.0),
 				Vector2(-320.0, -280.0),
 			],
 		},
