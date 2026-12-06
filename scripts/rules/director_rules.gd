@@ -87,7 +87,13 @@ static func difficulty_scale(contract_rules: Dictionary = {}, player_count: int 
 	}
 
 
-static func make_state(contract_rules: Dictionary = {}, player_count: int = 1, base_worms: int = 3) -> Dictionary:
+static func make_state(
+	contract_rules: Dictionary = {},
+	player_count: int = 1,
+	base_worms: int = 3,
+	max_reinforcements: int = -1,
+	allow_revive_from_zero: bool = true
+) -> Dictionary:
 	return {
 		"heat": 0.0,
 		"tier": TIER_CALM,
@@ -95,6 +101,8 @@ static func make_state(contract_rules: Dictionary = {}, player_count: int = 1, b
 		"contract_rules": contract_rules.duplicate(true),
 		"player_count": maxi(1, player_count),
 		"base_worms": maxi(1, base_worms),
+		"max_reinforcements": max_reinforcements,
+		"allow_revive_from_zero": allow_revive_from_zero,
 		"spawn_cd": 0.0,
 		"triggered": {TIER_WARM: false, TIER_HOT: false, TIER_HUNTED: false},
 		"reinforcements_spawned": 0,
@@ -102,8 +110,14 @@ static func make_state(contract_rules: Dictionary = {}, player_count: int = 1, b
 	}
 
 
-static func reset_for_contract(contract_rules: Dictionary = {}, player_count: int = 1, base_worms: int = 3) -> Dictionary:
-	return make_state(contract_rules, player_count, base_worms)
+static func reset_for_contract(
+	contract_rules: Dictionary = {},
+	player_count: int = 1,
+	base_worms: int = 3,
+	max_reinforcements: int = -1,
+	allow_revive_from_zero: bool = true
+) -> Dictionary:
+	return make_state(contract_rules, player_count, base_worms, max_reinforcements, allow_revive_from_zero)
 
 
 static func step_heat(
@@ -142,11 +156,16 @@ static func step_heat(
 	var spawn_cd := maxf(0.0, float(next.get("spawn_cd", 0.0)) - step_dt)
 	var spawn_req := SPAWN_NONE
 	var cap := int(next.get("base_worms", 3)) + int(scale["extra_cap"])
-	if spawn_cd <= 0.0 and new_tier >= TIER_WARM:
-		spawn_req = _pick_spawn_request(new_tier, trig, alive_worms, cap)
+	var max_reinf := int(next.get("max_reinforcements", -1))
+	var spawned := int(next.get("reinforcements_spawned", 0))
+	var allow_zero := bool(next.get("allow_revive_from_zero", true))
+	var under_budget := max_reinf < 0 or spawned < max_reinf
+	var alive_ok := allow_zero or alive_worms > 0
+	if under_budget and alive_ok and spawn_cd <= 0.0 and new_tier >= TIER_WARM:
+		spawn_req = _pick_spawn_request(new_tier, trig, alive_worms, cap, max_reinf < 0)
 		if spawn_req != SPAWN_NONE:
 			spawn_cd = ESCALATION_SPAWN_COOLDOWN
-			next["reinforcements_spawned"] = int(next.get("reinforcements_spawned", 0)) + 1
+			next["reinforcements_spawned"] = spawned + 1
 			if spawn_req == SPAWN_SWARM:
 				trig[TIER_WARM] = true
 			elif spawn_req == SPAWN_ELITE:
@@ -228,13 +247,19 @@ static func hud_summary(heat: float, tier: int, hunter_active: bool = false) -> 
 	}
 
 
-static func _pick_spawn_request(tier: int, triggered: Dictionary, alive_worms: int, cap: int) -> String:
+static func _pick_spawn_request(
+	tier: int,
+	triggered: Dictionary,
+	alive_worms: int,
+	cap: int,
+	allow_repeat: bool = true
+) -> String:
 	if tier >= TIER_HUNTED and not bool(triggered.get(TIER_HUNTED, false)):
 		return SPAWN_HUNTER
 	if tier >= TIER_HOT and not bool(triggered.get(TIER_HOT, false)):
 		return SPAWN_ELITE
 	if tier >= TIER_WARM and not bool(triggered.get(TIER_WARM, false)):
 		return SPAWN_SWARM
-	if tier >= TIER_HOT and alive_worms < cap:
+	if allow_repeat and tier >= TIER_HOT and alive_worms < cap:
 		return SPAWN_SWARM
 	return SPAWN_NONE

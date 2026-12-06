@@ -15,6 +15,7 @@ func _init() -> void:
 	_test_escalation_thresholds_swarm_elite_hunter()
 	_test_contract_params_coop_scaling_and_reset()
 	_test_loudest_peer_and_worm_traits()
+	_test_finite_budget_and_elimination_guard()
 	if _fails == 0:
 		print("ALL DIRECTOR RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -85,3 +86,26 @@ func _test_loudest_peer_and_worm_traits() -> void:
 	var hw := DirectorRules.apply_director_to_worm(base_w, DirectorRules.SPAWN_HUNTER, 2)
 	_check(bool(hw.get("hunter", false)) and bool(hw.get("elite", false)) and float(hw["hp"]) > WormRules.WORM_HP, "hunter reuses existing worm model with boosted HP and aggression")
 	_check(int(hw.get("target_peer", 0)) == 2 and float(hw.get("speed_scale", 1.0)) > 1.2, "hunter locks onto loudest peer with elevated burrow speed")
+
+
+func _test_finite_budget_and_elimination_guard() -> void:
+	# Story mission mode (budget 0, no revive from 0): heat rises visibly without spawning extra waves.
+	var m1_st := DirectorRules.make_state({}, 1, 3, 0, false)
+	for _i in 10:
+		var step := DirectorRules.step_heat(m1_st, 78.0, 2.0, 1, 2)
+		m1_st = step["state"] as Dictionary
+		_check(String(step["spawn_request"]) == DirectorRules.SPAWN_NONE, "story budget 0 never spawns extra worms into M1")
+	_check(float(m1_st["heat"]) > 50.0, "story mode still tracks heat telemetry without spawning")
+
+	# Elimination contract mode (budget 2, allow_revive_from_zero = false): stops on cap and never revives at 0 alive.
+	var clear_st := DirectorRules.make_state({}, 1, 3, 2, false)
+	var total_spawns := 0
+	for _j in 25:
+		var r := DirectorRules.step_heat(clear_st, 78.0, 2.5, 0, 2)
+		clear_st = r["state"] as Dictionary
+		if String(r["spawn_request"]) != DirectorRules.SPAWN_NONE:
+			total_spawns += 1
+	_check(total_spawns == 2, "finite elimination contract caps total director spawns at budget (got %d)" % total_spawns)
+
+	var zero_alive := DirectorRules.step_heat(DirectorRules.make_state({}, 1, 3, 3, false), 78.0, 4.0, 1, 0)
+	_check(String(zero_alive["spawn_request"]) == DirectorRules.SPAWN_NONE, "killing last alive worm (0 remaining) never triggers ambush resurrection")
