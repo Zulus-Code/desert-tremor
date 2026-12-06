@@ -107,6 +107,8 @@ var _m1_probe_pulse_ring: MeshInstance3D
 var _m1_probe_pulse_mat: StandardMaterial3D
 var _m1_probe_activated := false
 var _inspect_points: Dictionary = {}
+var _story_state: Dictionary = {}
+var _story_step_info: Dictionary = {}
 var _cave_root: Node3D
 var _cave_slab: MeshInstance3D
 var _cave_zone_pos := Vector3.ZERO
@@ -587,6 +589,8 @@ func cleanup() -> void:
 	_m1_probe_pulse_mat = null
 	_m1_probe_activated = false
 	_inspect_points.clear()
+	_story_state.clear()
+	_story_step_info.clear()
 	_garage_ring = null
 	_cave_root = null
 	_cave_slab = null
@@ -803,13 +807,14 @@ func update(
 			if bool(m4_res["blast_hit"]):
 				just_hit = true
 		elif _mission_no == 2:
-			var m2_res := _step_mission2(delta, buggy_pos, speed, input, campaign)
+			var m2_res := _step_mission2(delta, buggy_pos, speed, alive_count, input, campaign)
 			just_exploded = bool(m2_res["exploded"])
 			if bool(m2_res["blast_hit"]):
 				just_hit = true
 		elif _mission_no == 1:
-			_step_mission1(alive_count, buggy_pos, input)
+			_step_mission1(delta, alive_count, buggy_pos, speed, input)
 
+		alive_count = _count_alive_worms()
 		if completed and campaign != null and campaign.mode == CampaignRules.MODE_ACTIVE:
 			just_completed_no = _mission_no
 			_on_campaign_mission_finished(just_completed_no, campaign)
@@ -936,6 +941,11 @@ func update(
 		"heat_tier": int(_director.get("tier", 0)),
 		"heat_hunter": bool(_director.get("hunter_active", false)),
 		"heat_label": DirectorRules.tier_label(int(_director.get("tier", 0))),
+		"story_stage_id": String(_story_step_info.get("stage_id", "")),
+		"story_step_index": int(_story_step_info.get("step_num", 0)),
+		"story_steps_total": int(_story_step_info.get("steps_total", 0)),
+		"story_inspect_progress": float(_story_step_info.get("progress", 0.0)),
+		"story_inspecting": String(_story_step_info.get("prompt_code", "")) == StoryRules.PROMPT_INSPECTING,
 		"context_prompt": _context_prompt_code(buggy_pos, speed, bomb_st, campaign),
 	}
 
@@ -955,6 +965,8 @@ func _context_prompt_code(
 		code = "placing_bomb"
 	elif campaign != null and campaign.mode == CampaignRules.MODE_CONTRACT_ACTIVE:
 		code = _contract_context_prompt_code(buggy_pos, speed, campaign)
+	elif active and not completed and StoryRules.has_story_stages(_mission_no) and not String(_story_step_info.get("prompt_code", "")).is_empty():
+		code = String(_story_step_info.get("prompt_code", ""))
 	elif _is_in_unplanted_bomb_zone(buggy_pos):
 		code = "stop_to_plant" if absf(speed) > BombRules.SAFE_SPEED else "place_bomb"
 	elif campaign != null and not campaign.is_contract_mode() and WorldRules.is_in_garage_pad(Vector2(buggy_pos.x, buggy_pos.z)) and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CLEANUP):
@@ -977,6 +989,8 @@ func _is_in_unplanted_bomb_zone(buggy_pos: Vector3) -> bool:
 	if not active or completed or failed:
 		return false
 	if _mission_no == 2:
+		if String(_story_step_info.get("stage_id", "")) != "m2_plant_bomb":
+			return false
 		return String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _cave_zone_pos) <= BombRules.ZONE_RADIUS
 	if _mission_no == 4:
 		for i in _m4_bombs.size():
@@ -1050,6 +1064,13 @@ func _build_navigation_payload(
 	var outside := _mission_no == 3 and active and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
 	var c_arch := String(campaign.active_contract.get("archetype", "")) if (campaign != null and campaign.is_contract_mode()) else ""
 	var c_center := campaign.active_contract.get("center_xz", Vector2.ZERO) as Vector2 if (campaign != null and campaign.is_contract_mode()) else Vector2.ZERO
+	var story_marker: Dictionary = {}
+	if camp_mode == CampaignRules.MODE_ACTIVE and not completed and not failed and StoryRules.has_story_stages(_mission_no):
+		story_marker = StoryRules.get_nav_marker(_story_state, {
+			"bomb_state": bomb_st,
+			"has_nearest_worm": bool(near["has"]),
+			"nearest_worm_xz": near["pos_xz"],
+		})
 	var markers := NavigationRules.build_nav_markers({
 		"mode": camp_mode,
 		"mission_no": _mission_no,
@@ -1076,6 +1097,7 @@ func _build_navigation_payload(
 		"contract_archetype": c_arch,
 		"contract_center_xz": c_center,
 		"contract_approach_xz": _contract_approach_xz,
+		"story_marker": story_marker,
 	})
 	return {
 		"nav_markers": markers,
@@ -1218,6 +1240,23 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	_acid_pools.clear()
 	_acid_pool_sfx_timer = 0.0
 	_sync_m4_acid_fx()
+	_story_state.clear()
+	_story_step_info.clear()
+	if StoryRules.has_story_stages(mission_no):
+		_hide_all_worms()
+		worms.clear()
+		_init_story_zone(mission_no)
+		return
+
+	_spawn_zone_worms(mission_no)
+
+	if mission_no == 5:
+		_reset_mission5()
+	elif mission_no == 4:
+		_reset_mission4()
+
+
+func _spawn_zone_worms(mission_no: int) -> void:
 	worms.clear()
 	var is_m4 := mission_no == 4
 	var spawns := _worm_spawns()
@@ -1247,17 +1286,83 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 	for j in range(worms.size(), _visuals.size()):
 		_visuals[j].visible = false
 
-	if mission_no == 5:
-		_reset_mission5()
-	elif is_m4:
-		_reset_mission4()
-	elif mission_no == 2:
-		_reset_mission2()
-	else:
+
+func _init_story_zone(mission_no: int) -> void:
+	_story_state = StoryRules.make_state(mission_no)
+	var first_stage := StoryRules.current_stage(_story_state)
+	var total := StoryRules.get_mission_stages(mission_no).size()
+	_story_step_info = {
+		"active": true,
+		"stage_id": String(first_stage.get("id", "")),
+		"kind": String(first_stage.get("kind", "")),
+		"step_num": 1,
+		"steps_total": total,
+		"progress": 0.0,
+		"prompt_code": "",
+		"inspect_id": String(first_stage.get("inspect_id", "")),
+		"inspect_state": INSPECT_STATE_ACTIVE,
+		"objective": String(first_stage.get("objective", "")),
+	}
+	if mission_no == 1:
 		if _report_ring != null:
 			_report_ring.visible = false
-		_set_m1_probe_activated(true)
-		_queue_dialog_beat("m1_start", RADIO_LINE_DURATION)
+		_set_m1_probe_activated(false)
+		_sync_story_inspect_points(1, "m1_val", INSPECT_STATE_ACTIVE)
+	elif mission_no == 2:
+		_reset_mission2()
+		_sync_story_inspect_points(2, "m2_relay", INSPECT_STATE_ACTIVE)
+	var enter_beat := String(first_stage.get("on_enter_beat", ""))
+	if not enter_beat.is_empty():
+		_clear_radio_state()
+		_queue_dialog_beat(enter_beat, RADIO_LINE_DURATION)
+
+
+func _step_story_common(
+	delta: float,
+	buggy_pos: Vector3,
+	speed: float,
+	alive_count: int,
+	input: InputController,
+	extra_ctx: Dictionary
+) -> Dictionary:
+	if _story_state.is_empty():
+		return {}
+	var ctx := {
+		"buggy_xz": Vector2(buggy_pos.x, buggy_pos.z),
+		"speed": absf(speed),
+		"use_held": input != null and input.use_held,
+		"worms_alive": alive_count,
+		"radio_busy": _is_radio_busy(),
+		"bomb_state": String(extra_ctx.get("bomb_state", BombRules.STATE_IDLE)),
+		"bomb_exploded": bool(extra_ctx.get("bomb_exploded", false)),
+	}
+	_story_step_info = StoryRules.step_stage(_story_state, ctx, delta)
+	var inspect_id := String(_story_step_info.get("inspect_id", ""))
+	var inspect_st := String(_story_step_info.get("inspect_state", INSPECT_STATE_HIDDEN))
+	_sync_story_inspect_points(_mission_no, inspect_id, inspect_st)
+	var enter_beat := String(_story_step_info.get("entered_beat", ""))
+	if not enter_beat.is_empty():
+		_clear_radio_state()
+		_queue_dialog_beat(enter_beat, RADIO_LINE_DURATION)
+	return _story_step_info
+
+
+func _sync_story_inspect_points(mission_no: int, active_id: String, active_state: String) -> void:
+	var ids: Array[String] = []
+	if mission_no == 1:
+		ids = ["m1_val", "m1_probe"]
+	elif mission_no == 2:
+		ids = ["m2_relay"]
+	for pid: String in ids:
+		var target_st := active_state if pid == active_id else INSPECT_STATE_HIDDEN
+		if _inspect_points.has(pid):
+			var cur := String((_inspect_points[pid] as Dictionary).get("state", ""))
+			if cur != target_st:
+				_set_inspect_point_state(pid, target_st)
+
+
+func _is_radio_busy() -> bool:
+	return not _radio_body.is_empty() or not _radio_queue.is_empty() or _radio_timer > 0.0
 
 
 func _apply_zone_scar(zone_no: int) -> void:
@@ -1265,6 +1370,7 @@ func _apply_zone_scar(zone_no: int) -> void:
 		if _report_ring != null:
 			_report_ring.visible = false
 		_set_m1_probe_activated(false)
+		_sync_story_inspect_points(1, "", INSPECT_STATE_HIDDEN)
 	elif zone_no == 2:
 		if _cave_slab != null:
 			_cave_slab.position = SLAB_DROP_LOCAL
@@ -1277,6 +1383,7 @@ func _apply_zone_scar(zone_no: int) -> void:
 			_crater_ring.visible = true
 		if _clutch_glow_light != null:
 			_clutch_glow_light.visible = false
+		_sync_story_inspect_points(2, "", INSPECT_STATE_HIDDEN)
 	elif zone_no == 3:
 		if _door_ring != null:
 			_door_ring.visible = false
@@ -1333,6 +1440,9 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	_sync_decoy_fx()
 	_clear_sand_trails()
 	_m5_turret_targets.clear()
+	_story_state.clear()
+	_story_step_info.clear()
+	_sync_story_inspect_points(finished_no, "", INSPECT_STATE_HIDDEN)
 
 	if finished_no == 4 and campaign.has_armor_upgrade():
 		player_hp = minf(_max_hp(campaign), player_hp + CampaignRules.ARMOR_HP_BONUS)
@@ -1346,7 +1456,7 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	var next_no := int(trans.get("next_mission_no", 0))
 	if next_no > 0:
 		ensure_zone_built(next_no, campaign)
-	_radio_queue.clear()
+	_clear_radio_state()
 	if finished_no == 1:
 		_queue_dialog_beat("m1_to_m2", RADIO_COMPLETE_DURATION)
 	elif finished_no == 2:
@@ -2469,7 +2579,7 @@ func _reset_mission2() -> void:
 		_cave_slab.position = SLAB_REST_LOCAL
 		_cave_slab.rotation = Vector3.ZERO
 	if _bomb_zone_ring != null:
-		_bomb_zone_ring.visible = true
+		_bomb_zone_ring.visible = false
 	if _bomb_mesh != null:
 		_bomb_mesh.visible = false
 	if _crater_ring != null:
@@ -2483,50 +2593,79 @@ func _reset_mission2() -> void:
 		_blast_dust.restart()
 		_blast_dust.emitting = false
 
-	_queue_dialog_beat("m2_start", RADIO_LINE_DURATION)
 
-
-func _step_mission1(alive_count: int, buggy_pos: Vector3, input: InputController) -> void:
-	var returning := active and alive_count == 0 and not failed and not completed
+func _step_mission1(delta: float, alive_count: int, buggy_pos: Vector3, speed: float, input: InputController) -> void:
 	if _report_ring != null:
-		_report_ring.visible = returning
-		if returning:
-			var pulse := 0.96 + 0.04 * sin(_elapsed * 4.5)
-			_report_ring.scale = Vector3(pulse, 1.0, pulse)
-
-	if returning and _is_in_report_zone(buggy_pos):
-		completed = true
-		if _report_ring != null:
-			_report_ring.visible = false
+		_report_ring.visible = false
+	var step := _step_story_common(delta, buggy_pos, speed, alive_count, input, {})
+	if step.is_empty():
+		return
+	var comp_id := String(step.get("completed_stage_id", ""))
+	if comp_id == "m1_probe_scan2":
+		_set_m1_probe_activated(true)
+		_spawn_zone_worms(1)
 		if input != null:
-			input.rumble(0.25, 0.45, 0.22)
+			input.rumble(0.45, 0.75, 0.32)
+	elif not comp_id.is_empty():
+		if input != null:
+			input.rumble(0.18, 0.35, 0.16)
+	if bool(step.get("mission_done", false)):
+		completed = true
+		_sync_story_inspect_points(1, "", INSPECT_STATE_HIDDEN)
 
 
 func _step_mission2(
 	delta: float,
 	buggy_pos: Vector3,
 	speed: float,
+	alive_count: int,
 	input: InputController,
 	campaign: CampaignRules = null
 ) -> Dictionary:
-	var res := _step_single_bomb_site(
-		_bomb,
-		_cave_zone_pos,
-		_bomb_zone_ring,
-		_bomb_mesh,
-		_bomb_mat,
-		delta,
-		buggy_pos,
-		speed,
-		input,
-		campaign
-	)
-	if bool(res.get("exploded", false)):
+	var res := {"exploded": false, "blast_hit": false}
+	var stage_id := String(_story_step_info.get("stage_id", ""))
+	if stage_id == "m2_plant_bomb":
+		res = _step_single_bomb_site(
+			_bomb,
+			_cave_zone_pos,
+			_bomb_zone_ring,
+			_bomb_mesh,
+			_bomb_mat,
+			delta,
+			buggy_pos,
+			speed,
+			input,
+			campaign
+		)
+	var exploded := bool(res.get("exploded", false))
+	if exploded:
 		_trigger_m2_explosion()
-		if not failed:
-			completed = true
-			if input != null and not bool(res.get("blast_hit", false)):
-				input.rumble(0.35, 0.65, 0.30)
+		if failed:
+			return res
+	var step := _step_story_common(delta, buggy_pos, speed, alive_count, input, {
+		"bomb_state": String(_bomb.get("state", BombRules.STATE_IDLE)),
+		"bomb_exploded": exploded,
+	})
+	if step.is_empty():
+		return res
+	var comp_id := String(step.get("completed_stage_id", ""))
+	if comp_id == "m2_inspect_relay":
+		_spawn_zone_worms(2)
+		if input != null:
+			input.rumble(0.42, 0.70, 0.28)
+	elif comp_id == "m2_clear_guards":
+		if _bomb_zone_ring != null:
+			_bomb_zone_ring.visible = true
+		if input != null:
+			input.rumble(0.20, 0.38, 0.18)
+	elif comp_id == "m2_plant_bomb":
+		if _bomb_zone_ring != null:
+			_bomb_zone_ring.visible = false
+	if bool(step.get("mission_done", false)):
+		completed = true
+		_sync_story_inspect_points(2, "", INSPECT_STATE_HIDDEN)
+		if input != null:
+			input.rumble(0.30, 0.55, 0.25)
 	return res
 
 
@@ -3433,6 +3572,12 @@ func _m6_objective(alive_count: int) -> String:
 
 
 func _active_mission_objective(alive_count: int, buggy_pos: Vector3) -> String:
+	if StoryRules.has_story_stages(_mission_no) and not _story_step_info.is_empty():
+		if _mission_no == 2 and String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+			return "БЕГИ ИЗ ЗОНЫ ВЗРЫВА! Бомба %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
+		var story_obj := String(_story_step_info.get("objective", ""))
+		if not story_obj.is_empty():
+			return story_obj
 	var msg := "Вернись к воротам ранчо" if alive_count == 0 else "Уничтожь грабоидов у воронки"
 	if _mission_no == 6:
 		msg = _m6_objective(alive_count)

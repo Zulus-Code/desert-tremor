@@ -258,6 +258,13 @@ static func _maybe_append_repair(out: Array[Dictionary], ctx: Dictionary) -> voi
 
 
 static func _append_active_markers(out: Array[Dictionary], ctx: Dictionary) -> void:
+	var story_marker: Variant = ctx.get("story_marker", {})
+	if story_marker is Dictionary and not (story_marker as Dictionary).is_empty():
+		var marker_copy := (story_marker as Dictionary).duplicate()
+		if not marker_copy.has("priority"):
+			marker_copy["priority"] = 0
+		out.append(marker_copy)
+		return
 	var mission_no := int(ctx.get("mission_no", 1))
 	if mission_no == 1:
 		_append_m1_marker(out, ctx)

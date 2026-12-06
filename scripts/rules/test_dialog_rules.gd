@@ -35,7 +35,8 @@ func _test_catalog_completeness_and_ids() -> void:
 			_check(not txt.is_empty(), "dialog text present for %s" % cid)
 			_check(DialogRules.clip_path(cid) == "res://assets/audio/dialogs/%s.ogg" % cid, "clip path format")
 			total += 1
-	_check(total == 44, "catalog matches all 44 campaign dialog lines (got %d)" % total)
+	_check(DialogRules.SPEAKER_PROFILES.has("badger"), "badger speaker profile exists")
+	_check(total == 60, "catalog matches all 60 campaign dialog lines (got %d)" % total)
 	_check(DialogRules.clip_path("").is_empty(), "empty clip ID yields empty audio path")
 
 

@@ -7,6 +7,7 @@ signal dialog_skip_requested
 const PORTRAIT_PATHS := {
 	"rhonda": "res://assets/portraits/rhonda.png",
 	"earl": "res://assets/portraits/earl.png",
+	"badger": "res://assets/portraits/badger.png",
 	"val": "res://assets/portraits/val.png",
 	"tech": "res://assets/portraits/tech.png",
 	"geotec_agent": "res://assets/portraits/geotec_agent.png",
@@ -1545,6 +1546,22 @@ func _format_context_prompt(code: String, device: String) -> String:
 			msg = "Идёт установка заряда (%s)..." % use_btn
 		"stop_to_plant":
 			msg = "Остановите багги в зоне, чтобы установить заряд %s" % use_btn
+		"inspect_hold":
+			msg = "Удерживайте %s — осмотреть объект" % use_btn
+		"inspect_probe":
+			msg = "Удерживайте %s — осмотреть жёлтый зонд" % use_btn
+		"inspect_probe_deep":
+			msg = "Удерживайте %s — проверить маркировку зонда" % use_btn
+		"inspect_relay":
+			msg = "Удерживайте %s — осмотреть ретранслятор «ГеоТек»" % use_btn
+		"inspect_relay_scan":
+			msg = "Удерживайте %s — считать сигнал ретранслятора" % use_btn
+		"inspecting":
+			msg = "Идёт сканирование (%s)..." % use_btn
+		"stop_to_inspect":
+			msg = "Остановите багги в зоне, чтобы осмотреть %s" % use_btn
+		"release_use":
+			msg = "Отпустите %s и нажмите снова для повторного осмотра" % use_btn
 		"transit_route":
 			msg = "[Enter] Отметить цель на радаре" if device != "gamepad" else ""
 		"skip_outro":
@@ -1607,6 +1624,9 @@ func _mission_progress_detail(
 		return ""
 
 	var parts: Array[String] = []
+	var story_total := int(extra.get("story_steps_total", 0))
+	if story_total > 0:
+		parts.append("Шаг %d/%d" % [int(extra.get("story_step_index", 1)), story_total])
 	if worms_total > 0 and mission_no != 3 and mission_no != 6:
 		parts.append("Черви: %d/%d" % [worms_alive, worms_total])
 	if bomb_state == BombRules.STATE_ARMED:
@@ -1742,8 +1762,10 @@ func set_combat_status(
 	if _bomb_bar != null:
 		var bomb_hud_active := campaign_mode == CampaignRules.MODE_ACTIVE or campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE
 		var placing := bomb_hud_active and bomb_state == BombRules.STATE_PLACING
-		_bomb_bar.visible = placing
-		_bomb_bar.value = clampf(float(extra.get("bomb_progress", 0.0)), 0.0, 1.0)
+		var inspecting := bomb_hud_active and bool(extra.get("story_inspecting", false))
+		_bomb_bar.visible = placing or inspecting
+		var bar_val := float(extra.get("story_inspect_progress", 0.0)) if inspecting else float(extra.get("bomb_progress", 0.0))
+		_bomb_bar.value = clampf(bar_val, 0.0, 1.0)
 
 	var radio_body := String(extra.get("radio_body", ""))
 	var speaker_id := String(extra.get("radio_speaker", ""))
@@ -1876,6 +1898,8 @@ func _speaker_id_color(speaker_id: String) -> Color:
 		return Color(1.0, 0.80, 0.36)
 	if speaker_id == "earl":
 		return Color(1.0, 0.60, 0.30)
+	if speaker_id == "badger":
+		return Color(0.95, 0.74, 0.28)
 	if speaker_id == "tech":
 		return Color(0.56, 0.84, 1.0)
 	if speaker_id == "geotec_agent":

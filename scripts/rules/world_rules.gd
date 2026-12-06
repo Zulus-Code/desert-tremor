@@ -27,6 +27,15 @@ const M1_PROBE_XZ := M1_FUNNEL_XZ + Vector2(3.8, 3.2)
 const M2_APPROACH_XZ := ZONE_CANYON_EAST_XZ + Vector2(-40.0, 40.0)
 const M3_APPROACH_XZ := ZONE_SALT_FLATS_XZ + Vector2(0.0, -64.0)
 
+
+## Exact world XZ coordinates of the GeoTec relay beside Red Canyon cave vault.
+static func m2_relay_xz() -> Vector2:
+	var into := (ZONE_CANYON_EAST_XZ - M2_APPROACH_XZ).normalized()
+	var yaw := atan2(-into.x, -into.y)
+	var b := Basis(Vector3.UP, yaw)
+	var off := b * Vector3(-7.2, 0.0, 8.2)
+	return ZONE_CANYON_EAST_XZ + Vector2(off.x, off.z)
+
 const M4_RECON_XZ := ZONE_CANYON_XZ + Vector2(16.5, -6.5)
 const M4_BOMB_A_XZ := ZONE_CANYON_XZ + Vector2(0.0, 12.0)
 const M4_BOMB_B_XZ := ZONE_CANYON_XZ + Vector2(-4.0, -16.0)

@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_world_to_map_norm()
 	_test_contextual_nav_markers()
 	_test_contract_nav_markers()
+	_test_story_stage_markers()
 	if _fails == 0:
 		print("ALL NAVIGATION RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -210,3 +211,29 @@ func _test_contract_nav_markers() -> void:
 		"fwd_xz": Vector2(0.0, 1.0),
 	})
 	_check(ret.size() == 1 and String(ret[0]["kind"]) == NavigationRules.KIND_RETURN and String(ret[0]["short_label"]) == "ОТЧЁТ", "contract return guides green marker back to PSS Garage")
+
+
+func _test_story_stage_markers() -> void:
+	var st1 := StoryRules.make_state(1)
+	var m1_val := StoryRules.get_nav_marker(st1, {})
+	var nav1 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 1,
+		"pos_xz": WorldRules.ZONE_RANCH_XZ,
+		"fwd_xz": Vector2(0.0, -1.0),
+		"story_marker": m1_val,
+	})
+	_check(nav1.size() == 1 and String(nav1[0]["id"]) == "m1_meet_val", "story_marker overrides default M1 marker")
+	_check(nav1[0]["world_xz"] == WorldRules.M1_VAL_INSPECT_XZ, "M1 step 1 nav marker targets Val")
+
+	var st2 := StoryRules.make_state(2)
+	var m2_relay := StoryRules.get_nav_marker(st2, {})
+	var nav2 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 2,
+		"pos_xz": WorldRules.M2_APPROACH_XZ,
+		"fwd_xz": Vector2(0.0, -1.0),
+		"story_marker": m2_relay,
+	})
+	_check(nav2.size() == 1 and String(nav2[0]["id"]) == "m2_inspect_relay", "M2 step 1 nav marker points to GeoTecRelay")
+	_check(nav2[0]["world_xz"] == WorldRules.m2_relay_xz(), "M2 step 1 world_xz matches relay position")
