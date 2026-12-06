@@ -40,7 +40,15 @@ const M4_RECON_XZ := ZONE_CANYON_XZ + Vector2(16.5, -6.5)
 const M4_BOMB_A_XZ := ZONE_CANYON_XZ + Vector2(0.0, 12.0)
 const M4_BOMB_B_XZ := ZONE_CANYON_XZ + Vector2(-4.0, -16.0)
 const M4_BLOCKADE_XZ := ZONE_CANYON_XZ + Vector2(0.0, -28.0)
+const M4_BREACH_XZ := ZONE_CANYON_XZ + Vector2(0.0, -24.0)
 const M4_ESCAPE_XZ := ZONE_CANYON_XZ + Vector2(36.0, 0.0)
+
+
+## Exact world XZ coordinates of the PSS log terminal beside the southern bunker airlock.
+static func m3_terminal_xz() -> Vector2:
+	var st_basis := Basis(Vector3.UP, PI)
+	var off := st_basis * Vector3(-2.65, 0.0, 5.45)
+	return ZONE_SALT_FLATS_XZ + Vector2(off.x, off.z)
 const M4_BLOCKADE_ZONE_ID := 40
 const M5_ARCHIVE_XZ := ZONE_MINE_XZ + Vector2(-8.2, 26.0)
 const M6_LAB_XZ := ZONE_NESTS_XZ + Vector2(24.5, -10.5)

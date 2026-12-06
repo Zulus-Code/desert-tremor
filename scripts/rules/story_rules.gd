@@ -1,11 +1,12 @@
 class_name StoryRules
 extends RefCounted
-## Pure state-machine rules for multi-step story missions (M1–M2).
+## Pure state-machine rules for multi-step story missions (M1–M4).
 ## Zero Node/SceneTree dependencies so headless tests can exercise all steps.
 
 const KIND_APPROACH := "approach"
 const KIND_INSPECT := "inspect"
 const KIND_COMBAT := "combat"
+const KIND_DEFENSE := "defense"
 const KIND_BOMB := "bomb"
 const KIND_DIALOG := "dialog"
 
@@ -29,7 +30,7 @@ const PROMPT_RELEASE_USE := "release_use"
 
 ## Returns true when the given campaign mission number uses StoryRules mini-stages.
 static func has_story_stages(mission_no: int) -> bool:
-	return mission_no == 1 or mission_no == 2
+	return mission_no >= 1 and mission_no <= 4
 
 
 ## Returns the ordered list of active story stages for mission_no.
@@ -38,6 +39,10 @@ static func get_mission_stages(mission_no: int) -> Array[Dictionary]:
 		return _build_m1_stages()
 	if mission_no == 2:
 		return _build_m2_stages()
+	if mission_no == 3:
+		return _build_m3_stages()
+	if mission_no == 4:
+		return _build_m4_stages()
 	return []
 
 
@@ -108,6 +113,9 @@ static func step_stage(state: Dictionary, ctx: Dictionary, delta: float) -> Dict
 	elif kind == KIND_COMBAT:
 		if int(ctx.get("worms_alive", 0)) <= 0:
 			stage_completed = true
+	elif kind == KIND_DEFENSE:
+		if bool(ctx.get("defense_done", false)):
+			stage_completed = true
 	elif kind == KIND_BOMB:
 		if bool(ctx.get("bomb_exploded", false)):
 			stage_completed = true
@@ -175,11 +183,20 @@ static func get_nav_marker(state: Dictionary, ctx: Dictionary) -> Dictionary:
 		return {}
 	if String(stage.get("kind", "")) == KIND_BOMB and String(ctx.get("bomb_state", "")) == BombRules.STATE_ARMED:
 		return {
-			"id": "m2_escape",
-			"label": "ОТХОД ИЗ КАНЬОНА",
-			"short_label": "БЕГИ!",
+			"id": "%s_escape" % String(stage.get("id", "bomb")),
+			"label": String(stage.get("escape_label", "ОТХОД ИЗ КАНЬОНА")),
+			"short_label": String(stage.get("escape_short", "БЕГИ!")),
 			"kind": "urgent",
-			"world_xz": WorldRules.M2_APPROACH_XZ,
+			"world_xz": stage.get("escape_xz", WorldRules.M2_APPROACH_XZ) as Vector2,
+			"priority": 0,
+		}
+	if String(stage.get("kind", "")) == KIND_DEFENSE and bool(ctx.get("outside_leash", false)):
+		return {
+			"id": "m3_station",
+			"label": "ВЕРНИСЬ К СТАНЦИИ",
+			"short_label": "СТАНЦ.",
+			"kind": "urgent",
+			"world_xz": ctx.get("station_door_xz", stage.get("target_xz", Vector2.ZERO)) as Vector2,
 			"priority": 0,
 		}
 	var target_xz: Vector2 = stage.get("target_xz", Vector2.ZERO)
@@ -417,5 +434,123 @@ static func _build_m2_stages() -> Array[Dictionary]:
 			"nav_short": "СКАН",
 			"nav_kind": "objective",
 			"on_enter_beat": "m2_after_blast",
+		},
+	]
+
+
+static func _build_m3_stages() -> Array[Dictionary]:
+	var term_xz := WorldRules.m3_terminal_xz()
+	var door_xz := WorldRules.ZONE_SALT_FLATS_XZ + Vector2(0.0, -4.55)
+	return [
+		{
+			"id": "m3_activate_terminal",
+			"kind": KIND_INSPECT,
+			"target_xz": term_xz,
+			"radius": 5.0,
+			"hold_sec": 1.35,
+			"prompt_code": "inspect_m3_terminal_start",
+			"inspect_id": "m3_terminal",
+			"objective": "Включи глушилку на терминале бункера [E]",
+			"nav_label": "Терминал PSS",
+			"nav_short": "ПУСК",
+			"nav_kind": "objective",
+			"on_enter_beat": "m3_arrival",
+		},
+		{
+			"id": "m3_defend_waves",
+			"kind": KIND_DEFENSE,
+			"target_xz": door_xz,
+			"track_worm": true,
+			"inspect_id": "",
+			"objective": "Защити станцию от 3 волн грабоидов",
+			"nav_label": "Станция PSS",
+			"nav_short": "PSS",
+			"nav_kind": "objective",
+			"on_enter_beat": "m3_start",
+		},
+		{
+			"id": "m3_collect_logs",
+			"kind": KIND_INSPECT,
+			"target_xz": term_xz,
+			"radius": 5.0,
+			"hold_sec": 1.35,
+			"prompt_code": "inspect_m3_terminal_logs",
+			"inspect_id": "m3_terminal",
+			"objective": "Забери логи и радар на терминале [E]",
+			"nav_label": "Терминал логов",
+			"nav_short": "ЛОГИ",
+			"nav_kind": "objective",
+			"on_enter_beat": "m3_waves_cleared",
+		},
+		{
+			"id": "m3_debrief",
+			"kind": KIND_DIALOG,
+			"target_xz": door_xz,
+			"inspect_id": "",
+			"max_wait_sec": DIALOG_MAX_WAIT_SEC,
+			"objective": "Расшифровка данных «ГеоТек» по рации",
+			"nav_label": "Станция PSS",
+			"nav_short": "РАДИО",
+			"nav_kind": "return",
+			"on_enter_beat": "m3_debrief",
+		},
+	]
+
+
+static func _build_m4_stages() -> Array[Dictionary]:
+	return [
+		{
+			"id": "m4_inspect_recon",
+			"kind": KIND_INSPECT,
+			"target_xz": WorldRules.M4_RECON_XZ,
+			"radius": 4.8,
+			"hold_sec": 1.35,
+			"prompt_code": "inspect_m4_recon",
+			"inspect_id": "m4_recon",
+			"objective": "Осмотри химпробы «ГеоТек» у входа [E]",
+			"nav_label": "Химпробы «ГеоТек»",
+			"nav_short": "ПРОБЫ",
+			"nav_kind": "objective",
+			"on_enter_beat": "m4_arrival",
+		},
+		{
+			"id": "m4_bombs_assault",
+			"kind": KIND_BOMB,
+			"target_xz": WorldRules.M4_BOMB_A_XZ,
+			"escape_xz": WorldRules.M4_ESCAPE_XZ,
+			"escape_label": "ВЫЕЗД ИЗ КАНЬОНА",
+			"escape_short": "ВЫХОД!",
+			"inspect_id": "",
+			"objective": "Заложи заряды A и B [E] (держись на скалах)",
+			"nav_label": "Заряд A",
+			"nav_short": "A",
+			"nav_kind": "objective",
+			"on_enter_beat": "m4_recon_done",
+		},
+		{
+			"id": "m4_inspect_breach",
+			"kind": KIND_INSPECT,
+			"target_xz": WorldRules.M4_BREACH_XZ,
+			"radius": 5.4,
+			"hold_sec": 1.0,
+			"prompt_code": "inspect_m4_breach",
+			"inspect_id": "m4_breach",
+			"objective": "Осмотри пробитый проход к северу [E]",
+			"nav_label": "Проход к шахте",
+			"nav_short": "ПРОХОД",
+			"nav_kind": "objective",
+			"on_enter_beat": "m4_breach_clear",
+		},
+		{
+			"id": "m4_intercept",
+			"kind": KIND_DIALOG,
+			"target_xz": WorldRules.M4_BREACH_XZ,
+			"inspect_id": "",
+			"max_wait_sec": DIALOG_MAX_WAIT_SEC,
+			"objective": "Доложи Эрлу и проверь перехват канала",
+			"nav_label": "Проход к шахте",
+			"nav_short": "РАДИО",
+			"nav_kind": "return",
+			"on_enter_beat": "m4_victory",
 		},
 	]

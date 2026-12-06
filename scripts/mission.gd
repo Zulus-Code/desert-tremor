@@ -763,7 +763,7 @@ func update(
 		if _mission_no == 6:
 			just_hit = _step_mission6_combat(delta, buggy_pos, speed, boosting, noise, input, campaign)
 		elif _mission_no == 3:
-			just_hit = _step_mission3(delta, buggy_pos, input, campaign)
+			just_hit = _step_mission3(delta, buggy_pos, speed, input, campaign)
 		else:
 			just_hit = _step_standard_worms(delta * heat_spd_mult, buggy_pos, speed, boosting, noise, input, campaign)
 		if _mission_no == 4 or _mission_no == 6 or not _acid_spits.is_empty() or not _acid_pools.is_empty():
@@ -802,7 +802,7 @@ func update(
 			if bool(m5_res["blast_hit"]):
 				just_hit = true
 		elif _mission_no == 4:
-			var m4_res := _step_mission4(delta, buggy_pos, speed, input, campaign)
+			var m4_res := _step_mission4(delta, buggy_pos, speed, alive_count, input, campaign)
 			just_exploded = bool(m4_res["exploded"])
 			if bool(m4_res["blast_hit"]):
 				just_hit = true
@@ -833,9 +833,10 @@ func update(
 	var buggy_pos2 := Vector2(buggy_pos.x, buggy_pos.z)
 	var buggy_fwd2 := Vector2(buggy_fwd.x, buggy_fwd.z)
 	var waypoint := campaign.get_transit_waypoint(buggy_pos2, buggy_fwd2) if campaign != null else {"active": false}
+	var st_id := String(_story_step_info.get("stage_id", ""))
 	var m2_done := (campaign != null and bool(campaign.completed_zones.get(2, false))) or (_mission_no == 2 and completed)
-	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and completed)
-	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and completed)
+	var m3_done := (campaign != null and bool(campaign.completed_zones.get(3, false))) or (_mission_no == 3 and (completed or st_id == "m3_debrief"))
+	var m4_done := (campaign != null and campaign.has_armor_upgrade()) or (_mission_no == 4 and (completed or st_id == "m4_intercept"))
 	var m5_done := (campaign != null and campaign.has_geotec_upgrade()) or (_mission_no == 5 and completed)
 	max_hp = _max_hp(campaign)
 	var bomb_st := _m4_bomb_state_hud if (not is_contract and _mission_no == 4) else String((_contract_bomb if is_contract else (_m6_bomb if _mission_no == 6 else _bomb)).get("state", BombRules.STATE_IDLE))
@@ -993,6 +994,8 @@ func _is_in_unplanted_bomb_zone(buggy_pos: Vector3) -> bool:
 			return false
 		return String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE and _xz_distance(buggy_pos, _cave_zone_pos) <= BombRules.ZONE_RADIUS
 	if _mission_no == 4:
+		if String(_story_step_info.get("stage_id", "")) != "m4_bombs_assault":
+			return false
 		for i in _m4_bombs.size():
 			if i >= _m4_bomb_positions.size():
 				continue
@@ -1061,15 +1064,18 @@ func _build_navigation_payload(
 				"world_xz": Vector2(wp3.x, wp3.z),
 			})
 	var door_xz := Vector2(_station_door_pos.x, _station_door_pos.z)
-	var outside := _mission_no == 3 and active and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
+	var stage_id := String(_story_step_info.get("stage_id", ""))
+	var outside := _mission_no == 3 and active and stage_id == "m3_defend_waves" and pos_xz.distance_to(door_xz) > StationRules.LEASH_RADIUS
 	var c_arch := String(campaign.active_contract.get("archetype", "")) if (campaign != null and campaign.is_contract_mode()) else ""
 	var c_center := campaign.active_contract.get("center_xz", Vector2.ZERO) as Vector2 if (campaign != null and campaign.is_contract_mode()) else Vector2.ZERO
 	var story_marker: Dictionary = {}
-	if camp_mode == CampaignRules.MODE_ACTIVE and not completed and not failed and StoryRules.has_story_stages(_mission_no):
+	if camp_mode == CampaignRules.MODE_ACTIVE and not completed and not failed and StoryRules.has_story_stages(_mission_no) and stage_id != "m4_bombs_assault":
 		story_marker = StoryRules.get_nav_marker(_story_state, {
 			"bomb_state": bomb_st,
 			"has_nearest_worm": bool(near["has"]),
 			"nearest_worm_xz": near["pos_xz"],
+			"outside_leash": outside,
+			"station_door_xz": door_xz,
 		})
 	var markers := NavigationRules.build_nav_markers({
 		"mode": camp_mode,
@@ -1232,10 +1238,6 @@ func _reset_zone_gameplay(mission_no: int, is_retry: bool) -> void:
 		_reset_mission6()
 		return
 
-	if mission_no == 3:
-		_reset_mission3()
-		return
-
 	_acid_spits.clear()
 	_acid_pools.clear()
 	_acid_pool_sfx_timer = 0.0
@@ -1311,6 +1313,12 @@ func _init_story_zone(mission_no: int) -> void:
 	elif mission_no == 2:
 		_reset_mission2()
 		_sync_story_inspect_points(2, "m2_relay", INSPECT_STATE_ACTIVE)
+	elif mission_no == 3:
+		_reset_mission3()
+		_sync_story_inspect_points(3, "m3_terminal", INSPECT_STATE_ACTIVE)
+	elif mission_no == 4:
+		_reset_mission4()
+		_sync_story_inspect_points(4, "m4_recon", INSPECT_STATE_ACTIVE)
 	var enter_beat := String(first_stage.get("on_enter_beat", ""))
 	if not enter_beat.is_empty():
 		_clear_radio_state()
@@ -1335,6 +1343,9 @@ func _step_story_common(
 		"radio_busy": _is_radio_busy(),
 		"bomb_state": String(extra_ctx.get("bomb_state", BombRules.STATE_IDLE)),
 		"bomb_exploded": bool(extra_ctx.get("bomb_exploded", false)),
+		"defense_done": bool(extra_ctx.get("defense_done", false)),
+		"outside_leash": bool(extra_ctx.get("outside_leash", false)),
+		"station_door_xz": extra_ctx.get("station_door_xz", Vector2.ZERO),
 	}
 	_story_step_info = StoryRules.step_stage(_story_state, ctx, delta)
 	var inspect_id := String(_story_step_info.get("inspect_id", ""))
@@ -1353,6 +1364,10 @@ func _sync_story_inspect_points(mission_no: int, active_id: String, active_state
 		ids = ["m1_val", "m1_probe"]
 	elif mission_no == 2:
 		ids = ["m2_relay"]
+	elif mission_no == 3:
+		ids = ["m3_terminal"]
+	elif mission_no == 4:
+		ids = ["m4_recon", "m4_breach"]
 	for pid: String in ids:
 		var target_st := active_state if pid == active_id else INSPECT_STATE_HIDDEN
 		if _inspect_points.has(pid):
@@ -1387,6 +1402,7 @@ func _apply_zone_scar(zone_no: int) -> void:
 	elif zone_no == 3:
 		if _door_ring != null:
 			_door_ring.visible = false
+		_sync_story_inspect_points(3, "", INSPECT_STATE_HIDDEN)
 	elif zone_no == 4:
 		if _track != null:
 			_track.clear_zone_obstacles(WorldRules.M4_BLOCKADE_ZONE_ID)
@@ -1401,6 +1417,7 @@ func _apply_zone_scar(zone_no: int) -> void:
 				mesh.visible = false
 		if _m4_crater_ring != null:
 			_m4_crater_ring.visible = true
+		_sync_story_inspect_points(4, "", INSPECT_STATE_HIDDEN)
 	elif zone_no == 5:
 		if _m5_gen_mesh != null:
 			_m5_gen_mesh.visible = false
@@ -1464,7 +1481,7 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 	elif finished_no == 3:
 		_queue_dialog_beat("m3_to_m4", RADIO_COMPLETE_DURATION)
 	elif finished_no == 4:
-		_queue_dialog_beat("m4_victory", RADIO_COMPLETE_DURATION)
+		_queue_dialog_beat("m4_to_m5", RADIO_COMPLETE_DURATION)
 	elif finished_no == 5:
 		_queue_dialog_beat("m5_victory", RADIO_COMPLETE_DURATION)
 
@@ -1674,6 +1691,8 @@ func build_canyon_bomb_site(
 				if _track != null:
 					_track.register_mission_circle(mx, mz, 0.32, zone_id)
 		_register_inspect_point("m4_recon", Vector3(recon_xz.x, _sample_y(recon_xz.x, recon_xz.y), recon_xz.y), 4.2, m4_root, "Химпробы «ГеоТек»", 3.1)
+		var breach_xz := WorldRules.M4_BREACH_XZ + delta
+		_register_inspect_point("m4_breach", Vector3(breach_xz.x, _sample_y(breach_xz.x, breach_xz.y), breach_xz.y), 5.0, m4_root, "Пробитый проход к шахте", 3.4)
 
 	var bomb_positions: Array[Vector3] = []
 	var bomb_rings: Array[MeshInstance3D] = []
@@ -2528,7 +2547,7 @@ func _reset_mission4() -> void:
 		)
 	for i in _m4_bomb_rings.size():
 		if _m4_bomb_rings[i] != null:
-			_m4_bomb_rings[i].visible = true
+			_m4_bomb_rings[i].visible = false
 	for i in _m4_bomb_meshes.size():
 		if _m4_bomb_meshes[i] != null:
 			_m4_bomb_meshes[i].visible = false
@@ -2540,7 +2559,6 @@ func _reset_mission4() -> void:
 	if _m4_blast_dust != null:
 		_m4_blast_dust.restart()
 		_m4_blast_dust.emitting = false
-	_queue_dialog_beat("m4_start", RADIO_LINE_DURATION)
 
 
 func _reset_mission3() -> void:
@@ -2557,12 +2575,15 @@ func _reset_mission3() -> void:
 		_station_beacon_mat.emission_energy_multiplier = 3.0
 
 	worms.clear()
+
+
+func _start_station_first_wave() -> void:
+	_wave_state = {"wave": 0, "timer": 0.0, "active": false}
 	var first_wave := StationRules.step_waves(_wave_state, 0, 0.0)
 	_current_wave_index = int(first_wave.get("wave_index", 0))
 	var count := int(first_wave.get("spawn", 0))
 	if count > 0:
 		_spawn_station_wave(_current_wave_index, count)
-	_queue_dialog_beat("m3_start", RADIO_LINE_DURATION)
 
 
 func _reset_mission2() -> void:
@@ -2883,92 +2904,122 @@ func _step_mission4(
 	delta: float,
 	buggy_pos: Vector3,
 	speed: float,
+	alive_count: int,
 	input: InputController,
 	campaign: CampaignRules = null
 ) -> Dictionary:
 	if not active or failed or completed:
 		return {"exploded": false, "blast_hit": false}
 
-	var placing_idx := -1
-	for i in _m4_bombs.size():
-		if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
-			placing_idx = i
-			break
+	var stage_id := String(_story_step_info.get("stage_id", ""))
+	var exploded := false
+	var blast_hit := false
 
-	if placing_idx >= 0:
-		if input == null or not input.use_held:
-			BombRules.cancel_place(_m4_bombs[placing_idx])
-			_bomb_progress = 0.0
-		else:
-			var p_res := BombRules.step_place(
-				_m4_bombs[placing_idx],
-				buggy_pos,
-				_m4_bomb_positions[placing_idx],
-				delta,
-				absf(speed),
-				true
-			)
-			var p_status := String(p_res.get("status", BombRules.STATUS_CANCELLED))
-			if p_status == BombRules.STATUS_ARMED:
-				_bomb_progress = 1.0
-				if input != null:
-					input.rumble(0.32, 0.55, 0.18)
-			elif p_status == BombRules.STATUS_CANCELLED:
+	if stage_id == "m4_bombs_assault":
+		var placing_idx := -1
+		for i in _m4_bombs.size():
+			if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
+				placing_idx = i
+				break
+
+		if placing_idx >= 0:
+			if input == null or not input.use_held:
+				BombRules.cancel_place(_m4_bombs[placing_idx])
 				_bomb_progress = 0.0
 			else:
-				_bomb_progress = float(p_res.get("progress", 0.0))
-	elif input != null and input.use_held:
-		for i in _m4_bombs.size():
-			if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE:
-				if BombRules.start_place(_m4_bombs[i], buggy_pos, _m4_bomb_positions[i], absf(speed)):
-					input.rumble(0.15, 0.22, 0.08)
-					break
+				var p_res := BombRules.step_place(
+					_m4_bombs[placing_idx],
+					buggy_pos,
+					_m4_bomb_positions[placing_idx],
+					delta,
+					absf(speed),
+					true
+				)
+				var p_status := String(p_res.get("status", BombRules.STATUS_CANCELLED))
+				if p_status == BombRules.STATUS_ARMED:
+					_bomb_progress = 1.0
+					if input != null:
+						input.rumble(0.32, 0.55, 0.18)
+				elif p_status == BombRules.STATUS_CANCELLED:
+					_bomb_progress = 0.0
+				else:
+					_bomb_progress = float(p_res.get("progress", 0.0))
+		elif input != null and input.use_held:
+			for i in _m4_bombs.size():
+				if String(_m4_bombs[i].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_IDLE:
+					if BombRules.start_place(_m4_bombs[i], buggy_pos, _m4_bomb_positions[i], absf(speed)):
+						input.rumble(0.15, 0.22, 0.08)
+						break
 
-	var twin := BombRules.step_twin_bombs(_m4_bombs, delta, BombRules.SYNC_FUSE_SEC)
-	var placed := int(twin["placed_count"])
-	var all_armed := bool(twin["all_armed"])
-	_m4_bombs_placed_count = placed
-	if placed == 1 and not all_armed and not _m4_one_bomb_announced:
-		_m4_one_bomb_announced = true
-		_queue_dialog_beat("m4_one_bomb", RADIO_LINE_DURATION)
-	if all_armed and not bool(twin["exploded"]) and not _m4_both_armed_announced:
-		_m4_both_armed_announced = true
-		_radio_queue.clear()
-		_queue_dialog_beat("m4_both_armed", RADIO_LINE_DURATION)
-		if input != null:
-			input.rumble(0.42, 0.72, 0.25)
-
-	_sync_m4_bomb_visuals(all_armed)
-	_bomb_fuse_remaining = float(twin["remaining"]) if all_armed else 0.0
-	if all_armed:
-		_m4_bomb_state_hud = BombRules.STATE_ARMED
-		_bomb_progress = 1.0
-	elif placing_idx >= 0 and String(_m4_bombs[placing_idx].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
-		_m4_bomb_state_hud = BombRules.STATE_PLACING
-	elif placed > 0:
-		_m4_bomb_state_hud = BombRules.STATE_ARMED_WAIT
-		_bomb_progress = 0.0
-	else:
-		_m4_bomb_state_hud = BombRules.STATE_IDLE
-		_bomb_progress = 0.0
-
-	if bool(twin["exploded"]):
-		_trigger_m4_explosion()
-		var raw_blast := 0.0
-		for bp in _m4_bomb_positions:
-			raw_blast = maxf(raw_blast, BombRules.blast_damage(buggy_pos, bp))
-		var blast_hit := raw_blast > 0.0
-		if blast_hit:
-			_apply_player_damage(raw_blast, campaign, input)
+		var twin := BombRules.step_twin_bombs(_m4_bombs, delta, BombRules.SYNC_FUSE_SEC)
+		var placed := int(twin["placed_count"])
+		var all_armed := bool(twin["all_armed"])
+		_m4_bombs_placed_count = placed
+		if placed == 1 and not all_armed and not _m4_one_bomb_announced:
+			_m4_one_bomb_announced = true
+			_queue_dialog_beat("m4_one_bomb", RADIO_LINE_DURATION)
+		if all_armed and not bool(twin["exploded"]) and not _m4_both_armed_announced:
+			_m4_both_armed_announced = true
+			_radio_queue.clear()
+			_queue_dialog_beat("m4_both_armed", RADIO_LINE_DURATION)
 			if input != null:
-				input.rumble(0.85, 1.0, 0.45)
-		if not failed:
-			completed = true
-			if input != null and not blast_hit:
-				input.rumble(0.45, 0.78, 0.35)
-		return {"exploded": true, "blast_hit": blast_hit}
+				input.rumble(0.42, 0.72, 0.25)
 
-	return {"exploded": false, "blast_hit": false}
+		_sync_m4_bomb_visuals(all_armed)
+		_bomb_fuse_remaining = float(twin["remaining"]) if all_armed else 0.0
+		if all_armed:
+			_m4_bomb_state_hud = BombRules.STATE_ARMED
+			_bomb_progress = 1.0
+		elif placing_idx >= 0 and String(_m4_bombs[placing_idx].get("state", BombRules.STATE_IDLE)) == BombRules.STATE_PLACING:
+			_m4_bomb_state_hud = BombRules.STATE_PLACING
+		elif placed > 0:
+			_m4_bomb_state_hud = BombRules.STATE_ARMED_WAIT
+			_bomb_progress = 0.0
+		else:
+			_m4_bomb_state_hud = BombRules.STATE_IDLE
+			_bomb_progress = 0.0
+
+		if bool(twin["exploded"]):
+			exploded = true
+			_m4_bomb_state_hud = BombRules.STATE_EXPLODED
+			_bomb_fuse_remaining = 0.0
+			_bomb_progress = 0.0
+			_trigger_m4_explosion()
+			var raw_blast := 0.0
+			for bp in _m4_bomb_positions:
+				raw_blast = maxf(raw_blast, BombRules.blast_damage(buggy_pos, bp))
+			blast_hit = raw_blast > 0.0
+			if blast_hit:
+				_apply_player_damage(raw_blast, campaign, input)
+				if input != null:
+					input.rumble(0.85, 1.0, 0.45)
+			if failed:
+				return {"exploded": true, "blast_hit": blast_hit}
+			_hide_all_worms()
+			worms.clear()
+
+	var step := _step_story_common(delta, buggy_pos, speed, alive_count, input, {
+		"bomb_state": _m4_bomb_state_hud,
+		"bomb_exploded": exploded,
+	})
+	var comp_id := String(step.get("completed_stage_id", ""))
+	if comp_id == "m4_inspect_recon":
+		_spawn_zone_worms(4)
+		for ring in _m4_bomb_rings:
+			if ring != null:
+				ring.visible = true
+		if input != null:
+			input.rumble(0.35, 0.65, 0.25)
+	elif not comp_id.is_empty():
+		if input != null:
+			input.rumble(0.22, 0.42, 0.20)
+	if bool(step.get("mission_done", false)):
+		completed = true
+		_sync_story_inspect_points(4, "", INSPECT_STATE_HIDDEN)
+		if input != null:
+			input.rumble(0.45, 0.78, 0.35)
+
+	return {"exploded": exploded, "blast_hit": blast_hit}
 
 
 func _sync_m4_bomb_visuals(all_armed: bool) -> void:
@@ -3338,76 +3389,109 @@ func _trigger_m2_explosion() -> void:
 func _step_mission3(
 	delta: float,
 	buggy_pos: Vector3,
+	speed: float,
 	input: InputController,
 	campaign: CampaignRules = null
 ) -> bool:
 	if not active or failed or completed:
 		return false
 
+	var stage_id := String(_story_step_info.get("stage_id", ""))
 	var player_hit := false
+	var defense_done := false
 	var alive_positions: Array[Vector3] = []
-	for i in worms.size():
-		var w := worms[i]
-		if bool(w.get("dead", false)) or float(w.get("hp", WormRules.WORM_HP)) <= 0.0:
-			continue
 
-		var w_pos := w.get("pos", Vector3.ZERO) as Vector3
-		var target_kind := StationRules.pick_target(w_pos, buggy_pos, _station_door_pos)
-		if String(w.get("phase", "")) == WormRules.PHASE_DORMANT:
-			w["phase"] = WormRules.PHASE_APPROACH
-		if target_kind == StationRules.TARGET_STATION and not bool(w.get("targeting_decoy", false)) and String(w.get("phase", "")) == WormRules.PHASE_APPROACH:
-			w["target_pos"] = _station_door_pos
+	if stage_id == "m3_defend_waves":
+		for i in worms.size():
+			var w := worms[i]
+			if bool(w.get("dead", false)) or float(w.get("hp", WormRules.WORM_HP)) <= 0.0:
+				continue
 
-		var target_pos := _station_door_pos if target_kind == StationRules.TARGET_STATION else buggy_pos
-		var target_state := {
-			"pos": target_pos,
-			"speed": 0.0,
-			"noise_radius": 30.0,
-			"decoys": _decoys,
-		}
-		var next_w := WormRules.step_worm(w, target_state, delta, Callable(), _decoys)
-		if bool(next_w.get("just_attacked", false)):
-			var atk: Dictionary = next_w.get("last_attack", {})
-			if target_kind == StationRules.TARGET_PLAYER and bool(atk.get("hit", false)):
-				_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
-				player_hit = true
-			_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
-		worms[i] = next_w
-		if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
-			alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)
+			var w_pos := w.get("pos", Vector3.ZERO) as Vector3
+			var target_kind := StationRules.pick_target(w_pos, buggy_pos, _station_door_pos)
+			if String(w.get("phase", "")) == WormRules.PHASE_DORMANT:
+				w["phase"] = WormRules.PHASE_APPROACH
+			if target_kind == StationRules.TARGET_STATION and not bool(w.get("targeting_decoy", false)) and String(w.get("phase", "")) == WormRules.PHASE_APPROACH:
+				w["target_pos"] = _station_door_pos
 
-	var st_res := StationRules.step_station(_station, worms, _station_door_pos, buggy_pos, delta)
-	if _door_ring != null:
-		var ring_pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
-		_door_ring.scale = Vector3(ring_pulse, 1.0, ring_pulse)
-		if _door_ring_mat != null:
-			var chewing := int(st_res.get("chewing", 0)) > 0
-			var ring_col := Color(1.0, 0.30, 0.16, 0.86) if chewing else Color(0.28, 0.82, 1.0, 0.72)
-			_door_ring_mat.albedo_color = ring_col
-			_door_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
+			var target_pos := _station_door_pos if target_kind == StationRules.TARGET_STATION else buggy_pos
+			var target_state := {
+				"pos": target_pos,
+				"speed": 0.0,
+				"noise_radius": 30.0,
+				"decoys": _decoys,
+			}
+			var next_w := WormRules.step_worm(w, target_state, delta, Callable(), _decoys)
+			if bool(next_w.get("just_attacked", false)):
+				var atk: Dictionary = next_w.get("last_attack", {})
+				if target_kind == StationRules.TARGET_PLAYER and bool(atk.get("hit", false)):
+					_apply_player_damage(float(atk.get("damage", WormRules.DAMAGE_PER_HIT)), campaign, input)
+					player_hit = true
+				_consume_decoy_ids(atk.get("consumed_decoy_ids", []) as Array)
+			worms[i] = next_w
+			if not bool(next_w.get("dead", false)) and float(next_w.get("hp", WormRules.WORM_HP)) > 0.0:
+				alive_positions.append(next_w.get("pos", Vector3.ZERO) as Vector3)
 
-	if bool(st_res.get("destroyed", false)):
-		failed = true
+		var st_res := StationRules.step_station(_station, worms, _station_door_pos, buggy_pos, delta)
+		if _door_ring != null:
+			var ring_pulse := 0.97 + 0.03 * sin(_elapsed * 4.0)
+			_door_ring.scale = Vector3(ring_pulse, 1.0, ring_pulse)
+			if _door_ring_mat != null:
+				var chewing := int(st_res.get("chewing", 0)) > 0
+				var ring_col := Color(1.0, 0.30, 0.16, 0.86) if chewing else Color(0.28, 0.82, 1.0, 0.72)
+				_door_ring_mat.albedo_color = ring_col
+				_door_ring_mat.emission = Color(ring_col.r, ring_col.g, ring_col.b)
+
+		if bool(st_res.get("destroyed", false)):
+			failed = true
+			if input != null:
+				input.rumble(0.85, 1.0, 0.45)
+			return player_hit
+
+		if failed:
+			return player_hit
+
+		var wave_res := StationRules.step_waves(_wave_state, alive_positions.size(), delta)
+		_current_wave_index = int(wave_res.get("wave_index", _current_wave_index))
+		var spawn_count := int(wave_res.get("spawn", 0))
+		if spawn_count > 0:
+			_spawn_station_wave(_current_wave_index, spawn_count)
+			if _current_wave_index == 1:
+				_queue_dialog_beat("m3_wave2", RADIO_LINE_DURATION)
+			elif _current_wave_index == 2:
+				_queue_dialog_beat("m3_wave3", RADIO_LINE_DURATION)
+		elif bool(wave_res.get("done", false)):
+			defense_done = true
+	else:
+		if _door_ring != null and _door_ring_mat != null:
+			_door_ring_mat.albedo_color = Color(0.28, 0.82, 1.0, 0.72)
+			_door_ring_mat.emission = Color(0.28, 0.82, 1.0)
+
+	var door_xz := Vector2(_station_door_pos.x, _station_door_pos.z)
+	var outside := stage_id == "m3_defend_waves" and Vector2(buggy_pos.x, buggy_pos.z).distance_to(door_xz) > StationRules.LEASH_RADIUS
+	var step := _step_story_common(delta, buggy_pos, speed, alive_positions.size(), input, {
+		"defense_done": defense_done,
+		"outside_leash": outside,
+		"station_door_xz": door_xz,
+	})
+	var comp_id := String(step.get("completed_stage_id", ""))
+	if comp_id == "m3_activate_terminal":
+		_start_station_first_wave()
 		if input != null:
-			input.rumble(0.85, 1.0, 0.45)
-		return player_hit
-
-	if failed:
-		return player_hit
-
-	var wave_res := StationRules.step_waves(_wave_state, alive_positions.size(), delta)
-	_current_wave_index = int(wave_res.get("wave_index", _current_wave_index))
-	var spawn_count := int(wave_res.get("spawn", 0))
-	if spawn_count > 0:
-		_spawn_station_wave(_current_wave_index, spawn_count)
-		if _current_wave_index == 1:
-			_queue_dialog_beat("m3_wave2", RADIO_LINE_DURATION)
-		elif _current_wave_index == 2:
-			_queue_dialog_beat("m3_wave3", RADIO_LINE_DURATION)
-	elif bool(wave_res.get("done", false)) and not completed:
+			input.rumble(0.35, 0.65, 0.25)
+	elif comp_id == "m3_defend_waves":
+		_hide_all_worms()
+		worms.clear()
+		if input != null:
+			input.rumble(0.22, 0.40, 0.18)
+	elif not comp_id.is_empty():
+		if input != null:
+			input.rumble(0.25, 0.45, 0.20)
+	if bool(step.get("mission_done", false)):
 		completed = true
+		_sync_story_inspect_points(3, "", INSPECT_STATE_HIDDEN)
 		if input != null:
-			input.rumble(0.25, 0.45, 0.22)
+			input.rumble(0.30, 0.55, 0.25)
 
 	return player_hit
 
@@ -3573,8 +3657,17 @@ func _m6_objective(alive_count: int) -> String:
 
 func _active_mission_objective(alive_count: int, buggy_pos: Vector3) -> String:
 	if StoryRules.has_story_stages(_mission_no) and not _story_step_info.is_empty():
+		var st_id := String(_story_step_info.get("stage_id", ""))
 		if _mission_no == 2 and String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
 			return "БЕГИ ИЗ ЗОНЫ ВЗРЫВА! Бомба %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
+		if st_id == "m3_defend_waves":
+			var out := active and _xz_distance(buggy_pos, _station_door_pos) > StationRules.LEASH_RADIUS
+			if out:
+				return "Вернись к станции!"
+		if st_id == "m4_bombs_assault":
+			if _m4_bomb_state_hud == BombRules.STATE_ARMED:
+				return "Уезжай на восток! Подрыв %.0f с" % maxf(_bomb_fuse_remaining, 0.0)
+			return "Заложи заряды A и B [E] (%d/2)" % _m4_bombs_placed_count
 		var story_obj := String(_story_step_info.get("objective", ""))
 		if not story_obj.is_empty():
 			return story_obj
@@ -3857,7 +3950,7 @@ func build_defense_site(
 		if _track != null:
 			_track.register_mission_circle(term_w.x, term_w.z, 0.65, zone_id)
 			_track.register_mission_circle(ammo_w.x, ammo_w.z, 0.90, zone_id)
-		_register_inspect_point("m3_terminal", Vector3(term_w.x, _sample_y(term_w.x, term_w.z), term_w.z), 3.6, parent_root, "Терминал логов PSS", 2.5)
+		_register_inspect_point("m3_terminal", Vector3(term_w.x, _sample_y(term_w.x, term_w.z), term_w.z), 4.2, parent_root, "Терминал логов PSS", 2.5)
 
 	var door_ring := _make_ground_ring(
 		"StationDoorRing",

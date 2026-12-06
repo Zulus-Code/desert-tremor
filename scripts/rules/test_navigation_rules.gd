@@ -237,3 +237,27 @@ func _test_story_stage_markers() -> void:
 	})
 	_check(nav2.size() == 1 and String(nav2[0]["id"]) == "m2_inspect_relay", "M2 step 1 nav marker points to GeoTecRelay")
 	_check(nav2[0]["world_xz"] == WorldRules.m2_relay_xz(), "M2 step 1 world_xz matches relay position")
+
+	var st3 := StoryRules.make_state(3)
+	var m3_term := StoryRules.get_nav_marker(st3, {})
+	var nav3 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 3,
+		"pos_xz": WorldRules.M3_APPROACH_XZ,
+		"fwd_xz": Vector2(0.0, 1.0),
+		"story_marker": m3_term,
+	})
+	_check(nav3.size() == 1 and String(nav3[0]["id"]) == "m3_activate_terminal", "M3 step 1 marker points to PssLogTerminal")
+	_check(nav3[0]["world_xz"] == WorldRules.m3_terminal_xz(), "M3 step 1 world_xz matches terminal")
+
+	var st4 := StoryRules.make_state(4)
+	var m4_rec := StoryRules.get_nav_marker(st4, {})
+	var nav4 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 4,
+		"pos_xz": WorldRules.ZONE_CANYON_XZ + Vector2(26.0, 0.0),
+		"fwd_xz": Vector2(-1.0, 0.0),
+		"story_marker": m4_rec,
+	})
+	_check(nav4.size() == 1 and String(nav4[0]["id"]) == "m4_inspect_recon", "M4 step 1 marker points to M4_RECON_XZ")
+	_check(nav4[0]["world_xz"] == WorldRules.M4_RECON_XZ, "M4 step 1 world_xz matches field recon spot")

@@ -1556,6 +1556,14 @@ func _format_context_prompt(code: String, device: String) -> String:
 			msg = "Удерживайте %s — осмотреть ретранслятор «ГеоТек»" % use_btn
 		"inspect_relay_scan":
 			msg = "Удерживайте %s — считать сигнал ретранслятора" % use_btn
+		"inspect_m3_terminal_start":
+			msg = "Удерживайте %s — запустить глушилку и перехват логов" % use_btn
+		"inspect_m3_terminal_logs":
+			msg = "Удерживайте %s — забрать ключ-пакет и апгрейд радара" % use_btn
+		"inspect_m4_recon":
+			msg = "Удерживайте %s — осмотреть химпробы и зонд «ГеоТек»" % use_btn
+		"inspect_m4_breach":
+			msg = "Удерживайте %s — осмотреть пробитый проход к шахте" % use_btn
 		"inspecting":
 			msg = "Идёт сканирование (%s)..." % use_btn
 		"stop_to_inspect":
@@ -1629,19 +1637,23 @@ func _mission_progress_detail(
 		parts.append("Шаг %d/%d" % [int(extra.get("story_step_index", 1)), story_total])
 	if worms_total > 0 and mission_no != 3 and mission_no != 6:
 		parts.append("Черви: %d/%d" % [worms_alive, worms_total])
+	var story_stage := String(extra.get("story_stage_id", ""))
 	if bomb_state == BombRules.STATE_ARMED:
 		var fuse := float(extra.get("bomb_fuse_remaining", 0.0))
 		parts.append("Бомбы: 2/2 · %.1f с" % fuse if mission_no == 4 else "Бомба: %.1f с" % fuse)
-	elif mission_no == 4:
+	elif mission_no == 4 and (story_stage == "m4_bombs_assault" or story_stage.is_empty()):
 		parts.append("Заряды: %d/%d" % [int(extra.get("m4_bombs_placed", 0)), int(extra.get("m4_bombs_total", 2))])
 
 	if mission_no == 3:
 		var st_hp := float(extra.get("station_hp", StationRules.STATION_HP))
 		var st_max := maxf(float(extra.get("station_max_hp", StationRules.STATION_HP)), 1.0)
 		var st_pct := clampi(roundi((st_hp / st_max) * 100.0), 0, 100)
-		var wave_num := int(extra.get("wave_num", 1))
-		var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
-		parts.append("Волна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct])
+		if story_stage == "m3_defend_waves" or story_stage.is_empty():
+			var wave_num := int(extra.get("wave_num", 1))
+			var wave_total := int(extra.get("wave_total", StationRules.WAVE_SIZES.size()))
+			parts.append("Волна %d/%d · Станция %d%%" % [wave_num, wave_total, st_pct])
+		else:
+			parts.append("Станция %d%%" % st_pct)
 	elif mission_no == 5:
 		if bool(extra.get("m5_generator_destroyed", false)):
 			parts.append("Генератор СНЕСЁН · Радар ЧИСТ")

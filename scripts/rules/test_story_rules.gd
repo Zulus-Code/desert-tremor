@@ -15,6 +15,8 @@ func _initialize() -> void:
 	_test_m1_full_progression()
 	_test_m1_dialog_timeout_and_reset()
 	_test_m2_full_progression()
+	_test_m3_full_progression()
+	_test_m4_full_progression()
 
 	if _failed > 0:
 		push_error("test_story_rules: %d failure(s)" % _failed)
@@ -27,11 +29,15 @@ func _initialize() -> void:
 func _test_stage_availability() -> void:
 	_check(StoryRules.has_story_stages(1), "M1 uses StoryRules stages")
 	_check(StoryRules.has_story_stages(2), "M2 uses StoryRules stages")
-	for mno: int in [0, 3, 4, 5, 6]:
+	_check(StoryRules.has_story_stages(3), "M3 uses StoryRules stages")
+	_check(StoryRules.has_story_stages(4), "M4 uses StoryRules stages")
+	for mno: int in [0, 5, 6]:
 		_check(not StoryRules.has_story_stages(mno), "M%d does not use StoryRules" % mno)
 		_check(StoryRules.get_mission_stages(mno).is_empty(), "M%d stages empty" % mno)
 	_check(StoryRules.get_mission_stages(1).size() == 6, "M1 has 6 active stages")
 	_check(StoryRules.get_mission_stages(2).size() == 4, "M2 has 4 active stages")
+	_check(StoryRules.get_mission_stages(3).size() == 4, "M3 has 4 active stages")
+	_check(StoryRules.get_mission_stages(4).size() == 4, "M4 has 4 active stages")
 
 
 func _test_m1_full_progression() -> void:
@@ -162,3 +168,79 @@ func _test_m2_full_progression() -> void:
 	res = StoryRules.step_stage(st, {"buggy_xz": relay_xz, "speed": 0.0, "use_held": true}, 1.4)
 	_check(String(res.get("completed_stage_id", "")) == "m2_post_scan", "post scan completed")
 	_check(bool(res.get("mission_done", false)), "M2 done after post scan")
+
+
+func _test_m3_full_progression() -> void:
+	var st := StoryRules.make_state(3)
+	var term_xz := WorldRules.m3_terminal_xz()
+	_check(String(StoryRules.current_stage(st).get("id", "")) == "m3_activate_terminal", "M3 starts at terminal activation")
+	_check(StoryRules.get_nav_marker(st, {}).get("world_xz", Vector2.ZERO) == term_xz, "M3 step 1 marker points to PssLogTerminal")
+
+	# Hold E at terminal -> activates counter-jammer & wave defense
+	var res := StoryRules.step_stage(st, {"buggy_xz": term_xz, "speed": 0.0, "use_held": true}, 1.4)
+	_check(String(res.get("completed_stage_id", "")) == "m3_activate_terminal", "M3 terminal start completed")
+	_check(String(res.get("entered_stage_id", "")) == "m3_defend_waves", "entered m3_defend_waves")
+	_check(String(res.get("entered_beat", "")) == "m3_start", "m3_start beat queued")
+
+	# Defense waves stay open even if worms_alive == 0 between waves until defense_done is true
+	res = StoryRules.step_stage(st, {"buggy_xz": term_xz, "worms_alive": 0, "defense_done": false}, 0.2)
+	_check(String(res.get("stage_id", "")) == "m3_defend_waves", "defense stage does not exit early between waves")
+	var nav_outside := StoryRules.get_nav_marker(st, {"outside_leash": true, "station_door_xz": WorldRules.ZONE_SALT_FLATS_XZ})
+	_check(String(nav_outside.get("kind", "")) == "urgent", "outside leash shows urgent return marker on M3")
+
+	# Waves finished -> unlocks final terminal log pickup
+	res = StoryRules.step_stage(st, {"buggy_xz": term_xz, "worms_alive": 0, "defense_done": true}, 0.1)
+	_check(String(res.get("completed_stage_id", "")) == "m3_defend_waves", "defense completed")
+	_check(String(res.get("entered_stage_id", "")) == "m3_collect_logs", "entered m3_collect_logs")
+	_check(String(res.get("entered_beat", "")) == "m3_waves_cleared", "m3_waves_cleared queued")
+
+	# Collect logs -> team debrief
+	res = StoryRules.step_stage(st, {"buggy_xz": term_xz, "speed": 0.0, "use_held": true}, 1.4)
+	_check(String(res.get("completed_stage_id", "")) == "m3_collect_logs", "logs collected")
+	_check(String(res.get("entered_stage_id", "")) == "m3_debrief", "entered m3_debrief")
+	_check(String(res.get("entered_beat", "")) == "m3_debrief", "m3_debrief queued")
+	_check(not bool(res.get("mission_done", true)), "M3 waits on radio debrief")
+
+	res = StoryRules.step_stage(st, {"radio_busy": false}, 0.4)
+	_check(bool(res.get("mission_done", false)), "M3 finishes after radio debrief")
+
+	var reset_st := StoryRules.make_state(3)
+	_check(int(reset_st.get("index", -1)) == 0, "M3 make_state resets to step 0")
+
+
+func _test_m4_full_progression() -> void:
+	var st := StoryRules.make_state(4)
+	_check(String(StoryRules.current_stage(st).get("id", "")) == "m4_inspect_recon", "M4 starts at m4_inspect_recon")
+	_check(StoryRules.get_nav_marker(st, {}).get("world_xz", Vector2.ZERO) == WorldRules.M4_RECON_XZ, "M4 step 1 points to M4_RECON_XZ")
+
+	# Inspect field recon station -> unlocks twin bombs + acid spitters
+	var res := StoryRules.step_stage(st, {"buggy_xz": WorldRules.M4_RECON_XZ, "speed": 0.0, "use_held": true}, 1.4)
+	_check(String(res.get("completed_stage_id", "")) == "m4_inspect_recon", "M4 recon completed")
+	_check(String(res.get("entered_stage_id", "")) == "m4_bombs_assault", "entered m4_bombs_assault")
+	_check(String(res.get("entered_beat", "")) == "m4_recon_done", "m4_recon_done queued")
+
+	# Armed twin bombs escape points toward M4_ESCAPE_XZ
+	var nav_armed := StoryRules.get_nav_marker(st, {"bomb_state": BombRules.STATE_ARMED})
+	_check(String(nav_armed.get("kind", "")) == "urgent", "M4 armed bombs marker is urgent")
+	_check(nav_armed.get("world_xz", Vector2.ZERO) == WorldRules.M4_ESCAPE_XZ, "M4 armed bombs escape to M4_ESCAPE_XZ")
+
+	# Twin bomb explosion advances to breach inspection instead of instant mission completion
+	res = StoryRules.step_stage(st, {"buggy_xz": WorldRules.M4_ESCAPE_XZ, "bomb_exploded": true}, 0.1)
+	_check(String(res.get("completed_stage_id", "")) == "m4_bombs_assault", "M4 twin bombs exploded")
+	_check(String(res.get("entered_stage_id", "")) == "m4_inspect_breach", "entered m4_inspect_breach")
+	_check(String(res.get("entered_beat", "")) == "m4_breach_clear", "m4_breach_clear queued")
+	_check(not bool(res.get("mission_done", true)), "M4 stays open for north breach inspect")
+
+	# Inspect breach -> intercept dialog
+	res = StoryRules.step_stage(st, {"buggy_xz": WorldRules.M4_BREACH_XZ, "speed": 0.0, "use_held": true}, 1.1)
+	_check(String(res.get("completed_stage_id", "")) == "m4_inspect_breach", "M4 breach inspect completed")
+	_check(String(res.get("entered_stage_id", "")) == "m4_intercept", "entered m4_intercept")
+	_check(String(res.get("entered_beat", "")) == "m4_victory", "m4_victory queued")
+
+	res = StoryRules.step_stage(st, {"radio_busy": true}, 0.2)
+	_check(not bool(res.get("mission_done", true)), "M4 intercept waits while radio busy")
+	res = StoryRules.step_stage(st, {"radio_busy": false}, 0.2)
+	_check(bool(res.get("mission_done", false)), "M4 completes after GeoTec intercept dialog")
+
+	var reset_st := StoryRules.make_state(4)
+	_check(int(reset_st.get("index", -1)) == 0, "M4 make_state resets to step 0")
