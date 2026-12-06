@@ -711,3 +711,52 @@ static func _build_epilogue_stages() -> Array[Dictionary]:
 			"on_enter_beat": "m6_cleanup_done",
 		},
 	]
+
+
+## Formats a concise pause-menu status string including the active Campaign 2.0 mini-step.
+static func format_pause_summary(
+	mode: String,
+	mission_no: int,
+	mission_title: String,
+	ctx: Dictionary = {}
+) -> String:
+	var summary := "Пауза — Миссия %d: %s" % [mission_no, mission_title]
+	if mode == CampaignRules.MODE_CLEANUP:
+		var c_rem := int(ctx.get("cleanup_remaining", 0))
+		var c_tot := int(ctx.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
+		summary = "Пауза — Финальная зачистка (осталось %d/%d)" % [c_rem, c_tot]
+	elif mode == CampaignRules.MODE_EPILOGUE:
+		var ep_info: Dictionary = ctx.get("epilogue_info", {}) as Dictionary
+		var ep_obj := String(ep_info.get("objective", "")).strip_edges()
+		summary = "Пауза — Финальный доклад в штабе PSS" if ep_obj.is_empty() else "Пауза — Финал · %s" % ep_obj
+	elif mode == CampaignRules.MODE_FREEROAM:
+		summary = "Победа — Долина Перфекшн зачищена на 100%"
+	elif mode == CampaignRules.MODE_CONTRACT_TRANSIT or mode == CampaignRules.MODE_CONTRACT_ACTIVE or mode == CampaignRules.MODE_CONTRACT_RETURN:
+		summary = _format_contract_pause(mode, ctx)
+	elif mode == CampaignRules.MODE_TRANSIT:
+		summary = "Пауза — Перегон к Миссии %d: %s" % [mission_no, mission_title]
+	elif bool(ctx.get("failed", false)):
+		summary = "Провалена Миссия %d: %s" % [mission_no, mission_title]
+	elif mode == CampaignRules.MODE_ACTIVE:
+		var st_info: Dictionary = ctx.get("story_info", {}) as Dictionary
+		var steps_total := int(st_info.get("steps_total", 0))
+		if steps_total > 0:
+			var step_num := int(st_info.get("step_num", 1))
+			var step_obj := String(st_info.get("objective", "")).strip_edges()
+			summary = "Пауза — Миссия %d: %s · Шаг %d/%d" % [mission_no, mission_title, step_num, steps_total]
+			if not step_obj.is_empty():
+				summary = "%s · %s" % [summary, step_obj]
+	return summary
+
+
+static func _format_contract_pause(mode: String, ctx: Dictionary) -> String:
+	var c_title := String(ctx.get("contract_title", "")).strip_edges()
+	if c_title.is_empty():
+		c_title = "Контракт PSS"
+	if bool(ctx.get("failed", false)):
+		return "Провален контракт: %s" % c_title
+	if mode == CampaignRules.MODE_CONTRACT_TRANSIT:
+		return "Пауза — Выезд на контракт: %s" % c_title
+	if mode == CampaignRules.MODE_CONTRACT_RETURN:
+		return "Пауза — Возврат в Гараж PSS (%s)" % c_title
+	return "Пауза — Контракт: %s" % c_title

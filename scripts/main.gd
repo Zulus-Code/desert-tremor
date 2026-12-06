@@ -471,17 +471,19 @@ func _menu_status_text() -> String:
 		return ""
 	var info := MenuRules.get_mission_info(campaign.target_mission_no)
 	var title := String(info.get("title", ""))
-	if campaign.mode == CampaignRules.MODE_CLEANUP:
-		return "Пауза — Финальная зачистка (осталось %d/%d)" % [campaign.cleanup_remaining, CampaignRules.CLEANUP_TOTAL]
-	if campaign.mode == CampaignRules.MODE_EPILOGUE:
-		return "Пауза — Финальный доклад на базе PSS"
-	if campaign.mode == CampaignRules.MODE_FREEROAM:
-		return "Победа — Долина Перфекшн зачищена на 100%"
-	if campaign.mode == CampaignRules.MODE_TRANSIT:
-		return "Пауза — Перегон к Миссии %d: %s" % [campaign.target_mission_no, title]
-	if mission.failed:
-		return "Провалена Миссия %d: %s" % [campaign.target_mission_no, title]
-	return "Пауза — Миссия %d: %s" % [campaign.target_mission_no, title]
+	var st_raw: Variant = mission.get(&"_story_step_info")
+	var ep_raw: Variant = mission.get(&"_epilogue_step_info")
+	var story_info: Dictionary = st_raw as Dictionary if st_raw is Dictionary else {}
+	var epilogue_info: Dictionary = ep_raw as Dictionary if ep_raw is Dictionary else {}
+	var contract_title := String(campaign.active_contract.get("title", ""))
+	return StoryRules.format_pause_summary(campaign.mode, campaign.target_mission_no, title, {
+		"story_info": story_info,
+		"epilogue_info": epilogue_info,
+		"cleanup_remaining": campaign.cleanup_remaining,
+		"cleanup_total": CampaignRules.CLEANUP_TOTAL,
+		"failed": mission.failed,
+		"contract_title": contract_title,
+	})
 
 
 func _reset_buggy() -> void:

@@ -382,6 +382,7 @@ class _WorldMapCanvas extends Control:
 				var zsz := font.get_string_size(zlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
 				draw_string(font, npos + Vector2(-zsz.x * 0.5, -nrad - 5.0), zlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.92, 0.94, 0.88, 0.82))
 
+		var mode := String(map_state.get("campaign_mode", CampaignRules.MODE_TRANSIT))
 		var gp := _to_canvas(WorldRules.GARAGE_POS_XZ, origin, map_size, half_w)
 		var rep_ready := bool(map_state.get("garage_repair_ready", false))
 		var g_col := Color(0.36, 0.96, 0.58, 0.98) if rep_ready else Color(0.45, 0.86, 0.86, 0.92)
@@ -389,12 +390,19 @@ class _WorldMapCanvas extends Control:
 		if rep_ready:
 			var rp := 8.5 + 2.0 * sin(pulse_time * 5.0)
 			draw_arc(gp, rp, 0.0, TAU, 24, g_col, 1.5)
+		var hq_pos := _to_canvas(WorldRules.PSS_HQ_POS_XZ, origin, map_size, half_w)
+		var ep_active := mode == CampaignRules.MODE_EPILOGUE
+		var hq_col := Color(1.0, 0.84, 0.28, 0.98) if ep_active else Color(0.96, 0.72, 0.34, 0.88)
+		draw_rect(Rect2(hq_pos - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), hq_col)
+		if ep_active:
+			var hp_ring := 9.0 + 2.0 * sin(pulse_time * 5.0)
+			draw_arc(hq_pos, hp_ring, 0.0, TAU, 24, hq_col, 1.6)
 		if font != null:
-			draw_string(font, gp + Vector2(-28.0, 18.0), "Гараж PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, g_col)
+			draw_string(font, gp + Vector2(-58.0, 18.0), "Гараж PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, g_col)
+			draw_string(font, hq_pos + Vector2(6.0, -7.0), "Штаб PSS", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, hq_col)
 
 		var completed: Dictionary = map_state.get("completed_zones", {})
 		var target_no := int(map_state.get("target_mission_no", 1))
-		var mode := String(map_state.get("campaign_mode", CampaignRules.MODE_TRANSIT))
 		for z: Dictionary in WorldRules.get_all_zones():
 			var zid := int(z.get("zone_id", 0))
 			var wp := z.get("waypoint_xz", Vector2.ZERO) as Vector2

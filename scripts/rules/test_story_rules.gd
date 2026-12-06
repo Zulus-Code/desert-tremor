@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_m3_full_progression()
 	_test_m4_full_progression()
 	_test_m5_m6_and_epilogue()
+	_test_pause_summary_formatting()
 
 	if _failed > 0:
 		push_error("test_story_rules: %d failure(s)" % _failed)
@@ -300,3 +301,37 @@ func _test_m5_m6_and_epilogue() -> void:
 	_check(StoryRules.get_nav_marker(ep, {}).get("world_xz", Vector2.ZERO) == WorldRules.EPILOGUE_REPORT_XZ, "epilogue marker points to PSS HQ")
 	res = StoryRules.step_stage(ep, {"buggy_xz": WorldRules.EPILOGUE_REPORT_XZ, "speed": 0.0, "use_held": true}, 1.25)
 	_check(bool(res.get("mission_done", false)), "holding E at PSS HQ finishes epilogue dossier submission")
+
+
+func _test_pause_summary_formatting() -> void:
+	var active_txt := StoryRules.format_pause_summary(
+		CampaignRules.MODE_ACTIVE,
+		1,
+		"Пропавший скот",
+		{"story_info": {"step_num": 2, "steps_total": 6, "objective": "Осмотри жёлтый зонд"}}
+	)
+	_check("Миссия 1: Пропавший скот" in active_txt and "Шаг 2/6" in active_txt and "Осмотри жёлтый зонд" in active_txt, "active pause summary includes mini-step and objective")
+
+	var ep_txt := StoryRules.format_pause_summary(
+		CampaignRules.MODE_EPILOGUE,
+		6,
+		"Охота на матку",
+		{"epilogue_info": {"objective": "Вернись к штабу PSS и передай досье [E]"}}
+	)
+	_check("Финал" in ep_txt and "досье" in ep_txt, "epilogue pause summary displays PSS dossier objective")
+
+	var cleanup_txt := StoryRules.format_pause_summary(
+		CampaignRules.MODE_CLEANUP,
+		6,
+		"Охота на матку",
+		{"cleanup_remaining": 2, "cleanup_total": 3}
+	)
+	_check("2/3" in cleanup_txt, "cleanup pause summary keeps straggler counter")
+
+	var contract_txt := StoryRules.format_pause_summary(
+		CampaignRules.MODE_CONTRACT_ACTIVE,
+		1,
+		"",
+		{"contract_title": "Тихая разведка"}
+	)
+	_check("Контракт" in contract_txt and "Тихая разведка" in contract_txt, "contract pause summary displays contract title")

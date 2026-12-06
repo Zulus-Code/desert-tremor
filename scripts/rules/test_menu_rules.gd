@@ -20,6 +20,7 @@ func _init() -> void:
 	_test_net_hunt_entries()
 	_test_contract_board_navigation_preserves_indices()
 	_test_title_mode_poster_and_surface_transitions()
+	_test_campaign_subtitles()
 	if _fails == 0:
 		print("ALL MENU RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -292,3 +293,17 @@ func _test_title_mode_poster_and_surface_transitions() -> void:
 
 	var to_title := menu.activate_entry(4)
 	_check(String(to_title["action"]) == "main_menu" and menu.is_title_mode() and menu.menu_surface_mode() == "title", "Main Menu restores title mode and poster")
+
+
+func _test_campaign_subtitles() -> void:
+	var missions := MenuRules.get_missions()
+	_check(missions.size() == MenuRules.MISSION_COUNT, "all 6 campaign missions listed")
+	for m: Dictionary in missions:
+		var sub := String(m.get("subtitle", ""))
+		_check(not sub.is_empty() and sub.length() <= 80, "mission %d subtitle concise and non-empty" % int(m.get("no", 0)))
+	_check("зонд" in String(missions[0]["subtitle"]), "M1 subtitle reflects Val probe hunt")
+	_check("ретранслятор" in String(missions[1]["subtitle"]), "M2 subtitle reflects GeoTec relay and blast")
+	_check("глушилка" in String(missions[2]["subtitle"]) and "логи" in String(missions[2]["subtitle"]), "M3 subtitle reflects PSS terminal & waves")
+	_check("химпробы" in String(missions[3]["subtitle"]) and "проход" in String(missions[3]["subtitle"]), "M4 subtitle reflects recon, bombs, breach & intercept")
+	_check("архив" in String(missions[4]["subtitle"]) and "чёрный ящик" in String(missions[4]["subtitle"]), "M5 subtitle reflects archive, generator & black box")
+	_check("лаба" in String(missions[5]["subtitle"]) and "3 беглеца" in String(missions[5]["subtitle"]), "M6 subtitle reflects mobile lab, boss, 3 stragglers & HQ")
