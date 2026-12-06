@@ -898,7 +898,7 @@ func update(
 		"bomb_fuse_remaining": _bomb_fuse_remaining,
 		"m4_bombs_placed": _m4_bombs_placed_count,
 		"m4_bombs_total": 2,
-		"buggy_on_rock": active and _mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
+		"buggy_on_rock": active and ((_mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z)) or (_mission_no == 6 and _is_m6_rock_cover(buggy_pos.x, buggy_pos.z))),
 		"damage_mult_reward": reward_dmg,
 		"boost_cooldown_mult": boost_cd_mult,
 		"station_hp": float(_station.get("hp", StationRules.STATION_HP)),
@@ -1545,13 +1545,20 @@ func _step_standard_worms(
 	campaign: CampaignRules = null
 ) -> bool:
 	var just_hit := false
-	var rock_check := Callable(self, "_is_worm_rock_blocked") if _mission_no == 4 else Callable()
+	var rock_check := Callable()
+	var player_on_rock := false
+	if _mission_no == 4:
+		rock_check = Callable(self, "_is_worm_rock_blocked")
+		player_on_rock = WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z)
+	elif _mission_no == 6:
+		rock_check = Callable(self, "_is_m6_rock_cover")
+		player_on_rock = _is_m6_rock_cover(buggy_pos.x, buggy_pos.z)
 	var player_state := {
 		"pos": buggy_pos,
 		"speed": speed,
 		"boosting": boosting,
 		"noise_radius": noise,
-		"on_rock": _mission_no == 4 and WorldRules.is_buggy_on_rock(buggy_pos.x, buggy_pos.z),
+		"on_rock": player_on_rock,
 		"decoys": _decoys,
 	}
 	for i in worms.size():
@@ -2031,21 +2038,27 @@ func build_nest_site(parent_root: Node3D, quarry_xz: Vector2, zone_id: int = 6) 
 	var by := _sample_footprint_min(bx, bz, 0.9) - 0.02
 	var bomb_pos := Vector3(bx, by, bz)
 
-	var nx := bx - 7.5
-	var nz := bz
-	var ny := _sample_footprint_min(nx, nz, 4.2, 4.2) - 0.12
-	var nest_pos := Vector3(nx, ny, nz)
-	var nest_mesh := _make_prop_node("MatriarchNest", "quarry", nest_pos, PI * 0.5, Vector3.ONE, m6_root, true)
-	var nest_collapsed := _make_prop_node("MatriarchNestCollapsed", "quarry", nest_pos, PI * 0.5, Vector3.ONE, m6_root, true)
+	var nest_tf := BossRules.get_quarry_nest_transform(quarry_xz)
+	var nest_xz := nest_tf["pos"] as Vector2
+	var nest_yaw := float(nest_tf["yaw"])
+	var ny := _sample_footprint_min(nest_xz.x, nest_xz.y, 4.8, 3.8) - 0.12
+	var nest_pos := Vector3(nest_xz.x, ny, nest_xz.y)
+	var nest_mesh := _make_prop_node("MatriarchNest", "quarry", nest_pos, nest_yaw, Vector3.ONE, m6_root, true)
+	var nest_collapsed := _make_prop_node("MatriarchNestCollapsed", "quarry", nest_pos, nest_yaw, Vector3.ONE, m6_root, true)
 	nest_collapsed.visible = false
 	if _track != null:
-		_track.register_mission_circle(nx, nz, 4.4, zone_id)
-		_track.register_mission_obstacle(Vector3(nx, ny + 2.8, nz), 4.0, zone_id)
+		_track.register_mission_circle(nest_xz.x, nest_xz.y, 5.2, zone_id)
+		_track.register_mission_obstacle(Vector3(nest_xz.x, ny + 3.2, nest_xz.y), 4.8, zone_id)
+
+	for cover_cfg: Dictionary in BossRules.get_quarry_cover_pads(quarry_xz):
+		var cp := cover_cfg["center"] as Vector2
+		var cy := _sample_y(cp.x, cp.y) - 0.16
+		_make_prop_node("QuarryCoverSlab", "quarry", Vector3(cp.x, cy, cp.y), float(cover_cfg["yaw"]), Vector3.ONE, m6_root, true)
 
 	for cocoon_cfg: Array in [
-		[quarry_xz + Vector2(-3.5, -6.8), 0.35],
-		[quarry_xz + Vector2(-3.0, 6.8), -0.45],
-		[quarry_xz + Vector2(-9.8, -5.4), 1.05],
+		[quarry_xz + Vector2(-9.5, -13.5), 0.35],
+		[quarry_xz + Vector2(6.5, -14.2), -0.45],
+		[quarry_xz + Vector2(-13.8, -11.5), 1.05],
 	]:
 		var cp := cocoon_cfg[0] as Vector2
 		var cy := _sample_footprint_min(cp.x, cp.y, 1.1) - 0.05
@@ -2053,17 +2066,31 @@ func build_nest_site(parent_root: Node3D, quarry_xz: Vector2, zone_id: int = 6) 
 		if _track != null:
 			_track.register_mission_circle(cp.x, cp.y, 1.2, zone_id)
 
-	for wall_cfg: Array in [
-		[quarry_xz + Vector2(-16.0, -8.0), 0.35],
-		[quarry_xz + Vector2(-16.0, 8.0), -0.35],
-		[quarry_xz + Vector2(-4.0, -19.0), 1.45],
-		[quarry_xz + Vector2(-4.0, 19.0), -1.45],
-	]:
-		var wp := wall_cfg[0] as Vector2
-		var wy := _sample_footprint_min(wp.x, wp.y, 3.6) - 0.25
-		_make_prop_node("QuarryRockWall", "quarry", Vector3(wp.x, wy, wp.y), float(wall_cfg[1]), Vector3.ONE * 1.15, m6_root, true)
+	for st: Dictionary in BossRules.get_quarry_structures(quarry_xz, zone_id == 6):
+		var sp := st["pos"] as Vector2
+		var syaw := float(st["yaw"])
+		var ssc := st["scale"] as Vector3
+		var mesh_name := String(st["mesh"])
+		var pack := String(st["pack"])
+		var sy := _sample_y(sp.x, sp.y) - 0.15 if mesh_name == "QuarryConveyorTrestle" else _sample_footprint_min(sp.x, sp.y, 2.2) - 0.15
+		_make_prop_node(mesh_name, pack, Vector3(sp.x, sy, sp.y), syaw, ssc, m6_root, true)
+		if mesh_name == "QuarryFloodlight":
+			var mast_light := OmniLight3D.new()
+			mast_light.name = "M6FloodlightGlow"
+			mast_light.light_color = Color(1.0, 0.84, 0.54)
+			mast_light.omni_range = 24.0
+			mast_light.light_energy = 2.0
+			mast_light.shadow_enabled = false
+			mast_light.position = Vector3(sp.x + sin(syaw) * 1.4, sy + 5.8, sp.y + cos(syaw) * 1.4)
+			m6_root.add_child(mast_light)
 		if _track != null:
-			_track.register_mission_circle(wp.x, wp.y, 3.5, zone_id)
+			var kind := String(st["kind"])
+			var obs_r := float(st["obs_r"])
+			if kind == "obb":
+				_track.register_mission_obb(sp.x, sp.y, float(st["hx"]), float(st["hz"]), syaw, zone_id)
+			else:
+				_track.register_mission_circle(sp.x, sp.y, float(st["radius"]), zone_id)
+			_track.register_mission_obstacle(Vector3(sp.x, sy + 3.0, sp.y), obs_r, zone_id)
 
 	if zone_id == 6:
 		var lab_xz := WorldRules.M6_LAB_XZ
@@ -2097,7 +2124,7 @@ func build_nest_site(parent_root: Node3D, quarry_xz: Vector2, zone_id: int = 6) 
 				_track.register_mission_circle(rp.x, rp.y, 1.8, zone_id)
 		for ex_cocoon: Array in [
 			[quarry_xz + Vector2(8.5, 15.2), 0.8],
-			[quarry_xz + Vector2(-14.2, 1.5), -1.1],
+			[quarry_xz + Vector2(-18.5, 13.5), -1.1],
 		]:
 			var ecp := ex_cocoon[0] as Vector2
 			var ecy := _sample_footprint_min(ecp.x, ecp.y, 1.1) - 0.05
@@ -2113,7 +2140,7 @@ func build_nest_site(parent_root: Node3D, quarry_xz: Vector2, zone_id: int = 6) 
 	nest_light.omni_range = 24.0
 	nest_light.light_energy = 2.6
 	nest_light.shadow_enabled = false
-	nest_light.position = nest_pos + Vector3(1.8, 2.6, 0.0)
+	nest_light.position = nest_pos + Vector3(sin(nest_yaw) * 2.8, 2.8, cos(nest_yaw) * 2.8)
 	m6_root.add_child(nest_light)
 
 	var bomb_zone_ring := _make_ground_ring(
@@ -2260,6 +2287,8 @@ func _spawn_quarry_wave(wave_idx: int, count: int) -> void:
 			clampf(c_xz.x + cos(ang) * r, -max_ext, max_ext),
 			clampf(c_xz.y + sin(ang) * r, -max_ext, max_ext)
 		)
+		if _is_m6_rock_cover(sp_xz.x, sp_xz.y):
+			sp_xz = Vector2(clampf(c_xz.x + 12.0, -max_ext, max_ext), clampf(c_xz.y + 3.0 * float(i % 2), -max_ext, max_ext))
 		var is_spitter := wave_idx >= 1 and i == 0
 		var variant := WormRules.VARIANT_SPITTER if is_spitter else WormRules.VARIANT_NORMAL
 		var label := ("Кислотный страж %d" % (i + 1)) if is_spitter else ("Страж карьера %d" % (i + 1))
@@ -2303,9 +2332,10 @@ func _step_mission6_combat(
 			"speed": speed,
 			"boosting": boosting,
 			"noise_radius": noise,
+			"on_rock": _is_m6_rock_cover(buggy_pos.x, buggy_pos.z),
 			"decoys": _decoys,
 		}
-		var next_boss := BossRules.step_boss_worm(worms[0], pstate, delta, Callable(), _decoys)
+		var next_boss := BossRules.step_boss_worm(worms[0], pstate, delta, Callable(self, "_is_m6_rock_cover"), _decoys)
 		var hit_b := false
 		if not completed and bool(next_boss.get("just_attacked", false)):
 			if _apply_worm_attack(next_boss.get("last_attack", {}) as Dictionary, next_boss, buggy_pos, input, campaign):
@@ -3488,6 +3518,11 @@ func _max_hp(campaign: CampaignRules) -> float:
 
 func _is_worm_rock_blocked(x: float, z: float) -> bool:
 	return WorldRules.is_rock_blocked_for_worm(x, z)
+
+
+func _is_m6_rock_cover(x: float, z: float) -> bool:
+	var q_xz := Vector2(_m6_bomb_pos.x, _m6_bomb_pos.z) if _m6_bomb_pos != Vector3.ZERO else BossRules.QUARRY_CENTER_XZ
+	return BossRules.is_point_on_quarry_cover(x, z, q_xz, 0.55) or WorldRules.quarry_rim_rock_mask(x, z) >= 0.76
 
 
 func _trigger_m2_explosion() -> void:
@@ -4753,6 +4788,9 @@ func _apply_prop_glow_surface(mi: MeshInstance3D, mesh_name: String) -> void:
 		"GeoTecMobileLab":
 			col = Color(1.0, 0.62, 0.16)
 			energy = 2.2
+		"QuarryFloodlight":
+			col = Color(1.0, 0.88, 0.56)
+			energy = 3.2
 	var glow_mat := StandardMaterial3D.new()
 	glow_mat.albedo_color = col
 	glow_mat.emission_enabled = true

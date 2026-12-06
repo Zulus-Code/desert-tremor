@@ -13,6 +13,7 @@ func _check(cond: bool, msg: String) -> void:
 func _init() -> void:
 	_test_guard_wave_progression()
 	_test_blind_burrower_stealth_and_decoy_priority()
+	_test_quarry_cover_and_layout()
 	_test_outro_camera_keyframes()
 	_test_cleanup_stragglers_clear_sand()
 	if _fails == 0:
@@ -85,3 +86,51 @@ func _test_cleanup_stragglers_clear_sand() -> void:
 		_check(not seen.has(wid), "straggler ID unique: %s" % wid)
 		seen[wid] = true
 		_check(not WorldRules.is_rock_blocked_for_worm(xz.x, xz.y), "straggler %s spawns in diggable sand" % wid)
+
+
+static func _test_rock_check(x: float, z: float) -> bool:
+	return BossRules.is_point_on_quarry_cover(x, z, BossRules.QUARRY_CENTER_XZ, 0.55)
+
+
+func _test_quarry_cover_and_layout() -> void:
+	var q_xz := BossRules.QUARRY_CENTER_XZ
+	var pads := BossRules.get_quarry_cover_pads(q_xz)
+	_check(pads.size() == 3, "M6 quarry provides 3 solid Blind Burrower cover pads")
+	_check(not BossRules.is_point_on_quarry_cover(q_xz.x, q_xz.y, q_xz, 0.5), "cover pads leave thermobaric bomb pocket open")
+	_check(not BossRules.is_point_on_quarry_cover(WorldRules.M6_LAB_INSPECT_XZ.x, WorldRules.M6_LAB_INSPECT_XZ.y, q_xz, 0.5), "cover pads stay clear of lab inspect point")
+	_check(not BossRules.is_point_on_quarry_cover(BossRules.NEST_ESCAPE_XZ.x, BossRules.NEST_ESCAPE_XZ.y, q_xz, 0.5), "cover pads stay clear of escape crest")
+
+	var target_pad := (pads[0]["center"] as Vector2)
+	_check(BossRules.is_point_on_quarry_cover(target_pad.x, target_pad.y, q_xz), "cover pad center registers as solid quarry cover")
+	var pad_player := {"pos": Vector3(target_pad.x, 0.0, target_pad.y), "speed": 18.0, "boosting": true, "on_rock": true}
+	var outside_boss := BossRules.make_boss(Vector3(q_xz.x, 0.0, q_xz.y))
+	var rc := Callable(self, "_test_rock_check")
+	for _s in range(18):
+		outside_boss = BossRules.step_boss_worm(outside_boss, pad_player, 0.25, rc)
+	var b_pos := outside_boss["pos"] as Vector3
+	_check(not BossRules.is_point_on_quarry_cover(b_pos.x, b_pos.z, q_xz, 0.35), "Blind Burrower cannot cross under solid quarry cover pad")
+
+	var nest_tf := BossRules.get_quarry_nest_transform(q_xz)
+	var nest_xz := nest_tf["pos"] as Vector2
+	var nest_yaw := float(nest_tf["yaw"])
+	_check(nest_xz.y < q_xz.y - 14.0 and cos(nest_yaw) > 0.9, "MatriarchNest merges into north quarry wall facing South toward pit center")
+
+	var structs := BossRules.get_quarry_structures(q_xz, true)
+	var mesh_names: Array[String] = []
+	var clear_corridor := true
+	for st: Dictionary in structs:
+		var mname := String(st["mesh"])
+		mesh_names.append(mname)
+		var sp := st["pos"] as Vector2
+		var guard_r := float(st.get("obs_r", 2.0))
+		if sp.distance_to(q_xz) < guard_r + 6.5:
+			clear_corridor = false
+		if sp.distance_to(WorldRules.M6_LAB_INSPECT_XZ) < guard_r + 4.8:
+			clear_corridor = false
+		if sp.distance_to(BossRules.NEST_ESCAPE_XZ) < guard_r + 8.0:
+			clear_corridor = false
+		if sp.x > q_xz.x + 8.0 and sp.x < q_xz.x + 42.0 and absf(sp.y - q_xz.y) < guard_r + 7.5:
+			clear_corridor = false
+	for req: String in ["QuarryRockWall", "QuarryExcavator", "QuarryConveyorTrestle", "QuarryFloodlight"]:
+		_check(mesh_names.has(req), "M6 quarry structures include %s" % req)
+	_check(clear_corridor, "quarry walls and mining equipment leave bomb pit, lab inspect, and eastern escape ramp open")

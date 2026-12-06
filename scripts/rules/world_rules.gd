@@ -129,7 +129,7 @@ static func terrain_zone_rockiness(x: float, z: float) -> float:
 	if x >= -1365.0 and x <= -1115.0 and z >= -45.0 and z <= 205.0:
 		var quarry := 1.0 - smoothstep(18.0, 54.0, p.distance_to(ZONE_NESTS_XZ))
 		var quarry_rim := quarry_rim_rock_mask(x, z)
-		rock = maxf(rock, maxf(quarry * 0.72, quarry_rim))
+		rock = maxf(rock, maxf(quarry * 0.48, quarry_rim))
 
 	if x >= -1515.0 and x <= -725.0 and z >= -755.0 and z <= 675.0:
 		var rd_d := _rock_detour_dist(p)
@@ -303,10 +303,10 @@ static func terrain_height_at(x: float, z: float) -> float:
 		if outer_w > 0.001:
 			var bowl_depth := -4.8 * (1.0 - smoothstep(26.0, 42.0, dq)) - 2.2 * (smoothstep(26.0, 36.0, dq) * (1.0 - smoothstep(46.0, 64.0, dq)))
 			var rim_lift := quarry_rim_rock_mask(x, z) * 5.2
-			var ramp_t := clampf((x - (ZONE_NESTS_XZ.x + 12.0)) / 48.0, 0.0, 1.0)
+			var ramp_t := clampf((x - (ZONE_NESTS_XZ.x + 10.0)) / 30.0, 0.0, 1.0)
 			var ramp_w := (1.0 - smoothstep(10.0, 26.0, absf(z - ZONE_NESTS_XZ.y))) * smoothstep(-6.0, 14.0, x - ZONE_NESTS_XZ.x) * (1.0 - smoothstep(48.0, 74.0, x - ZONE_NESTS_XZ.x))
 			var target_q := bowl_depth + rim_lift
-			target_q = lerpf(target_q, lerpf(-4.2, 0.0, ramp_t), ramp_w)
+			target_q = lerpf(target_q, lerpf(-4.5, 0.0, ramp_t), ramp_w)
 			h = lerpf(h, target_q, outer_w)
 
 	# Outer 4 km mesa border wall
@@ -615,19 +615,24 @@ static func get_m4_rock_shelves() -> Array[Dictionary]:
 	]
 
 
+## Shared oriented 2D rectangle hit check in XZ plane for rock shelves and quarry cover pads.
+static func is_point_in_obox_xz(x: float, z: float, box: Dictionary, pad: float = 0.0) -> bool:
+	var c := box["center"] as Vector2
+	var hx := float(box["hx"]) + pad
+	var hz := float(box["hz"]) + pad
+	var yaw := float(box["yaw"])
+	var cos_y := cos(yaw)
+	var sin_y := sin(yaw)
+	var dx := x - c.x
+	var dz := z - c.y
+	var lx := dx * cos_y - dz * sin_y
+	var lz := dx * sin_y + dz * cos_y
+	return absf(lx) <= hx and absf(lz) <= hz
+
+
 static func is_point_on_rock_shelf(x: float, z: float, pad: float = 0.0) -> bool:
 	for shelf in get_m4_rock_shelves():
-		var c := shelf["center"] as Vector2
-		var hx := float(shelf["hx"]) + pad
-		var hz := float(shelf["hz"]) + pad
-		var yaw := float(shelf["yaw"])
-		var cos_y := cos(yaw)
-		var sin_y := sin(yaw)
-		var dx := x - c.x
-		var dz := z - c.y
-		var lx := dx * cos_y - dz * sin_y
-		var lz := dx * sin_y + dz * cos_y
-		if absf(lx) <= hx and absf(lz) <= hz:
+		if is_point_in_obox_xz(x, z, shelf, pad):
 			return true
 	return false
 

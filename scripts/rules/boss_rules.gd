@@ -104,6 +104,118 @@ static func step_guard_waves(state: Dictionary, alive_count: int, dt: float) -> 
 	}
 
 
+## M6 terraced quarry cover slabs where the buggy rests on solid bedrock/concrete shelves above burrowing Graboids.
+static func get_quarry_cover_pads(quarry_xz: Vector2 = QUARRY_CENTER_XZ) -> Array[Dictionary]:
+	return [
+		{"center": quarry_xz + Vector2(-13.5, 7.0), "hx": 4.6, "hz": 3.0, "yaw": 0.72},
+		{"center": quarry_xz + Vector2(1.5, 15.0), "hx": 4.6, "hz": 3.0, "yaw": 0.14},
+		{"center": quarry_xz + Vector2(13.0, -9.5), "hx": 4.6, "hz": 3.0, "yaw": -0.42},
+	]
+
+
+## True when XZ lies inside any quarry concrete/bedrock cover pad (extended by pad meters).
+static func is_point_on_quarry_cover(
+	x: float,
+	z: float,
+	quarry_xz: Vector2 = QUARRY_CENTER_XZ,
+	pad: float = 0.0
+) -> bool:
+	for cover: Dictionary in get_quarry_cover_pads(quarry_xz):
+		if WorldRules.is_point_in_obox_xz(x, z, cover, pad):
+			return true
+	return false
+
+
+## Position & facing yaw for the north-wall integrated Matriarch Nest vault (opening South toward the bomb pit).
+static func get_quarry_nest_transform(quarry_xz: Vector2 = QUARRY_CENTER_XZ) -> Dictionary:
+	var offset := Vector2(-2.0, -19.5)
+	var pos := quarry_xz + offset
+	var yaw := atan2(-offset.x, -offset.y)
+	return {"pos": pos, "yaw": yaw}
+
+
+## Deterministic stepped quarry walls, upper benches, and industrial equipment layout around M6 / contract nests.
+static func get_quarry_structures(
+	quarry_xz: Vector2 = QUARRY_CENTER_XZ,
+	is_campaign_zone: bool = true
+) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var lower_ring := [
+		Vector2(-16.5, -18.0),
+		Vector2(12.5, -19.5),
+		Vector2(-24.0, -7.5),
+		Vector2(-24.5, 9.0),
+		Vector2(-15.5, 22.5),
+		Vector2(1.5, 26.0),
+		Vector2(16.5, 22.0),
+	]
+	for rel: Vector2 in lower_ring:
+		out.append({
+			"mesh": "QuarryRockWall",
+			"pack": "quarry",
+			"kind": "obb",
+			"pos": quarry_xz + rel,
+			"yaw": atan2(-rel.x, -rel.y),
+			"scale": Vector3(1.06, 1.06, 1.06),
+			"hx": 8.4,
+			"hz": 4.4,
+			"obs_r": 5.4,
+		})
+
+	if is_campaign_zone:
+		var upper_ring := [
+			Vector2(2.0, -35.5),
+			Vector2(-21.0, -31.5),
+			Vector2(-35.0, -1.0),
+			Vector2(-23.0, 32.0),
+		]
+		for urel: Vector2 in upper_ring:
+			out.append({
+				"mesh": "QuarryRockWall",
+				"pack": "quarry",
+				"kind": "obb",
+				"pos": quarry_xz + urel,
+				"yaw": atan2(-urel.x, -urel.y),
+				"scale": Vector3(1.18, 1.15, 1.18),
+				"hx": 9.2,
+				"hz": 4.8,
+				"obs_r": 6.0,
+			})
+		out.append({
+			"mesh": "QuarryExcavator",
+			"pack": "landmarks",
+			"kind": "obb",
+			"pos": quarry_xz + Vector2(-16.5, -5.0),
+			"yaw": atan2(12.5, 5.0),
+			"scale": Vector3.ONE,
+			"hx": 2.2,
+			"hz": 4.4,
+			"obs_r": 3.4,
+		})
+		out.append({
+			"mesh": "QuarryConveyorTrestle",
+			"pack": "landmarks",
+			"kind": "obb",
+			"pos": quarry_xz + Vector2(21.0, -23.5),
+			"yaw": -0.55,
+			"scale": Vector3.ONE,
+			"hx": 1.8,
+			"hz": 7.6,
+			"obs_r": 3.2,
+		})
+		out.append({
+			"mesh": "QuarryFloodlight",
+			"pack": "landmarks",
+			"kind": "circle",
+			"pos": quarry_xz + Vector2(28.0, -13.5),
+			"yaw": atan2(-18.0, 13.5),
+			"scale": Vector3.ONE,
+			"radius": 1.15,
+			"obs_r": 1.2,
+		})
+	return out
+
+
 static func make_boss(spawn_pos: Vector3) -> Dictionary:
 	return {
 		"id": BOSS_ID,

@@ -590,7 +590,7 @@ func _process(delta: float) -> void:
 	var outro_active := not net_on and mission != null and mission.is_outro_active()
 	_update_boost(dt, mission_failed or outro_active)
 
-	var on_track := track.is_on_track(_pos.x, _pos.z) or WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z)
+	var on_track := track.is_on_track(_pos.x, _pos.z) or WorldRules.is_point_on_rock_shelf(_pos.x, _pos.z) or BossRules.is_point_on_quarry_cover(_pos.x, _pos.z)
 	if mission_failed or outro_active:
 		_speed = move_toward(_speed, 0.0, 24.0 * dt)
 		_pos += Vector3(-sin(_yaw), 0.0, -cos(_yaw)) * (_speed * dt)
@@ -680,7 +680,7 @@ func _process(delta: float) -> void:
 
 	if hud != null:
 		var on_road := track.is_on_track(_pos.x, _pos.z)
-		var on_rock := WorldRules.is_buggy_on_rock(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
+		var on_rock := WorldRules.is_buggy_on_rock(_pos.x, _pos.z) or BossRules.is_point_on_quarry_cover(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
 		var in_tunnel := WorldRules.is_in_quiet_tunnel(_pos.x, _pos.z)
 		hud.set_drive_status(
 			_speed,
@@ -910,10 +910,10 @@ func _sync_rig_transform(dt: float) -> void:
 	var rl_p := _pos - right * hx - fwd * hz
 	var rr_p := _pos + right * hx - fwd * hz
 
-	var h_fl := track.sample_height(fl_p.x, fl_p.z)
-	var h_fr := track.sample_height(fr_p.x, fr_p.z)
-	var h_rl := track.sample_height(rl_p.x, rl_p.z)
-	var h_rr := track.sample_height(rr_p.x, rr_p.z)
+	var h_fl := _sample_drive_height(fl_p.x, fl_p.z)
+	var h_fr := _sample_drive_height(fr_p.x, fr_p.z)
+	var h_rl := _sample_drive_height(rl_p.x, rl_p.z)
+	var h_rr := _sample_drive_height(rr_p.x, rr_p.z)
 
 	var target_y := (h_fl + h_fr + h_rl + h_rr) * 0.25
 	var target_pitch := atan2((h_fl + h_fr - h_rl - h_rr) * 0.5, rig.wheelbase)
@@ -930,6 +930,13 @@ func _sync_rig_transform(dt: float) -> void:
 	if rig.chassis_body != null:
 		rig.chassis_body.rotation.x = _susp_pitch
 		rig.chassis_body.rotation.z = _susp_roll
+
+
+func _sample_drive_height(x: float, z: float) -> float:
+	var h := track.sample_height(x, z)
+	if BossRules.is_point_on_quarry_cover(x, z):
+		return h + 0.25
+	return h
 
 
 func _update_rig_joints(dt: float) -> void:

@@ -329,22 +329,34 @@ class _WorldMapCanvas extends Control:
 	func _to_canvas(world_xz: Vector2, origin: Vector2, map_size: float, half_w: float) -> Vector2:
 		return origin + NavigationRules.world_to_map_norm(world_xz, half_w) * map_size
 
+	func _draw_rot_pad(
+		box: Dictionary,
+		origin: Vector2,
+		map_size: float,
+		half_w: float,
+		px_per_m: float,
+		col: Color
+	) -> void:
+		var c := box["center"] as Vector2
+		var mc := _to_canvas(c, origin, map_size, half_w)
+		var hx := maxf(float(box["hx"]) * px_per_m, 2.2)
+		var hz := maxf(float(box["hz"]) * px_per_m, 1.4)
+		var yaw := float(box["yaw"])
+		var cy := cos(yaw)
+		var sy := sin(yaw)
+		var corners := PackedVector2Array()
+		for local_v: Vector2 in [Vector2(-hx, -hz), Vector2(hx, -hz), Vector2(hx, hz), Vector2(-hx, hz)]:
+			var rx := local_v.x * cy + local_v.y * sy
+			var rz := -local_v.x * sy + local_v.y * cy
+			corners.append(mc + Vector2(rx, rz))
+		draw_colored_polygon(corners, col)
+
 	func _draw_m4_canyon_features(origin: Vector2, map_size: float, half_w: float, font: Font) -> void:
 		var px_per_m := map_size / maxf(half_w * 2.0, 1.0)
 		for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
-			var c := shelf["center"] as Vector2
-			var mc := _to_canvas(c, origin, map_size, half_w)
-			var hx := maxf(float(shelf["hx"]) * px_per_m, 2.2)
-			var hz := maxf(float(shelf["hz"]) * px_per_m, 1.4)
-			var yaw := float(shelf["yaw"])
-			var cy := cos(yaw)
-			var sy := sin(yaw)
-			var corners := PackedVector2Array()
-			for local_v: Vector2 in [Vector2(-hx, -hz), Vector2(hx, -hz), Vector2(hx, hz), Vector2(-hx, hz)]:
-				var rx := local_v.x * cy + local_v.y * sy
-				var rz := -local_v.x * sy + local_v.y * cy
-				corners.append(mc + Vector2(rx, rz))
-			draw_colored_polygon(corners, Color(0.62, 0.66, 0.70, 0.72))
+			_draw_rot_pad(shelf, origin, map_size, half_w, px_per_m, Color(0.62, 0.66, 0.70, 0.72))
+		for cover: Dictionary in BossRules.get_quarry_cover_pads():
+			_draw_rot_pad(cover, origin, map_size, half_w, px_per_m, Color(0.56, 0.60, 0.65, 0.74))
 
 		var b_center := _to_canvas(WorldRules.M4_BLOCKADE_XZ, origin, map_size, half_w)
 		var b_half_w := maxf(8.0 * px_per_m, 4.0)

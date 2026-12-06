@@ -202,10 +202,16 @@ func _test_zonal_terrain_and_biomes() -> void:
 
 	# M6 Terraced Western Quarry & East Ramp
 	_check(WorldRules.terrain_height_at(WorldRules.ZONE_NESTS_XZ.x, WorldRules.ZONE_NESTS_XZ.y) < -3.8, "M6 quarry bowl is recessed below surrounding desert")
+	_check(not WorldRules.is_buggy_on_rock(WorldRules.ZONE_NESTS_XZ.x, WorldRules.ZONE_NESTS_XZ.y), "M6 quarry dirt floor lets cover slabs/rim walls stand out as true rock cover")
 	var quarry_west := WorldRules.ZONE_NESTS_XZ + Vector2(-56.0, 0.0)
 	_check(WorldRules.terrain_height_at(quarry_west.x, quarry_west.y) > 1.5 and WorldRules.is_rock_blocked_for_worm(quarry_west.x, quarry_west.y), "M6 west quarry rim rises above bowl")
 	var quarry_east := WorldRules.ZONE_NESTS_XZ + Vector2(60.0, 0.0)
 	_check(WorldRules.terrain_height_at(quarry_east.x, quarry_east.y) > -2.5 and not WorldRules.is_rock_blocked_for_worm(quarry_east.x, quarry_east.y), "M6 east entry ramp stays clear for shortcut approach")
+	var ramp_low := WorldRules.terrain_height_at(WorldRules.ZONE_NESTS_XZ.x + 14.0, WorldRules.ZONE_NESTS_XZ.y + 1.0)
+	var ramp_mid := WorldRules.terrain_height_at(WorldRules.ZONE_NESTS_XZ.x + 26.0, WorldRules.ZONE_NESTS_XZ.y + 1.5)
+	var ramp_top := WorldRules.terrain_height_at(BossRules.NEST_ESCAPE_XZ.x, BossRules.NEST_ESCAPE_XZ.y)
+	_check(ramp_low < ramp_mid and ramp_mid < ramp_top and ramp_top > -1.2, "M6 east escape ramp climbs monotonically to rim crest at NEST_ESCAPE_XZ")
+	_check(not WorldRules.is_rock_blocked_for_worm(BossRules.NEST_ESCAPE_XZ.x, BossRules.NEST_ESCAPE_XZ.y), "M6 escape crest stays clear of steep rock blocks")
 
 	# Distinct biome surface tints
 	var base_sand := Color(0.84, 0.72, 0.51)
