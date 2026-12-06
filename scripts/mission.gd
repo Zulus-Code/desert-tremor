@@ -32,7 +32,6 @@ const STATION_POS_XZ := WorldRules.ZONE_SALT_FLATS_XZ
 const M3_SPAWN_XZ := WorldRules.M3_APPROACH_XZ
 const STATION_DOOR_OFFSET_Z := 4.55
 const STATION_BLOCK_SIZE := Vector3(12.0, 5.0, 9.0)
-const STATION_DOOR_SIZE := Vector3(2.4, 3.2, 0.16)
 const STATION_MAST_HEIGHT := 9.0
 const WAVE_SPAWN_MIN_R := 66.0
 const WAVE_SPAWN_MAX_R := 92.0
@@ -3469,18 +3468,8 @@ func build_defense_site(
 	var bunker := _make_prop_node("StationBunker", "landmarks", Vector3(0.0, -0.15, 0.0), 0.0, Vector3.ONE, st_root, true)
 	bunker.name = "StationBlock"
 
-	var door_mat := StandardMaterial3D.new()
-	door_mat.albedo_color = Color(0.05, 0.05, 0.06)
-	door_mat.roughness = 0.85
-
-	var door_mesh := BoxMesh.new()
-	door_mesh.size = STATION_DOOR_SIZE
-	var door := MeshInstance3D.new()
+	var door := _make_prop_node("StationAirlockDoor", "landmarks", Vector3(0.0, 1.82, door_offset_z - 0.12), 0.0, Vector3.ONE, st_root, true)
 	door.name = "StationDoor"
-	door.mesh = door_mesh
-	door.material_override = door_mat
-	door.position = Vector3(0.0, 1.65, door_offset_z - 0.12)
-	st_root.add_child(door)
 
 	var pedestal_mesh := BoxMesh.new()
 	pedestal_mesh.size = Vector3(2.2, 0.85, 2.2)

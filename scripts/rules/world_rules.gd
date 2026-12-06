@@ -18,6 +18,7 @@ const ZONE_NESTS_XZ := Vector2(-1240.0, 80.0)
 const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
 const GARAGE_REPAIR_XZ := Vector2(-5.8, 8.0)
 const GARAGE_REPAIR_RADIUS := 4.8
+const PSS_HQ_POS_XZ := Vector2(15.2, -6.5)
 
 const M1_FUNNEL_XZ := ZONE_RANCH_XZ + Vector2(16.0, -60.0)
 const M2_APPROACH_XZ := ZONE_CANYON_EAST_XZ + Vector2(-40.0, 40.0)
@@ -479,6 +480,7 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 	return [
 		{"pos": Vector2(0.0, 6.0), "radius": 24.0},
 		{"pos": GARAGE_POS_XZ, "radius": 18.0},
+		{"pos": PSS_HQ_POS_XZ, "radius": 18.0},
 		{"pos": ZONE_RANCH_XZ, "radius": 30.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-19.5, -16.0), "radius": 15.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-10.8, -22.5), "radius": 12.0},

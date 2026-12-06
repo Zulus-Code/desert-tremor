@@ -1078,12 +1078,30 @@ func _near_any(p: Vector2, spots: Array[Dictionary], radius_pad: float) -> bool:
 	return false
 
 
+func _add_hub_light(
+	parent_node: Node3D,
+	light_name: String,
+	pos: Vector3,
+	col: Color,
+	omni_range: float,
+	energy: float
+) -> void:
+	var light := OmniLight3D.new()
+	light.name = light_name
+	light.light_color = col
+	light.omni_range = omni_range
+	light.light_energy = energy
+	light.shadow_enabled = false
+	light.position = pos
+	parent_node.add_child(light)
+
+
 func _build_lore_landmarks() -> void:
-	# Permanent Perfection Valley landmarks: PSS Garage hub, directional road signs, and GeoTec trail clues.
+	# Permanent Perfection Valley landmarks: Earl's Garage, PSS Dispatch HQ, road signs, and GeoTec trail clues.
 	var garage_mesh := get_lore_mesh("PssGarage")
 	if garage_mesh != null:
 		var gp := WorldRules.GARAGE_POS_XZ
-		var gy := sample_footprint_min_y(gp.x, gp.y, 3.0, 4.0) - 0.04
+		var gy := sample_height(gp.x, gp.y) - 0.02
 		var g_yaw := PI * 0.5
 		var g_mi := MeshInstance3D.new()
 		g_mi.name = "PssGarage"
@@ -1093,8 +1111,44 @@ func _build_lore_landmarks() -> void:
 		g_mi.rotation.y = g_yaw
 		g_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(g_mi)
-		_driving_colliders.append(CollisionRules.make_obb(gp.x, gp.y, 4.1, 2.9, g_yaw, false, 0))
-		register_obstacle(Vector3(gp.x, gy + 2.0, gp.y), 4.0)
+		_add_hub_light(g_mi, "GarageBayLight", Vector3(0.0, 3.25, 2.2), Color(1.0, 0.80, 0.46), 16.0, 2.1)
+		_driving_colliders.append(CollisionRules.make_obb(gp.x - 0.9, gp.y, 2.75, 4.8, 0.0, false, 0))
+		_driving_colliders.append(CollisionRules.make_circle(gp.x + 3.72, gp.y - 4.15, 0.48, false, 0))
+		_driving_colliders.append(CollisionRules.make_circle(gp.x + 3.72, gp.y + 4.15, 0.36, false, 0))
+		register_obstacle(Vector3(gp.x - 0.9, gy + 2.2, gp.y), 4.2)
+
+	var hq_mesh := get_lore_mesh("PssHq")
+	if hq_mesh != null:
+		var hp := WorldRules.PSS_HQ_POS_XZ
+		var hy := sample_height(hp.x, hp.y) - 0.02
+		var to_yard := Vector2(0.0, 4.0) - hp
+		var hq_yaw := atan2(to_yard.x, to_yard.y)
+		var hq_mi := MeshInstance3D.new()
+		hq_mi.name = "PssHq"
+		hq_mi.mesh = hq_mesh
+		hq_mi.material_override = _vcol_mat
+		hq_mi.position = Vector3(hp.x, hy, hp.y)
+		hq_mi.rotation.y = hq_yaw
+		hq_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(hq_mi)
+		_add_hub_light(hq_mi, "HqPorchLight", Vector3(0.0, 2.7, 3.85), Color(1.0, 0.82, 0.50), 16.0, 1.9)
+		_add_hub_light(hq_mi, "HqDispatchGlow", Vector3(0.0, 5.1, 3.65), Color(0.32, 0.84, 0.98), 11.0, 1.2)
+		var beacon_mesh := SphereMesh.new()
+		beacon_mesh.radius = 0.18
+		beacon_mesh.height = 0.36
+		var beacon_mat := StandardMaterial3D.new()
+		beacon_mat.albedo_color = Color(1.0, 0.24, 0.16)
+		beacon_mat.emission_enabled = true
+		beacon_mat.emission = Color(1.0, 0.20, 0.12)
+		beacon_mat.emission_energy_multiplier = 2.6
+		var hq_beacon := MeshInstance3D.new()
+		hq_beacon.name = "HqTowerBeacon"
+		hq_beacon.mesh = beacon_mesh
+		hq_beacon.material_override = beacon_mat
+		hq_beacon.position = Vector3(2.1, 12.18, 0.4)
+		hq_mi.add_child(hq_beacon)
+		_driving_colliders.append(CollisionRules.make_obb(hp.x, hp.y, 5.9, 4.2, hq_yaw, false, 0))
+		register_obstacle(Vector3(hp.x, hy + 3.0, hp.y), 5.8)
 
 	var sign_mesh := get_lore_mesh("PssRoadSign")
 	if sign_mesh != null:

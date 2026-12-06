@@ -131,6 +131,13 @@ func _test_zone_table_and_sun_arc() -> void:
 	_check(WorldRules.is_in_zone_trigger(2, WorldRules.M2_APPROACH_XZ), "canyon approach triggers zone 2")
 	_check(WorldRules.is_in_zone_trigger(3, WorldRules.M3_APPROACH_XZ), "station approach triggers zone 3")
 	_check(WorldRules.is_in_garage_pad(WorldRules.GARAGE_REPAIR_XZ), "garage repair pad detects parked buggy")
+	_check(WorldRules.PSS_HQ_POS_XZ.distance_to(WorldRules.GARAGE_POS_XZ) > 20.0, "PSS HQ and Earl's Garage sit as separate hub buildings")
+	_check(WorldRules.PSS_HQ_POS_XZ.distance_to(WorldRules.GARAGE_REPAIR_XZ) > 16.0, "PSS HQ stays clear of garage repair pad")
+	var has_hq_clear := false
+	for spot: Dictionary in WorldRules.get_zone_clear_spots():
+		if (spot["pos"] as Vector2).is_equal_approx(WorldRules.PSS_HQ_POS_XZ):
+			has_hq_clear = true
+	_check(has_hq_clear, "PSS HQ compound footprint is reserved in clear spots")
 
 
 func _test_atmosphere_smoothing_and_bearing() -> void:
