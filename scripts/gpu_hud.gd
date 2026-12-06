@@ -1564,6 +1564,14 @@ func _format_context_prompt(code: String, device: String) -> String:
 			msg = "Удерживайте %s — осмотреть химпробы и зонд «ГеоТек»" % use_btn
 		"inspect_m4_breach":
 			msg = "Удерживайте %s — осмотреть пробитый проход к шахте" % use_btn
+		"inspect_m5_archive":
+			msg = "Удерживайте %s — скачать документы архива «ГеоТек»" % use_btn
+		"inspect_m5_wreck":
+			msg = "Удерживайте %s — просканировать чёрный ящик обломков" % use_btn
+		"inspect_m6_lab":
+			msg = "Удерживайте %s — обыскать лабораторию «ГеоТек»" % use_btn
+		"inspect_epilogue":
+			msg = "Удерживайте %s — передать досье «ГеоТек» в штаб PSS" % use_btn
 		"inspecting":
 			msg = "Идёт сканирование (%s)..." % use_btn
 		"stop_to_inspect":
@@ -1620,6 +1628,8 @@ func _mission_progress_detail(
 	if campaign_mode == CampaignRules.MODE_CLEANUP:
 		var c_tot := int(extra.get("cleanup_total", CampaignRules.CLEANUP_TOTAL))
 		return "Осталось особей: %d/%d" % [worms_alive, c_tot]
+	if campaign_mode == CampaignRules.MODE_EPILOGUE:
+		return "Все беглецы добиты (3/3) · База PSS"
 	if campaign_mode == CampaignRules.MODE_FREEROAM:
 		var cr := int(extra.get("credits", 0))
 		var cnt := int(extra.get("contracts_completed", 0))
@@ -1655,13 +1665,15 @@ func _mission_progress_detail(
 		else:
 			parts.append("Станция %d%%" % st_pct)
 	elif mission_no == 5:
-		if bool(extra.get("m5_generator_destroyed", false)):
+		if story_stage == "m5_inspect_archive":
+			parts.append("Радар: ПОМЕХИ")
+		elif bool(extra.get("m5_generator_destroyed", false)):
 			parts.append("Генератор СНЕСЁН · Радар ЧИСТ")
 		else:
 			var g_hp := float(extra.get("m5_generator_hp", MineRules.GENERATOR_HP))
 			var g_max := maxf(float(extra.get("m5_generator_max_hp", MineRules.GENERATOR_HP)), 1.0)
 			parts.append("Генератор: %d%% · ПОМЕХИ" % clampi(roundi((g_hp / g_max) * 100.0), 0, 100))
-	elif mission_no == 6:
+	elif mission_no == 6 and story_stage != "m6_inspect_lab":
 		var m6_st := String(extra.get("m6_stage", BossRules.STAGE_GUARDS))
 		if m6_st == BossRules.STAGE_GUARDS:
 			parts.append("Стража логова: волна %d/%d" % [
@@ -1774,7 +1786,7 @@ func set_combat_status(
 	if _bomb_bar != null:
 		var bomb_hud_active := campaign_mode == CampaignRules.MODE_ACTIVE or campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE
 		var placing := bomb_hud_active and bomb_state == BombRules.STATE_PLACING
-		var inspecting := bomb_hud_active and bool(extra.get("story_inspecting", false))
+		var inspecting := (bomb_hud_active or campaign_mode == CampaignRules.MODE_EPILOGUE) and bool(extra.get("story_inspecting", false))
 		_bomb_bar.visible = placing or inspecting
 		var bar_val := float(extra.get("story_inspect_progress", 0.0)) if inspecting else float(extra.get("bomb_progress", 0.0))
 		_bomb_bar.value = clampf(bar_val, 0.0, 1.0)

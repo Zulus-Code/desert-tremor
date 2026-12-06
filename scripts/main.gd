@@ -473,6 +473,8 @@ func _menu_status_text() -> String:
 	var title := String(info.get("title", ""))
 	if campaign.mode == CampaignRules.MODE_CLEANUP:
 		return "Пауза — Финальная зачистка (осталось %d/%d)" % [campaign.cleanup_remaining, CampaignRules.CLEANUP_TOTAL]
+	if campaign.mode == CampaignRules.MODE_EPILOGUE:
+		return "Пауза — Финальный доклад на базе PSS"
 	if campaign.mode == CampaignRules.MODE_FREEROAM:
 		return "Победа — Долина Перфекшн зачищена на 100%"
 	if campaign.mode == CampaignRules.MODE_TRANSIT:
@@ -561,7 +563,7 @@ func _process(delta: float) -> void:
 		and input.use_pressed
 		and game_menu != null
 		and not campaign.is_contract_mode()
-		and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CLEANUP)
+		and (campaign.mode == CampaignRules.MODE_FREEROAM or campaign.mode == CampaignRules.MODE_TRANSIT or campaign.mode == CampaignRules.MODE_CLEANUP or campaign.mode == CampaignRules.MODE_EPILOGUE)
 		and WorldRules.is_in_garage_pad(Vector2(_pos.x, _pos.z))
 	):
 		if hud != null:
@@ -657,7 +659,7 @@ func _process(delta: float) -> void:
 			if hud != null:
 				hud.set_world_map_open(false)
 				hud.set_menu_mode(true)
-			game_menu.open_victory("🏆 ДОЛИНА ПЕРФЕКШН ЗАЧИЩЕНА НА 100%!\nМатка и кладка уничтожены, беглые особи добиты (3/3).")
+			game_menu.open_victory("🏆 ДОЛИНА ПЕРФЕКШН ЗАЧИЩЕНА НА 100%!\nМатка и кладка уничтожены, беглые особи добиты (3/3).\nДосье «ГеоТек» переданы в штаб PSS — долина свободна!")
 			return
 		if bool(mission_info.get("reported_contract", false)) and game_menu != null:
 			game_menu.sync_contract_state(campaign)

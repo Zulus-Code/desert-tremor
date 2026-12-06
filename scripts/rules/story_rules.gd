@@ -1,12 +1,13 @@
 class_name StoryRules
 extends RefCounted
-## Pure state-machine rules for multi-step story missions (M1–M4).
+## Pure state-machine rules for multi-step story missions (M1–M6 & Epilogue).
 ## Zero Node/SceneTree dependencies so headless tests can exercise all steps.
 
 const KIND_APPROACH := "approach"
 const KIND_INSPECT := "inspect"
 const KIND_COMBAT := "combat"
 const KIND_DEFENSE := "defense"
+const KIND_MINE_ASSAULT := "mine_assault"
 const KIND_BOMB := "bomb"
 const KIND_DIALOG := "dialog"
 
@@ -30,7 +31,7 @@ const PROMPT_RELEASE_USE := "release_use"
 
 ## Returns true when the given campaign mission number uses StoryRules mini-stages.
 static func has_story_stages(mission_no: int) -> bool:
-	return mission_no >= 1 and mission_no <= 4
+	return mission_no >= 1 and mission_no <= 6
 
 
 ## Returns the ordered list of active story stages for mission_no.
@@ -43,7 +44,28 @@ static func get_mission_stages(mission_no: int) -> Array[Dictionary]:
 		return _build_m3_stages()
 	if mission_no == 4:
 		return _build_m4_stages()
+	if mission_no == 5:
+		return _build_m5_stages()
+	if mission_no == 6:
+		return _build_m6_stages()
 	return []
+
+
+## Allocates the final epilogue report stage at PSS HQ in Perfection.
+static func make_epilogue_state() -> Dictionary:
+	var stages := _build_epilogue_stages()
+	var first_id := String(stages[0].get("id", ""))
+	return {
+		"mission_no": 0,
+		"stages": stages,
+		"index": 0,
+		"hold_t": 0.0,
+		"dialog_t": 0.0,
+		"seen_radio_busy": false,
+		"wait_release": false,
+		"done": false,
+		"last_entered_id": first_id,
+	}
 
 
 ## Allocates a fresh, deterministic runtime state for mission_no.
@@ -115,6 +137,9 @@ static func step_stage(state: Dictionary, ctx: Dictionary, delta: float) -> Dict
 			stage_completed = true
 	elif kind == KIND_DEFENSE:
 		if bool(ctx.get("defense_done", false)):
+			stage_completed = true
+	elif kind == KIND_MINE_ASSAULT:
+		if bool(ctx.get("generator_destroyed", false)) and int(ctx.get("worms_alive", 0)) <= 0:
 			stage_completed = true
 	elif kind == KIND_BOMB:
 		if bool(ctx.get("bomb_exploded", false)):
@@ -199,6 +224,27 @@ static func get_nav_marker(state: Dictionary, ctx: Dictionary) -> Dictionary:
 			"world_xz": ctx.get("station_door_xz", stage.get("target_xz", Vector2.ZERO)) as Vector2,
 			"priority": 0,
 		}
+	if String(stage.get("kind", "")) == KIND_MINE_ASSAULT:
+		if not bool(ctx.get("generator_destroyed", false)):
+			return {
+				"id": "m5_generator",
+				"label": "Генератор «ГеоТек»",
+				"short_label": "ГЕОТЕК",
+				"kind": "urgent",
+				"world_xz": MineRules.GENERATOR_XZ,
+				"priority": 0,
+			}
+		var worm_xz := MineRules.GENERATOR_XZ
+		if bool(ctx.get("has_nearest_worm", false)):
+			worm_xz = ctx.get("nearest_worm_xz", worm_xz) as Vector2
+		return {
+			"id": "m5_patrol",
+			"label": "Патруль у шахты",
+			"short_label": "ЦЕЛЬ",
+			"kind": "objective",
+			"world_xz": worm_xz,
+			"priority": 0,
+		}
 	var target_xz: Vector2 = stage.get("target_xz", Vector2.ZERO)
 	if bool(stage.get("track_worm", false)) and bool(ctx.get("has_nearest_worm", false)):
 		target_xz = ctx.get("nearest_worm_xz", target_xz) as Vector2
@@ -278,6 +324,8 @@ static func _resolve_objective(stage: Dictionary, ctx: Dictionary) -> String:
 	var kind := String(stage.get("kind", ""))
 	if kind == KIND_BOMB and String(ctx.get("bomb_state", "")) == BombRules.STATE_ARMED:
 		return "БЕГИ ИЗ ЗОНЫ ВЗРЫВА!"
+	if kind == KIND_MINE_ASSAULT and bool(ctx.get("generator_destroyed", false)):
+		return "Добей оставшуюся охрану у шахты"
 	return String(stage.get("objective", ""))
 
 
@@ -552,5 +600,114 @@ static func _build_m4_stages() -> Array[Dictionary]:
 			"nav_short": "РАДИО",
 			"nav_kind": "return",
 			"on_enter_beat": "m4_victory",
+		},
+	]
+
+
+static func _build_m5_stages() -> Array[Dictionary]:
+	return [
+		{
+			"id": "m5_inspect_archive",
+			"kind": KIND_INSPECT,
+			"target_xz": WorldRules.M5_ARCHIVE_INSPECT_XZ,
+			"radius": 4.8,
+			"hold_sec": 1.35,
+			"prompt_code": "inspect_m5_archive",
+			"inspect_id": "m5_archive",
+			"objective": "Скачай документы из архива «ГеоТек» [E]",
+			"nav_label": "Архив «ГеоТек»",
+			"nav_short": "АРХИВ",
+			"nav_kind": "objective",
+			"on_enter_beat": "m5_arrival",
+		},
+		{
+			"id": "m5_assault_mine",
+			"kind": KIND_MINE_ASSAULT,
+			"target_xz": MineRules.GENERATOR_XZ,
+			"inspect_id": "",
+			"objective": "Снеси генератор «ГеоТек» и охрану шахты",
+			"nav_label": "Генератор «ГеоТек»",
+			"nav_short": "ГЕОТЕК",
+			"nav_kind": "urgent",
+			"on_enter_beat": "m5_start",
+		},
+		{
+			"id": "m5_scan_wreck",
+			"kind": KIND_INSPECT,
+			"target_xz": MineRules.GENERATOR_XZ,
+			"radius": 5.8,
+			"hold_sec": 1.25,
+			"prompt_code": "inspect_m5_wreck",
+			"inspect_id": "m5_wreck",
+			"objective": "Просканируй чёрный ящик обломков [E]",
+			"nav_label": "Обломки генератора",
+			"nav_short": "ЯЩИК",
+			"nav_kind": "objective",
+			"on_enter_beat": "m5_wreck_ready",
+		},
+		{
+			"id": "m5_debrief",
+			"kind": KIND_DIALOG,
+			"target_xz": MineRules.GENERATOR_XZ,
+			"inspect_id": "",
+			"max_wait_sec": DIALOG_MAX_WAIT_SEC,
+			"objective": "Перехват маршрута эвакуации и апгрейд",
+			"nav_label": "Обломки генератора",
+			"nav_short": "РАДИО",
+			"nav_kind": "return",
+			"on_enter_beat": "m5_wreck_debrief",
+		},
+	]
+
+
+static func _build_m6_stages() -> Array[Dictionary]:
+	return [
+		{
+			"id": "m6_inspect_lab",
+			"kind": KIND_INSPECT,
+			"target_xz": WorldRules.M6_LAB_INSPECT_XZ,
+			"radius": 5.0,
+			"hold_sec": 1.35,
+			"prompt_code": "inspect_m6_lab",
+			"inspect_id": "m6_lab",
+			"objective": "Осмотри лабораторию «ГеоТек» у карьера [E]",
+			"nav_label": "Лаборатория «ГеоТек»",
+			"nav_short": "ЛАБА",
+			"nav_kind": "objective",
+			"on_enter_beat": "m6_arrival",
+		},
+		{
+			"id": "m6_quarry_battle",
+			"kind": KIND_BOMB,
+			"target_xz": BossRules.QUARRY_CENTER_XZ,
+			"escape_xz": BossRules.NEST_ESCAPE_XZ,
+			"escape_label": "ОТХОД ИЗ КАРЬЕРА",
+			"escape_short": "БЕГИ!",
+			"track_worm": true,
+			"inspect_id": "",
+			"objective": "Зачисти стражу, Матку и заложи заряд [E]",
+			"nav_label": "Логово Матки",
+			"nav_short": "МАТКА",
+			"nav_kind": "urgent",
+			"on_enter_beat": "m6_start",
+		},
+	]
+
+
+static func _build_epilogue_stages() -> Array[Dictionary]:
+	return [
+		{
+			"id": "epilogue_report",
+			"kind": KIND_INSPECT,
+			"target_xz": WorldRules.EPILOGUE_REPORT_XZ,
+			"radius": 5.4,
+			"hold_sec": 1.2,
+			"prompt_code": "inspect_epilogue",
+			"inspect_id": "epilogue_hq",
+			"objective": "Вернись к штабу PSS и передай досье [E]",
+			"nav_label": "Штаб PSS · Отчёт",
+			"nav_short": "ДОКЛАД",
+			"nav_kind": "return",
+			"on_enter_beat": "m6_cleanup_done",
 		},
 	]

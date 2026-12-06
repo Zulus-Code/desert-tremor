@@ -133,6 +133,16 @@ static func build_nav_markers(ctx: Dictionary) -> Array[Dictionary]:
 				"priority": i,
 			})
 		_maybe_append_repair(raw_markers, ctx)
+	elif mode == CampaignRules.MODE_EPILOGUE:
+		raw_markers.append({
+			"id": "epilogue_report",
+			"label": "Штаб PSS · Отчёт",
+			"short_label": "ДОКЛАД",
+			"kind": KIND_RETURN,
+			"world_xz": WorldRules.EPILOGUE_REPORT_XZ,
+			"priority": 0,
+		})
+		_maybe_append_repair(raw_markers, ctx)
 	elif mode == CampaignRules.MODE_CONTRACT_TRANSIT:
 		var wp := ctx.get("waypoint", {}) as Dictionary
 		if bool(wp.get("active", false)):

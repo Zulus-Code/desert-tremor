@@ -261,3 +261,30 @@ func _test_story_stage_markers() -> void:
 	})
 	_check(nav4.size() == 1 and String(nav4[0]["id"]) == "m4_inspect_recon", "M4 step 1 marker points to M4_RECON_XZ")
 	_check(nav4[0]["world_xz"] == WorldRules.M4_RECON_XZ, "M4 step 1 world_xz matches field recon spot")
+
+	var st5 := StoryRules.make_state(5)
+	var nav5 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 5,
+		"pos_xz": WorldRules.ZONE_MINE_XZ + Vector2(2.0, 34.0),
+		"fwd_xz": Vector2(0.0, -1.0),
+		"story_marker": StoryRules.get_nav_marker(st5, {}),
+	})
+	_check(nav5.size() == 1 and String(nav5[0]["id"]) == "m5_inspect_archive", "M5 step 1 points to archive container")
+
+	var st6 := StoryRules.make_state(6)
+	var nav6 := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_ACTIVE,
+		"mission_no": 6,
+		"pos_xz": WorldRules.ZONE_NESTS_XZ + Vector2(38.0, 2.0),
+		"fwd_xz": Vector2(-1.0, 0.0),
+		"story_marker": StoryRules.get_nav_marker(st6, {}),
+	})
+	_check(nav6.size() == 1 and String(nav6[0]["id"]) == "m6_inspect_lab", "M6 step 1 points to mobile lab")
+
+	var nav_epi := NavigationRules.build_nav_markers({
+		"mode": CampaignRules.MODE_EPILOGUE,
+		"pos_xz": WorldRules.ZONE_NESTS_XZ,
+		"fwd_xz": Vector2(1.0, 0.0),
+	})
+	_check(nav_epi.size() >= 1 and String(nav_epi[0]["id"]) == "epilogue_report" and String(nav_epi[0]["kind"]) == NavigationRules.KIND_RETURN, "epilogue guides green return marker back to PSS HQ")

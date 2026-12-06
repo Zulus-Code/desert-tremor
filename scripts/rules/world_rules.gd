@@ -19,6 +19,8 @@ const GARAGE_POS_XZ := Vector2(-12.2, 8.0)
 const GARAGE_REPAIR_XZ := Vector2(-5.8, 8.0)
 const GARAGE_REPAIR_RADIUS := 4.8
 const PSS_HQ_POS_XZ := Vector2(15.2, -6.5)
+const EPILOGUE_REPORT_XZ := Vector2(9.0, -2.2)
+const EPILOGUE_REPORT_RADIUS := 5.2
 
 const M1_FUNNEL_XZ := ZONE_RANCH_XZ + Vector2(16.0, -60.0)
 const M1_VAL_PICKUP_XZ := ZONE_RANCH_XZ + Vector2(-9.6, -7.8)
@@ -51,7 +53,9 @@ static func m3_terminal_xz() -> Vector2:
 	return ZONE_SALT_FLATS_XZ + Vector2(off.x, off.z)
 const M4_BLOCKADE_ZONE_ID := 40
 const M5_ARCHIVE_XZ := ZONE_MINE_XZ + Vector2(-8.2, 26.0)
+const M5_ARCHIVE_INSPECT_XZ := M5_ARCHIVE_XZ + Vector2(1.8, 1.4)
 const M6_LAB_XZ := ZONE_NESTS_XZ + Vector2(24.5, -10.5)
+const M6_LAB_INSPECT_XZ := M6_LAB_XZ + Vector2(-0.8, 3.2)
 const INSPECT_DEFAULT_RADIUS := 4.2
 
 const MINE_TUNNEL_A_XZ := Vector2(-540.0, -640.0)

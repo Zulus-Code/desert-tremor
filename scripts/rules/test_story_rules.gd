@@ -17,6 +17,7 @@ func _initialize() -> void:
 	_test_m2_full_progression()
 	_test_m3_full_progression()
 	_test_m4_full_progression()
+	_test_m5_m6_and_epilogue()
 
 	if _failed > 0:
 		push_error("test_story_rules: %d failure(s)" % _failed)
@@ -31,13 +32,17 @@ func _test_stage_availability() -> void:
 	_check(StoryRules.has_story_stages(2), "M2 uses StoryRules stages")
 	_check(StoryRules.has_story_stages(3), "M3 uses StoryRules stages")
 	_check(StoryRules.has_story_stages(4), "M4 uses StoryRules stages")
-	for mno: int in [0, 5, 6]:
+	_check(StoryRules.has_story_stages(5), "M5 uses StoryRules stages")
+	_check(StoryRules.has_story_stages(6), "M6 uses StoryRules stages")
+	for mno: int in [0, 7]:
 		_check(not StoryRules.has_story_stages(mno), "M%d does not use StoryRules" % mno)
 		_check(StoryRules.get_mission_stages(mno).is_empty(), "M%d stages empty" % mno)
 	_check(StoryRules.get_mission_stages(1).size() == 6, "M1 has 6 active stages")
 	_check(StoryRules.get_mission_stages(2).size() == 4, "M2 has 4 active stages")
 	_check(StoryRules.get_mission_stages(3).size() == 4, "M3 has 4 active stages")
 	_check(StoryRules.get_mission_stages(4).size() == 4, "M4 has 4 active stages")
+	_check(StoryRules.get_mission_stages(5).size() == 4, "M5 has 4 active stages")
+	_check(StoryRules.get_mission_stages(6).size() == 2, "M6 has 2 active stages")
 
 
 func _test_m1_full_progression() -> void:
@@ -244,3 +249,54 @@ func _test_m4_full_progression() -> void:
 
 	var reset_st := StoryRules.make_state(4)
 	_check(int(reset_st.get("index", -1)) == 0, "M4 make_state resets to step 0")
+
+
+func _test_m5_m6_and_epilogue() -> void:
+	# M5 flow: archive scan -> assault (generator + guards) -> wreck scan -> debrief
+	var st5 := StoryRules.make_state(5)
+	_check(String(StoryRules.current_stage(st5).get("id", "")) == "m5_inspect_archive", "M5 starts at archive inspect")
+	_check(StoryRules.get_nav_marker(st5, {}).get("world_xz", Vector2.ZERO) == WorldRules.M5_ARCHIVE_INSPECT_XZ, "M5 step 1 marker points to GeoTecArchiveContainer")
+
+	var res := StoryRules.step_stage(st5, {"buggy_xz": WorldRules.M5_ARCHIVE_INSPECT_XZ, "speed": 0.0, "use_held": true}, 1.4)
+	_check(String(res.get("completed_stage_id", "")) == "m5_inspect_archive", "M5 archive scan completes")
+	_check(String(res.get("entered_stage_id", "")) == "m5_assault_mine", "entered m5_assault_mine")
+	_check(String(res.get("entered_beat", "")) == "m5_start", "m5_start beat queued after archive alarm")
+
+	# Destroying generator alone while worms alive stays in assault and swaps nav marker
+	res = StoryRules.step_stage(st5, {"generator_destroyed": true, "worms_alive": 2}, 0.1)
+	_check(String(res.get("stage_id", "")) == "m5_assault_mine", "assault stays open while guards remain")
+	var patrol_nav := StoryRules.get_nav_marker(st5, {"generator_destroyed": true, "has_nearest_worm": true, "nearest_worm_xz": MineRules.GENERATOR_XZ + Vector2(12.0, 0.0)})
+	_check(String(patrol_nav.get("id", "")) == "m5_patrol", "nav switches to remaining guard patrol after generator blast")
+
+	# Clearing remaining guards opens wreck black-box inspect
+	res = StoryRules.step_stage(st5, {"generator_destroyed": true, "worms_alive": 0}, 0.1)
+	_check(String(res.get("entered_stage_id", "")) == "m5_scan_wreck", "clearing M5 guards opens wreck black-box scan")
+	_check(String(res.get("entered_beat", "")) == "m5_wreck_ready", "m5_wreck_ready queued")
+
+	res = StoryRules.step_stage(st5, {"buggy_xz": MineRules.GENERATOR_XZ, "speed": 0.0, "use_held": true}, 1.3)
+	_check(String(res.get("entered_stage_id", "")) == "m5_debrief", "wreck scan opens M5 debrief")
+	_check(String(res.get("entered_beat", "")) == "m5_wreck_debrief", "m5_wreck_debrief queued")
+
+	res = StoryRules.step_stage(st5, {"radio_busy": false}, 0.4)
+	_check(bool(res.get("mission_done", false)), "M5 completes after debrief")
+
+	# M6 flow: mobile lab inspect -> quarry battle (guards + boss + thermobaric bomb)
+	var st6 := StoryRules.make_state(6)
+	_check(String(StoryRules.current_stage(st6).get("id", "")) == "m6_inspect_lab", "M6 starts at mobile lab inspect")
+	_check(StoryRules.get_nav_marker(st6, {}).get("world_xz", Vector2.ZERO) == WorldRules.M6_LAB_INSPECT_XZ, "M6 step 1 marker points to GeoTecMobileLab")
+
+	res = StoryRules.step_stage(st6, {"buggy_xz": WorldRules.M6_LAB_INSPECT_XZ, "speed": 0.0, "use_held": true}, 1.4)
+	_check(String(res.get("entered_stage_id", "")) == "m6_quarry_battle", "lab inspect enters quarry battle")
+	_check(String(res.get("entered_beat", "")) == "m6_start", "m6_start queued")
+
+	var esc_nav := StoryRules.get_nav_marker(st6, {"bomb_state": BombRules.STATE_ARMED})
+	_check(String(esc_nav.get("kind", "")) == "urgent" and esc_nav.get("world_xz", Vector2.ZERO) == BossRules.NEST_ESCAPE_XZ, "M6 armed bomb points to quarry escape")
+
+	res = StoryRules.step_stage(st6, {"bomb_exploded": true}, 0.1)
+	_check(bool(res.get("mission_done", false)), "M6 completes on thermobaric blast into cleanup")
+
+	# Epilogue HQ report
+	var ep := StoryRules.make_epilogue_state()
+	_check(StoryRules.get_nav_marker(ep, {}).get("world_xz", Vector2.ZERO) == WorldRules.EPILOGUE_REPORT_XZ, "epilogue marker points to PSS HQ")
+	res = StoryRules.step_stage(ep, {"buggy_xz": WorldRules.EPILOGUE_REPORT_XZ, "speed": 0.0, "use_held": true}, 1.25)
+	_check(bool(res.get("mission_done", false)), "holding E at PSS HQ finishes epilogue dossier submission")

@@ -6,6 +6,7 @@ const MODE_MENU := "menu"
 const MODE_TRANSIT := "transit"
 const MODE_ACTIVE := "active"
 const MODE_CLEANUP := "cleanup"
+const MODE_EPILOGUE := "epilogue"
 const MODE_FREEROAM := "freeroam"
 const MODE_CONTRACT_TRANSIT := "contract_transit"
 const MODE_CONTRACT_ACTIVE := "contract_active"
@@ -214,7 +215,7 @@ func can_activate_zone(mission_no: int) -> bool:
 	return mode == MODE_TRANSIT and mission_no == target_mission_no and not bool(completed_zones.get(mission_no, false))
 
 
-func zones_to_preload(pos_xz: Vector2) -> Array[int]:
+func _zones_to_preload(pos_xz: Vector2) -> Array[int]:
 	var to_build: Array[int] = []
 	for no in range(1, WorldRules.PLAYABLE_MISSION_COUNT + 1):
 		if is_zone_built(no):
@@ -225,7 +226,7 @@ func zones_to_preload(pos_xz: Vector2) -> Array[int]:
 
 
 func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> Dictionary:
-	var preload_list := zones_to_preload(pos_xz)
+	var preload_list := _zones_to_preload(pos_xz)
 	var activated_no := 0
 	var activated_contract := false
 	var reported_contract: Dictionary = {}
@@ -243,7 +244,7 @@ func step_position(pos_xz: Vector2, player_hp: float, max_hp: float = 100.0) -> 
 		reported_contract = complete_contract_report()
 		repaired = player_hp < max_hp - 0.1
 
-	if (mode == MODE_TRANSIT or mode == MODE_CLEANUP or mode == MODE_FREEROAM) and garage_repair_ready:
+	if (mode == MODE_TRANSIT or mode == MODE_CLEANUP or mode == MODE_EPILOGUE or mode == MODE_FREEROAM) and garage_repair_ready:
 		if player_hp < max_hp - 0.1 and WorldRules.is_in_garage_pad(pos_xz):
 			garage_repair_ready = false
 			repaired = true
@@ -296,14 +297,23 @@ func complete_active_mission() -> Dictionary:
 
 func update_cleanup_count(alive_count: int) -> Dictionary:
 	if mode != MODE_CLEANUP:
-		return {"just_won": false, "remaining": cleanup_remaining}
+		return {"just_won": false, "epilogue": false, "remaining": cleanup_remaining}
 	cleanup_remaining = clampi(alive_count, 0, CLEANUP_TOTAL)
 	if cleanup_remaining == 0:
-		mode = MODE_FREEROAM
-		campaign_won = true
-		garage_repair_ready = false
-		return {"just_won": true, "remaining": 0}
-	return {"just_won": false, "remaining": cleanup_remaining}
+		mode = MODE_EPILOGUE
+		campaign_won = false
+		return {"just_won": false, "epilogue": true, "remaining": 0}
+	return {"just_won": false, "epilogue": false, "remaining": cleanup_remaining}
+
+
+## Finalizes the story epilogue report at PSS HQ in Perfection and unlocks peaceful freeroam.
+func complete_epilogue_report() -> Dictionary:
+	if mode != MODE_EPILOGUE:
+		return {"just_won": false}
+	mode = MODE_FREEROAM
+	campaign_won = true
+	garage_repair_ready = false
+	return {"just_won": true}
 
 
 func restart_checkpoint() -> Dictionary:
@@ -324,6 +334,14 @@ func restart_checkpoint() -> Dictionary:
 			"spawn_pos": BossRules.NEST_ESCAPE_XZ,
 			"spawn_yaw": 0.0,
 			"cleanup": true,
+		}
+	if mode == MODE_EPILOGUE:
+		var ep_sp := WorldRules.EPILOGUE_REPORT_XZ + Vector2(-8.0, 5.0)
+		return {
+			"mission_no": 6,
+			"spawn_pos": ep_sp,
+			"spawn_yaw": WorldRules.facing_yaw(ep_sp, WorldRules.PSS_HQ_POS_XZ),
+			"epilogue": true,
 		}
 	if mode == MODE_FREEROAM:
 		return {
@@ -395,5 +413,18 @@ func get_transit_waypoint(pos_xz: Vector2, fwd_xz: Vector2) -> Dictionary:
 			"angle_deg": float(c_bd["angle_deg"]),
 			"distance": float(c_bd["distance"]),
 			"kind": "cleanup",
+		}
+	if mode == MODE_EPILOGUE:
+		var wp := WorldRules.EPILOGUE_REPORT_XZ
+		var e_bd := WorldRules.bearing_and_distance(pos_xz, fwd_xz, wp)
+		return {
+			"active": true,
+			"mission_no": 6,
+			"title": "Штаб PSS · Финальный доклад",
+			"sector": "Перфекшн · База PSS",
+			"world_xz": wp,
+			"angle_deg": float(e_bd["angle_deg"]),
+			"distance": float(e_bd["distance"]),
+			"kind": "epilogue",
 		}
 	return {"active": false}

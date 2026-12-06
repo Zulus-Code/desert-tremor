@@ -87,7 +87,14 @@ func _test_seamless_campaign_progression() -> void:
 	_check(bool(cp_clean.get("cleanup", false)) and c.mode == CampaignRules.MODE_CLEANUP, "retry during cleanup stays in cleanup instead of resetting M6")
 
 	var step_win := c.update_cleanup_count(0)
-	_check(bool(step_win["just_won"]) and c.mode == CampaignRules.MODE_FREEROAM and c.campaign_won, "killing last straggler completes campaign 100% into peaceful freeroam")
+	_check(not bool(step_win["just_won"]) and bool(step_win["epilogue"]) and c.mode == CampaignRules.MODE_EPILOGUE, "killing last straggler moves campaign into HQ epilogue report")
+	_check(not c.campaign_won, "campaign awaits HQ report before victory")
+
+	var cp_epi := c.restart_checkpoint()
+	_check(bool(cp_epi.get("epilogue", false)) and c.mode == CampaignRules.MODE_EPILOGUE, "retry during epilogue keeps player in Perfection report stage")
+
+	var rep_done := c.complete_epilogue_report()
+	_check(bool(rep_done["just_won"]) and c.mode == CampaignRules.MODE_FREEROAM and c.campaign_won, "submitting epilogue dossiers at PSS HQ completes campaign 100% into freeroam")
 	var wp_peace := c.get_transit_waypoint(Vector2.ZERO, Vector2(0.0, -1.0))
 	_check(not bool(wp_peace["active"]), "peaceful post-victory freeroam has zero new threat waypoints")
 
