@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_atmosphere_smoothing_and_bearing()
 	_test_zonal_terrain_and_biomes()
 	_test_living_ranch_layout()
+	_test_canyon_and_cave_structures()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -259,3 +260,54 @@ func _test_living_ranch_layout() -> void:
 	var mud_c := WorldRules.terrain_biome_tint(WorldRules.M1_WATER_TROUGH_XZ.x, WorldRules.M1_WATER_TROUGH_XZ.y, base_sand, salt_col, r_lo, 0.0, false)
 	var meadow_c := WorldRules.terrain_biome_tint(gate.x - 16.0, gate.y - 36.0, base_sand, salt_col, r_lo, 0.0, false)
 	_check(mud_c.r < meadow_c.r - 0.12, "water trough base shows damp trampled mud patch darker than pasture")
+
+
+func _test_canyon_and_cave_structures() -> void:
+	var m4_list := WorldRules.get_m4_canyon_structures(WorldRules.ZONE_CANYON_XZ, true)
+	var arch_count := 0
+	var ridge_count := 0
+	var ledge_count := 0
+	var clear_targets: Array[Vector2] = [
+		WorldRules.M4_BOMB_A_XZ,
+		WorldRules.M4_BOMB_B_XZ,
+		WorldRules.M4_RECON_XZ,
+		WorldRules.M4_ESCAPE_XZ,
+		WorldRules.M4_BREACH_XZ,
+	]
+	var structures_safe := true
+	for cfg: Dictionary in m4_list:
+		var mesh_name := String(cfg["mesh"])
+		var sp := cfg["pos"] as Vector2
+		var skind := String(cfg["kind"])
+		if mesh_name == "CanyonNaturalArch":
+			arch_count += 1
+			var gd := WorldRules.sw_canyon_gorge_dist(sp.x, sp.y)
+			if gd > 5.0 or float(cfg["pier_offset"]) - float(cfg["pier_r"]) < 7.0:
+				structures_safe = false
+		elif mesh_name == "CanyonWallRidge":
+			ridge_count += 1
+		elif mesh_name == "CanyonWallLedge":
+			ledge_count += 1
+		if skind == "obb":
+			for pt: Vector2 in clear_targets:
+				if sp.distance_to(pt) < float(cfg["hz"]) + 5.0:
+					structures_safe = false
+			for shelf: Dictionary in WorldRules.get_m4_rock_shelves():
+				if sp.distance_to(shelf["center"] as Vector2) < float(cfg["hz"]) + 3.5:
+					structures_safe = false
+	_check(arch_count >= 2 and ridge_count >= 6 and ledge_count >= 4, "M4 canyon populates stratified walls, pockets, and natural arches")
+	_check(structures_safe, "M4 canyon structures keep bombs, recon station, rock shelves, and arch pass lanes open")
+
+	var m4_contract := WorldRules.get_m4_canyon_structures(Vector2(200.0, 200.0), false)
+	_check(m4_contract.size() >= 6 and m4_contract.size() < m4_list.size(), "contract Canyon mode keeps tight perimeter without long corridor sprawl")
+
+	var surrounds := WorldRules.get_m2_cave_surrounds()
+	var wings := surrounds["wings"] as Array
+	var scree := surrounds["scree"] as Array
+	_check(wings.size() == 2 and scree.size() >= 3, "M2 cave builds flanked mesa wings and dry wash scree trail")
+	var wings_clear := true
+	for w_entry: Dictionary in wings:
+		var lp := w_entry["local_pos"] as Vector3
+		if absf(lp.x) < 16.0:
+			wings_clear = false
+	_check(wings_clear, "M2 mesa cliff wings frame cave entrance without narrowing cavern mouth")

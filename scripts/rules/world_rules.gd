@@ -376,9 +376,14 @@ static func terrain_biome_tint(
 		c = c.lerp(salt_col, salt * 0.90)
 
 	if x >= 840.0 and x <= 1130.0 and z >= -555.0 and z <= -290.0:
-		var east_w := 1.0 - smoothstep(42.0, 115.0, Vector2(x, z).distance_to(ZONE_CANYON_EAST_XZ))
+		var p_east := Vector2(x, z)
+		var east_w := 1.0 - smoothstep(42.0, 115.0, p_east.distance_to(ZONE_CANYON_EAST_XZ))
+		var wash_d := _point_segment_dist(p_east, M2_APPROACH_XZ, ZONE_CANYON_EAST_XZ)
+		var wash_w := (1.0 - smoothstep(4.5, 14.0, wash_d)) * (1.0 - smoothstep(32.0, 62.0, p_east.distance_to((M2_APPROACH_XZ + ZONE_CANYON_EAST_XZ) * 0.5)))
 		if east_w > 0.001:
 			c = c.lerp(_biome_tint_color(Color(0.66, 0.36, 0.21), as_linear, tint_scale), east_w * 0.48)
+		if wash_w > 0.001:
+			c = c.lerp(_biome_tint_color(Color(0.55, 0.34, 0.20), as_linear, tint_scale), wash_w * 0.56)
 
 	if x >= -1210.0 and x <= -640.0 and z >= 550.0 and z <= 840.0:
 		var sw_w := 1.0 - smoothstep(46.0, 120.0, sw_canyon_gorge_dist(x, z))
@@ -999,3 +1004,43 @@ static func get_ranch_farm_props(gate_xz: Vector2) -> Array[Dictionary]:
 		{"mesh": "HayBale", "pos": gate_xz + Vector2(-13.8, -32.2), "yaw": -0.70, "kind": "circle", "r": 0.95, "obs_r": 1.0, "obs_h": 0.7},
 		{"mesh": "HayBale", "pos": gate_xz + Vector2(-8.2, -45.8), "yaw": 1.80, "kind": "circle", "r": 0.95, "obs_r": 1.0, "obs_h": 0.7},
 	]
+
+
+## Returns stratified rock walls, gorge pockets, and natural canyon arches for M4 canyon arena and corridors.
+static func get_m4_canyon_structures(center_xz: Vector2, include_corridor: bool = true) -> Array[Dictionary]:
+	var out: Array[Dictionary] = [
+		{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(-27.0, -2.0), "yaw": 1.52, "scale": Vector3(1.0, 1.0, 1.0), "kind": "obb", "hx": 10.5, "hz": 4.5, "obs_r": 7.5},
+		{"mesh": "CanyonWallLedge", "pos": center_xz + Vector2(-19.5, 17.5), "yaw": 0.78, "scale": Vector3(1.0, 1.0, 1.0), "kind": "obb", "hx": 5.5, "hz": 3.4, "obs_r": 4.8},
+		{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(2.0, 25.0), "yaw": 3.08, "scale": Vector3(1.0, 1.0, 1.0), "kind": "obb", "hx": 10.5, "hz": 4.5, "obs_r": 7.5},
+		{"mesh": "CanyonWallLedge", "pos": center_xz + Vector2(-14.5, -24.5), "yaw": 1.38, "scale": Vector3(1.0, 1.0, 1.0), "kind": "obb", "hx": 5.5, "hz": 3.4, "obs_r": 4.6},
+		{"mesh": "CanyonWallLedge", "pos": center_xz + Vector2(13.5, -24.5), "yaw": -1.42, "scale": Vector3(1.0, 1.0, 1.0), "kind": "obb", "hx": 5.5, "hz": 3.4, "obs_r": 4.6},
+		{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(-19.5, -34.0), "yaw": 1.50, "scale": Vector3(0.95, 1.0, 0.95), "kind": "obb", "hx": 9.8, "hz": 4.2, "obs_r": 7.0},
+		{"mesh": "CanyonWallLedge", "pos": center_xz + Vector2(14.0, -42.0), "yaw": -1.55, "scale": Vector3(0.96, 1.0, 0.96), "kind": "obb", "hx": 5.2, "hz": 3.2, "obs_r": 4.5},
+	]
+	if include_corridor:
+		out.append_array([
+			{"mesh": "CanyonNaturalArch", "pos": center_xz + Vector2(82.0, 3.0), "yaw": PI * 0.5, "scale": Vector3(1.08, 1.08, 1.08), "kind": "arch", "pier_offset": 11.0, "pier_r": 2.8},
+			{"mesh": "CanyonNaturalArch", "pos": center_xz + Vector2(-72.0, 35.0), "yaw": 1.94, "scale": Vector3(1.12, 1.12, 1.12), "kind": "arch", "pier_offset": 11.4, "pier_r": 3.0},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(108.0, -16.0), "yaw": 0.05, "scale": Vector3(1.05, 1.05, 1.05), "kind": "obb", "hx": 11.0, "hz": 4.6, "obs_r": 7.8},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(105.0, 24.0), "yaw": 3.10, "scale": Vector3(1.05, 1.05, 1.05), "kind": "obb", "hx": 11.0, "hz": 4.6, "obs_r": 7.8},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(56.0, 20.0), "yaw": 3.05, "scale": Vector3(0.92, 0.95, 0.92), "kind": "obb", "hx": 9.6, "hz": 4.2, "obs_r": 6.8},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(-56.0, 16.0), "yaw": 0.42, "scale": Vector3(1.0, 1.05, 1.0), "kind": "obb", "hx": 10.5, "hz": 4.5, "obs_r": 7.2},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(-108.0, 68.0), "yaw": -2.75, "scale": Vector3(1.08, 1.10, 1.08), "kind": "obb", "hx": 11.2, "hz": 4.7, "obs_r": 8.0},
+			{"mesh": "CanyonWallRidge", "pos": center_xz + Vector2(-148.0, 42.0), "yaw": 0.25, "scale": Vector3(1.05, 1.05, 1.05), "kind": "obb", "hx": 11.0, "hz": 4.6, "obs_r": 7.5},
+		])
+	return out
+
+
+## Returns M2 cave flank cliff wings and dry rocky wash scree beds in cave-local space.
+static func get_m2_cave_surrounds() -> Dictionary:
+	return {
+		"wings": [
+			{"mesh": "MesaCliffWing", "local_pos": Vector3(-23.5, 0.0, 22.0), "yaw": 1.05, "scale": Vector3(1.04, 1.04, 1.04), "r": 7.6},
+			{"mesh": "MesaCliffWing", "local_pos": Vector3(23.5, 0.0, 22.0), "yaw": -1.05, "scale": Vector3(1.04, 1.04, 1.04), "r": 7.6},
+		],
+		"scree": [
+			{"mesh": "CanyonScreeBed", "local_pos": Vector3(-4.8, 0.0, 4.5), "yaw": -0.32, "scale": Vector3(1.0, 1.0, 1.0)},
+			{"mesh": "CanyonScreeBed", "local_pos": Vector3(-1.4, 0.0, 16.5), "yaw": -0.14, "scale": Vector3(1.08, 1.0, 1.08)},
+			{"mesh": "CanyonScreeBed", "local_pos": Vector3(0.4, 0.0, 29.0), "yaw": 0.08, "scale": Vector3(1.15, 1.0, 1.15)},
+		],
+	}

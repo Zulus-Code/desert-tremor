@@ -40,19 +40,6 @@ const M4_WORM_SPAWNS: Array[Vector2] = [
 	WorldRules.ZONE_CANYON_XZ + Vector2(8.0, 9.0),
 	WorldRules.ZONE_CANYON_XZ + Vector2(-9.0, -12.0),
 ]
-const M4_WALL_PILLARS: Array[Array] = [
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-12.0, -27.0), 0.3, Vector3(1.05, 1.05, 1.05)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-17.0, -16.0), 1.1, Vector3(1.10, 1.08, 1.0)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-21.0, -4.0), -0.4, Vector3(1.15, 1.12, 1.05)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-17.0, 11.0), 0.8, Vector3(1.08, 1.02, 1.0)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-8.0, 20.0), 0.1, Vector3(1.12, 1.05, 1.05)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(6.0, 21.0), -0.5, Vector3(1.12, 1.06, 1.0)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(19.0, 13.0), 0.9, Vector3(1.0, 0.96, 0.96)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(13.0, -27.0), -0.3, Vector3(1.05, 1.05, 1.05)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(17.0, -15.0), 0.6, Vector3(1.0, 1.0, 1.0)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(-11.0, -41.0), 0.4, Vector3(1.05, 1.0, 1.0)],
-	[WorldRules.ZONE_CANYON_XZ + Vector2(11.0, -41.0), -0.4, Vector3(1.05, 1.0, 1.0)],
-]
 const MAX_ACID_SPIT_FX := 6
 const MAX_ACID_POOL_FX := 8
 const DECOY_MODEL_PATH := "res://assets/models/vibro_decoy.glb"
@@ -1673,16 +1660,30 @@ func build_canyon_bomb_site(
 		var sy := _sample_y(c.x, c.y) + 0.06
 		_make_prop_node("RockShelfPlate", "canyon", Vector3(c.x, sy, c.y), float(shelf["yaw"]), Vector3.ONE, m4_root, true)
 
-	for entry: Array in M4_WALL_PILLARS:
-		var p := (entry[0] as Vector2) + delta
-		var pyaw := float(entry[1])
-		var psc := entry[2] as Vector3
-		var py := _sample_footprint_min(p.x, p.y, 4.0 * psc.x, 3.2 * psc.z) - 0.35
-		_make_prop_node("CanyonWallPillar", "canyon", Vector3(p.x, py, p.y), pyaw, psc, m4_root, true)
-		if _track != null:
-			var r_col := 4.3 * maxf(psc.x, psc.z)
-			_track.register_mission_circle(p.x, p.y, r_col, zone_id)
-			_track.register_mission_obstacle(Vector3(p.x, py + 4.5, p.y), 4.0 * maxf(psc.x, psc.z), zone_id)
+	for struct_cfg: Dictionary in WorldRules.get_m4_canyon_structures(center_xz, zone_id == 4):
+		var p := struct_cfg["pos"] as Vector2
+		var pyaw := float(struct_cfg["yaw"])
+		var psc := struct_cfg["scale"] as Vector3
+		var mesh_name := String(struct_cfg["mesh"])
+		var skind := String(struct_cfg["kind"])
+		if skind == "arch":
+			var ay := _sample_y(p.x, p.y) - 0.35
+			_make_prop_node(mesh_name, "canyon", Vector3(p.x, ay, p.y), pyaw, psc, m4_root, true)
+			if _track != null:
+				var arch_dir := Vector2(cos(pyaw), -sin(pyaw))
+				var pier_off := float(struct_cfg["pier_offset"])
+				var pier_r := float(struct_cfg["pier_r"])
+				for sign_side: float in [-1.0, 1.0]:
+					var pier_p := p + arch_dir * (sign_side * pier_off)
+					_track.register_mission_circle(pier_p.x, pier_p.y, pier_r, zone_id)
+					_track.register_mission_obstacle(Vector3(pier_p.x, ay + 4.0, pier_p.y), pier_r, zone_id)
+		else:
+			var obs_r := float(struct_cfg["obs_r"])
+			var py := _sample_footprint_min(p.x, p.y, obs_r * 0.65) - 0.35
+			_make_prop_node(mesh_name, "canyon", Vector3(p.x, py, p.y), pyaw, psc, m4_root, true)
+			if _track != null:
+				_track.register_mission_obb(p.x, p.y, float(struct_cfg["hx"]), float(struct_cfg["hz"]), pyaw, zone_id)
+				_track.register_mission_obstacle(Vector3(p.x, py + 4.8, p.y), obs_r, zone_id)
 
 	var bx := WorldRules.M4_BLOCKADE_XZ.x + delta.x
 	var bz := WorldRules.M4_BLOCKADE_XZ.y + delta.y
@@ -4142,7 +4143,7 @@ func build_bomb_site(
 	cave_root.rotation.y = yaw
 	parent_root.add_child(cave_root)
 
-	_make_prop_node("CaveCliffArch", "landmarks", Vector3(0.0, -0.55, 0.0), 0.0, Vector3(1.12, 1.08, 1.08), cave_root, true)
+	_make_prop_node("CaveCliffArch", "landmarks", Vector3(0.0, -0.45, 0.0), 0.0, Vector3(1.02, 1.02, 1.02), cave_root, true)
 	if _track != null:
 		var l_wall := zone_pos + cave_basis * Vector3(-10.0, 0.0, -4.0)
 		var r_wall := zone_pos + cave_basis * Vector3(10.0, 0.0, -4.0)
@@ -4203,24 +4204,24 @@ func build_bomb_site(
 			_track.register_mission_circle(cache_w.x, cache_w.z, 1.05, zone_id)
 			_track.register_mission_circle(relay_w.x, relay_w.z, 0.70, zone_id)
 
-	for spire: Array in [
-		[Vector3(-24.0, 0.0, 14.0), Vector3(1.9, 2.2, 1.7), 0.4],
-		[Vector3(24.0, 0.0, 16.0), Vector3(2.0, 2.3, 1.8), -0.6],
-		[Vector3(-25.0, 0.0, 34.0), Vector3(1.8, 1.9, 1.7), 1.5],
-		[Vector3(26.0, 0.0, 36.0), Vector3(1.9, 2.0, 1.6), 2.3],
-		[Vector3(-12.0, 0.0, -19.0), Vector3(2.2, 2.6, 2.0), 0.8],
-		[Vector3(14.0, 0.0, -18.0), Vector3(2.4, 2.8, 2.1), -1.1],
-	]:
-		var lp: Vector3 = spire[0]
-		var sc: Vector3 = spire[1]
-		var w := zone_pos + cave_basis * lp
-		var ly := _sample_footprint_min(w.x, w.z, sc.x * 3.8, sc.z * 3.0) - zone_pos.y - 0.15
-		_make_prop_node("MesaButte", "props", Vector3(lp.x, ly, lp.z), float(spire[2]), sc, cave_root, false)
+	var surrounds := WorldRules.get_m2_cave_surrounds()
+	for wing: Dictionary in surrounds["wings"]:
+		var lp: Vector3 = wing["local_pos"]
+		var sc: Vector3 = wing["scale"]
+		var wyaw := float(wing["yaw"])
+		var wr := float(wing["r"])
+		var wpos := zone_pos + cave_basis * lp
+		var ly := _sample_footprint_min(wpos.x, wpos.z, wr * 0.65) - zone_pos.y - 0.35
+		_make_prop_node(String(wing["mesh"]), "landmarks", Vector3(lp.x, ly, lp.z), wyaw, sc, cave_root, true)
 		if _track != null:
-			var spire_r := maxf(sc.x, sc.z) * 4.3
-			_track.register_mission_circle(w.x, w.z, spire_r, zone_id)
-			if lp.z < -10.0:
-				_track.register_mission_obstacle(Vector3(w.x, _sample_y(w.x, w.z) + sc.y * 2.8, w.z), maxf(sc.x, sc.z) * 4.0, zone_id)
+			_track.register_mission_circle(wpos.x, wpos.z, wr, zone_id)
+			_track.register_mission_obstacle(Vector3(wpos.x, _sample_y(wpos.x, wpos.z) + 4.5, wpos.z), wr * 0.9, zone_id)
+
+	for scree: Dictionary in surrounds["scree"]:
+		var sp_loc: Vector3 = scree["local_pos"]
+		var sw := zone_pos + cave_basis * sp_loc
+		var sy := _sample_footprint_min(sw.x, sw.z, 1.2) - zone_pos.y - 0.02
+		_make_prop_node(String(scree["mesh"]), "landmarks", Vector3(sp_loc.x, sy, sp_loc.z), float(scree["yaw"]), scree["scale"] as Vector3, cave_root, false)
 
 	for boulder: Array in [
 		[Vector3(-13.5, 0.0, 2.5), "RockBoulderA", 1.35, 0.4],
