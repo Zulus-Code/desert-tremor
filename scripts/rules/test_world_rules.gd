@@ -311,3 +311,11 @@ func _test_canyon_and_cave_structures() -> void:
 		if absf(lp.x) < 16.0:
 			wings_clear = false
 	_check(wings_clear, "M2 mesa cliff wings frame cave entrance without narrowing cavern mouth")
+
+	var has_mine_branch := false
+	for road: Dictionary in WorldRules.get_road_network():
+		if String(road.get("id", "")) == "mine_tunnel_to_mine":
+			var pts := road.get("points", []) as Array
+			if pts.size() >= 2 and (pts[0] as Vector2).distance_to(WorldRules.MINE_TUNNEL_B_XZ) < 1.0 and (pts[pts.size() - 1] as Vector2).distance_to(WorldRules.ZONE_MINE_XZ) < 55.0:
+				has_mine_branch = true
+	_check(has_mine_branch, "west tunnel mouth connects directly to M5 mine courtyard")

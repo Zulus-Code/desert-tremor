@@ -681,6 +681,7 @@ func _process(delta: float) -> void:
 	if hud != null:
 		var on_road := track.is_on_track(_pos.x, _pos.z)
 		var on_rock := WorldRules.is_buggy_on_rock(_pos.x, _pos.z) or bool(mission_info.get("buggy_on_rock", false))
+		var in_tunnel := WorldRules.is_in_quiet_tunnel(_pos.x, _pos.z)
 		hud.set_drive_status(
 			_speed,
 			on_road,
@@ -688,7 +689,8 @@ func _process(delta: float) -> void:
 			_boost_cd,
 			boosting,
 			BOOST_COOLDOWN * _boost_cd_mult,
-			on_rock
+			on_rock,
+			in_tunnel
 		)
 		if net_on and not mission_info.is_empty():
 			_push_net_hud(mission_info, on_rock)

@@ -49,7 +49,9 @@ static func noise_tier(noise_m: float, on_rock: bool = false) -> String:
 	return NOISE_LOUD
 
 
-static func noise_tier_label(tier: String, on_rock: bool = false) -> String:
+static func noise_tier_label(tier: String, on_rock: bool = false, in_tunnel: bool = false) -> String:
+	if in_tunnel:
+		return "ТУННЕЛЬ · ×0.35"
 	if on_rock:
 		return "СКАЛА"
 	if tier == NOISE_LOUD:
@@ -67,7 +69,9 @@ static func noise_color(tier: String) -> Color:
 	return Color(0.34, 0.92, 0.58)
 
 
-static func surface_tag(on_track: bool, on_rock: bool) -> String:
+static func surface_tag(on_track: bool, on_rock: bool, in_tunnel: bool = false) -> String:
+	if in_tunnel:
+		return "ТУННЕЛЬ · ТИХО"
 	if on_rock:
 		return "СКАЛА"
 	if on_track:
@@ -76,6 +80,8 @@ static func surface_tag(on_track: bool, on_rock: bool) -> String:
 
 
 static func surface_color(tag: String) -> Color:
+	if tag == "ТУННЕЛЬ · ТИХО":
+		return Color(0.32, 0.94, 0.90)
 	if tag == "СКАЛА":
 		return Color(0.38, 0.92, 0.74)
 	if tag == "ТРАССА":

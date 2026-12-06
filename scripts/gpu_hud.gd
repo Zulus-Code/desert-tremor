@@ -78,6 +78,7 @@ var _portraits: Dictionary = {}
 
 var _outro_hud_hidden := false
 var _last_on_rock := false
+var _last_in_tunnel := false
 
 
 class _ReticleOverlay extends Control:
@@ -245,7 +246,7 @@ class _WorldMapCanvas extends Control:
 
 		var roads: Array = backdrop.get("roads", [])
 		if not roads.is_empty():
-			_draw_road_network(roads, origin, map_size, half_w)
+			_draw_road_network(roads, origin, map_size, half_w, font)
 		else:
 			var road_pts := backdrop.get("road_pts", PackedVector2Array()) as PackedVector2Array
 			if road_pts.size() >= 3:
@@ -270,7 +271,7 @@ class _WorldMapCanvas extends Control:
 			]:
 				draw_string(font, c_entry[1] as Vector2, String(c_entry[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.90, 0.92, 0.86, 0.75))
 
-	func _draw_road_network(roads: Array, origin: Vector2, map_size: float, half_w: float) -> void:
+	func _draw_road_network(roads: Array, origin: Vector2, map_size: float, half_w: float, font: Font = null) -> void:
 		for item in roads:
 			if not (item is Dictionary):
 				continue
@@ -292,6 +293,20 @@ class _WorldMapCanvas extends Control:
 			elif kind == WorldRules.ROAD_KIND_TUNNEL:
 				draw_polyline(mapped, Color(0.10, 0.20, 0.22, 0.90), 5.6, true)
 				draw_polyline(mapped, Color(0.32, 0.90, 0.88, 0.95), 2.6, true)
+				var pa := mapped[0]
+				var pb := mapped[mapped.size() - 1]
+				var tdir := (pb - pa).normalized()
+				var tperp := Vector2(-tdir.y, tdir.x) * 4.5
+				draw_line(pa - tperp, pa + tperp, Color(0.36, 0.96, 0.92, 0.95), 2.2)
+				draw_line(pb - tperp, pb + tperp, Color(0.36, 0.96, 0.92, 0.95), 2.2)
+				if font != null:
+					var tmid := (pa + pb) * 0.5 + Vector2(0.0, 14.0)
+					var tlbl := "ТУННЕЛЬ · ТИХО (×0.35)"
+					var tsz := font.get_string_size(tlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10)
+					var pill := Rect2(tmid - Vector2(tsz.x * 0.5 + 5.0, 10.0), Vector2(tsz.x + 10.0, 13.0))
+					draw_rect(pill, Color(0.05, 0.10, 0.12, 0.82))
+					draw_rect(pill, Color(0.32, 0.90, 0.88, 0.45), false, 1.0)
+					draw_string(font, tmid - Vector2(tsz.x * 0.5, 0.0), tlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.38, 0.96, 0.92, 0.96))
 			else:
 				var w := 4.4 if kind == WorldRules.ROAD_KIND_RING else 3.4
 				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.82), w, true)
@@ -1481,9 +1496,11 @@ func set_drive_status(
 	boost_cd: float = 0.0,
 	boosting: bool = false,
 	boost_max_cd: float = 2.5,
-	on_rock: bool = false
+	on_rock: bool = false,
+	in_tunnel: bool = false
 ) -> void:
 	_last_on_rock = on_rock
+	_last_in_tunnel = in_tunnel
 	if _corner_hint_label != null:
 		_corner_hint_label.text = "[LB] Карта  ·  [Start] Меню" if device == "gamepad" else "[M] Карта  ·  [Esc] Меню"
 	var kmh := roundi(absf(speed_mps) * 3.6)
@@ -1495,7 +1512,7 @@ func set_drive_status(
 	if _speed_val_lbl != null:
 		_speed_val_lbl.text = "%d" % kmh
 
-	var surf := HudRules.surface_tag(on_track, on_rock)
+	var surf := HudRules.surface_tag(on_track, on_rock, in_tunnel)
 	var surf_col := HudRules.surface_color(surf)
 	if _surface_lbl != null:
 		_surface_lbl.text = surf
@@ -1753,10 +1770,13 @@ func set_combat_status(
 	var on_rock := _last_on_rock or (campaign_mode == CampaignRules.MODE_ACTIVE and bool(extra.get("buggy_on_rock", false)))
 	var n_tier := HudRules.noise_tier(noise_m, on_rock)
 	var n_col := HudRules.noise_color(n_tier)
-	var n_lbl := HudRules.noise_tier_label(n_tier, on_rock)
+	var n_lbl := HudRules.noise_tier_label(n_tier, on_rock, _last_in_tunnel)
 	if _noise_val_lbl != null:
-		_noise_val_lbl.text = "0 м · СКАЛА" if on_rock else "%d м · %s" % [roundi(noise_m), n_lbl]
-		_noise_val_lbl.add_theme_color_override("font_color", n_col)
+		if _last_in_tunnel:
+			_noise_val_lbl.text = "%d м · ТУННЕЛЬ ×0.35" % (0 if on_rock else roundi(noise_m))
+		else:
+			_noise_val_lbl.text = "0 м · СКАЛА" if on_rock else "%d м · %s" % [roundi(noise_m), n_lbl]
+		_noise_val_lbl.add_theme_color_override("font_color", Color(0.32, 0.94, 0.90) if _last_in_tunnel else n_col)
 	if _noise_bar != null:
 		_noise_bar.value = 0.04 if on_rock else maxf(0.04, HudRules.noise_ratio(noise_m, HudRules.RADAR_DEFAULT_RANGE_M))
 	if _noise_fill != null:

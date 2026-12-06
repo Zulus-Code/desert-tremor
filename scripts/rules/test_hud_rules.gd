@@ -39,6 +39,9 @@ func _test_surface_tags_and_module_slots() -> void:
 	_check(HudRules.surface_tag(false, true) == "СКАЛА", "rock takes precedence in surface tag")
 	_check(HudRules.surface_tag(true, false) == "ТРАССА", "asphalt track tagged ТРАССА")
 	_check(HudRules.surface_tag(false, false) == "ПЕСОК", "off-road sand tagged ПЕСОК")
+	_check(HudRules.surface_tag(true, true, true) == "ТУННЕЛЬ · ТИХО", "tunnel surface tag takes precedence over rock and track")
+	_check(HudRules.surface_color("ТУННЕЛЬ · ТИХО").g > 0.85 and HudRules.surface_color("ТУННЕЛЬ · ТИХО").b > 0.80, "tunnel tag renders bright teal safety tint")
+	_check(HudRules.noise_tier_label(HudRules.NOISE_LOUD, false, true).contains("0.35"), "tunnel noise label displays 0.35x noise damping")
 
 	var ready := HudRules.module_slot_state(false, 0.0, 12.0)
 	_check(bool(ready["ready"]) and is_equal_approx(float(ready["fill_ratio"]), 1.0), "ready module fills at 1.0")

@@ -290,7 +290,7 @@ static func terrain_height_at(x: float, z: float) -> float:
 		h = maxf(h, lerpf(h, 13.5 + 1.4 * sin(x * 0.045), north_wall))
 		if z >= -705.0 and z <= -575.0:
 			var tun_d := _point_segment_dist(pm, MINE_TUNNEL_A_XZ, MINE_TUNNEL_B_XZ)
-			var ridge_ends := smoothstep(-945.0, -895.0, x) * (1.0 - smoothstep(-605.0, -555.0, x))
+			var ridge_ends := smoothstep(-962.0, -918.0, x) * (1.0 - smoothstep(-582.0, -538.0, x))
 			var ridge_flanks := smoothstep(9.5, 25.0, tun_d) * (1.0 - smoothstep(36.0, 56.0, tun_d))
 			var ridge_w := ridge_ends * ridge_flanks
 			if ridge_w > 0.001:
@@ -529,12 +529,25 @@ static func get_road_network() -> Array[Dictionary]:
 		{
 			"id": "mine_tunnel_exit",
 			"kind": ROAD_KIND_BRANCH,
-			"label": "Выезд из тоннеля к шахте и объезду",
+			"label": "Выезд из тоннеля к объезду М4",
 			"closed": false,
 			"on_track": true,
 			"points": [
 				MINE_TUNNEL_B_XZ,
 				Vector2(-1180.0, -560.0),
+			],
+		},
+		{
+			"id": "mine_tunnel_to_mine",
+			"kind": ROAD_KIND_BRANCH,
+			"label": "Перегон из тоннеля к шахте «ГеоТек»",
+			"closed": false,
+			"on_track": true,
+			"points": [
+				MINE_TUNNEL_B_XZ,
+				Vector2(-1005.0, -660.0),
+				Vector2(-930.0, -705.0),
+				ZONE_MINE_XZ + Vector2(0.0, 42.0),
 			],
 		},
 		{

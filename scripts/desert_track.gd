@@ -843,56 +843,121 @@ func _build_quiet_tunnel() -> void:
 	var yaw := atan2(-dir2.x, -dir2.y)
 	var half_w := WorldRules.MINE_TUNNEL_HALF_WIDTH
 	var wall_offset := half_w + 0.9
-
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.albedo_color = Color(0.28, 0.23, 0.20)
-	stone_mat.roughness = 0.96
+	var perp2 := Vector2(-dir2.y, dir2.x)
+	var basis_y := Basis(Vector3.UP, yaw)
 
 	var trim_mat := StandardMaterial3D.new()
 	trim_mat.albedo_color = Color(0.95, 0.72, 0.28)
 	trim_mat.emission_enabled = true
 	trim_mat.emission = Color(1.0, 0.68, 0.22)
-	trim_mat.emission_energy_multiplier = 1.6
+	trim_mat.emission_energy_multiplier = 1.8
 
-	var wall_mesh := BoxMesh.new()
-	wall_mesh.size = Vector3(1.8, 7.0, 14.2)
-	var roof_mesh := BoxMesh.new()
-	roof_mesh.size = Vector3(wall_offset * 2.0 + 1.8, 1.4, 14.2)
 	var beacon_mesh := BoxMesh.new()
-	beacon_mesh.size = Vector3(0.45, 0.45, 1.4)
-
-	var wall_xforms: Array[Transform3D] = []
-	var roof_xforms: Array[Transform3D] = []
+	beacon_mesh.size = Vector3(0.22, 0.28, 0.56)
 	var beacon_xforms: Array[Transform3D] = []
+
 	var step_len := 14.0
 	var count := maxi(1, roundi(length / step_len))
-	var perp2 := Vector2(-dir2.y, dir2.x)
-	var basis_y := Basis(Vector3.UP, yaw)
+	var bay_mesh := get_world_pack_mesh("mine", "TunnelGalleryBay")
+	var portal_mesh := get_world_pack_mesh("mine", "TunnelPortal")
+	var sign_mesh := get_world_pack_mesh("mine", "TunnelWarningSign")
+	var cart_mesh := get_world_pack_mesh("mine", "TunnelMineCart")
+	var bumper_mesh := get_world_pack_mesh("mine", "TunnelBumper")
 
-	for i in count:
-		var t := (float(i) + 0.5) / float(count)
-		var p2 := a2.lerp(b2, t)
-		var y := sample_height(p2.x, p2.y)
-		var lp := p2 - perp2 * wall_offset
-		var rp := p2 + perp2 * wall_offset
-		wall_xforms.append(Transform3D(basis_y, Vector3(lp.x, y + 3.2, lp.y)))
-		wall_xforms.append(Transform3D(basis_y, Vector3(rp.x, y + 3.2, rp.y)))
-		roof_xforms.append(Transform3D(basis_y, Vector3(p2.x, y + 7.1, p2.y)))
-		if i % 3 == 0:
-			var bl := p2 - perp2 * (half_w + 0.05)
-			var br := p2 + perp2 * (half_w + 0.05)
-			beacon_xforms.append(Transform3D(basis_y, Vector3(bl.x, y + 3.8, bl.y)))
-			beacon_xforms.append(Transform3D(basis_y, Vector3(br.x, y + 3.8, br.y)))
+	if bay_mesh != null:
+		var bay_xforms: Array[Transform3D] = []
+		for i in count:
+			var t := (float(i) + 0.5) / float(count)
+			var p2 := a2.lerp(b2, t)
+			var y := sample_height(p2.x, p2.y)
+			bay_xforms.append(Transform3D(basis_y, Vector3(p2.x, y - 0.04, p2.y)))
+			if i % 2 == 0:
+				var bl := p2 - perp2 * (half_w + 0.08)
+				var br := p2 + perp2 * (half_w + 0.08)
+				beacon_xforms.append(Transform3D(basis_y, Vector3(bl.x, y + 3.85, bl.y)))
+				beacon_xforms.append(Transform3D(basis_y, Vector3(br.x, y + 3.85, br.y)))
+		_add_multimesh("MineTunnelGallery", bay_mesh, _vcol_mat, bay_xforms, true)
+		_add_multimesh("MineTunnelLights", beacon_mesh, trim_mat, beacon_xforms, false)
+	else:
+		var stone_mat := StandardMaterial3D.new()
+		stone_mat.albedo_color = Color(0.28, 0.23, 0.20)
+		stone_mat.roughness = 0.96
+		var wall_mesh := BoxMesh.new()
+		wall_mesh.size = Vector3(1.8, 7.0, 14.2)
+		var roof_mesh := BoxMesh.new()
+		roof_mesh.size = Vector3(wall_offset * 2.0 + 1.8, 1.4, 14.2)
+		var wall_xforms: Array[Transform3D] = []
+		var roof_xforms: Array[Transform3D] = []
+		for i in count:
+			var t := (float(i) + 0.5) / float(count)
+			var p2 := a2.lerp(b2, t)
+			var y := sample_height(p2.x, p2.y)
+			var lp := p2 - perp2 * wall_offset
+			var rp := p2 + perp2 * wall_offset
+			wall_xforms.append(Transform3D(basis_y, Vector3(lp.x, y + 3.2, lp.y)))
+			wall_xforms.append(Transform3D(basis_y, Vector3(rp.x, y + 3.2, rp.y)))
+			roof_xforms.append(Transform3D(basis_y, Vector3(p2.x, y + 7.1, p2.y)))
+			if i % 3 == 0:
+				var bl := p2 - perp2 * (half_w + 0.05)
+				var br := p2 + perp2 * (half_w + 0.05)
+				beacon_xforms.append(Transform3D(basis_y, Vector3(bl.x, y + 3.8, bl.y)))
+				beacon_xforms.append(Transform3D(basis_y, Vector3(br.x, y + 3.8, br.y)))
+		_add_multimesh("MineTunnelWalls", wall_mesh, stone_mat, wall_xforms, true)
+		_add_multimesh("MineTunnelRoof", roof_mesh, stone_mat, roof_xforms, true)
+		_add_multimesh("MineTunnelLights", beacon_mesh, trim_mat, beacon_xforms, false)
 
-	_add_multimesh("MineTunnelWalls", wall_mesh, stone_mat, wall_xforms, true)
-	_add_multimesh("MineTunnelRoof", roof_mesh, stone_mat, roof_xforms, true)
-	_add_multimesh("MineTunnelLights", beacon_mesh, trim_mat, beacon_xforms, false)
+	for mouth_cfg: Array in [
+		[a2, yaw, -1.0, "East"],
+		[b2, yaw + PI, 1.0, "West"],
+	]:
+		var mp := mouth_cfg[0] as Vector2
+		var myaw := float(mouth_cfg[1])
+		var out_sign := float(mouth_cfg[2])
+		var tag := String(mouth_cfg[3])
+		var out_dir := dir2 * out_sign
+		var side_vec := perp2 * out_sign
+		var my := sample_height(mp.x, mp.y)
+		if portal_mesh != null:
+			_spawn_tunnel_prop("TunnelPortal" + tag, portal_mesh, Vector3(mp.x, my - 0.04, mp.y), myaw)
+			_add_hub_light(self, "TunnelPortalGlow" + tag, Vector3(mp.x + out_dir.x * 3.5, my + 5.8, mp.y + out_dir.y * 3.5), Color(1.0, 0.72, 0.28), 24.0, 1.75)
+			var cheek_fwd := mp - out_dir * 1.4
+			for s_side: float in [-1.0, 1.0]:
+				var pier := cheek_fwd + perp2 * (s_side * 7.85)
+				_driving_colliders.append(CollisionRules.make_circle(pier.x, pier.y, 1.35, false, 0))
+		if sign_mesh != null:
+			var sp := mp + out_dir * 13.5 - side_vec * 7.6
+			_spawn_tunnel_prop("TunnelSign" + tag, sign_mesh, Vector3(sp.x, sample_footprint_min_y(sp.x, sp.y, 0.6) - 0.04, sp.y), myaw)
+			_driving_colliders.append(CollisionRules.make_circle(sp.x, sp.y, 0.85, false, 0))
+		if bumper_mesh != null:
+			for s_side: float in [-1.0, 1.0]:
+				var bp := mp + out_dir * 5.2 + perp2 * (s_side * 7.4)
+				_spawn_tunnel_prop("TunnelBumper" + tag, bumper_mesh, Vector3(bp.x, sample_height(bp.x, bp.y) - 0.04, bp.y), myaw)
+				_driving_colliders.append(CollisionRules.make_circle(bp.x, bp.y, 1.15, false, 0))
+
+	if cart_mesh != null:
+		var inner_cart_p := a2.lerp(b2, 0.25) + perp2 * 5.35
+		_spawn_tunnel_prop("TunnelMineCartInner", cart_mesh, Vector3(inner_cart_p.x, sample_height(inner_cart_p.x, inner_cart_p.y) - 0.02, inner_cart_p.y), yaw + 0.14)
+		_driving_colliders.append(CollisionRules.make_circle(inner_cart_p.x, inner_cart_p.y, 0.90, false, 0))
+		var outer_cart_p := b2 - perp2 * 10.0 + dir2 * 4.0
+		_spawn_tunnel_prop("TunnelMineCartOuter", cart_mesh, Vector3(outer_cart_p.x, sample_height(outer_cart_p.x, outer_cart_p.y) - 0.02, outer_cart_p.y), yaw - 0.42)
+		_driving_colliders.append(CollisionRules.make_circle(outer_cart_p.x, outer_cart_p.y, 1.05, false, 0))
 
 	var mid := (a2 + b2) * 0.5
 	var left_mid := mid - perp2 * wall_offset
 	var right_mid := mid + perp2 * wall_offset
-	_driving_colliders.append(CollisionRules.make_obb(left_mid.x, left_mid.y, 1.0, length * 0.5, yaw, false, 0))
-	_driving_colliders.append(CollisionRules.make_obb(right_mid.x, right_mid.y, 1.0, length * 0.5, yaw, false, 0))
+	_driving_colliders.append(CollisionRules.make_obb(left_mid.x, left_mid.y, 0.95, length * 0.5, yaw, false, 0))
+	_driving_colliders.append(CollisionRules.make_obb(right_mid.x, right_mid.y, 0.95, length * 0.5, yaw, false, 0))
+
+
+func _spawn_tunnel_prop(prop_name: String, prop_mesh: Mesh, pos: Vector3, yaw: float) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = prop_name
+	mi.mesh = prop_mesh
+	mi.material_override = _vcol_mat
+	mi.position = pos
+	mi.rotation.y = yaw
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
 
 
 func _build_roadside_poles() -> void:
