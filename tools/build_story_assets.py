@@ -333,8 +333,62 @@ def _build_cattle_skeleton_cluster(mat: bpy.types.Material) -> bpy.types.Object:
     return b.build_dual_object(mat)
 
 
+def _load_joined_blend_object(
+    blend_name: str,
+    obj_name: str,
+    mat: bpy.types.Material,
+    glow_mat: bpy.types.Material | None = None,
+) -> bpy.types.Object | None:
+    """Loads all non-empty meshes from assets/models/source/<blend_name> and joins them cleanly."""
+    blend_src = ROOT / "assets" / "models" / "source" / blend_name
+    if not blend_src.is_file():
+        return None
+    with bpy.data.libraries.load(str(blend_src), link=False) as (data_from, data_to):
+        data_to.objects = list(data_from.objects)
+    meshes: list[bpy.types.Object] = []
+    for obj in data_to.objects:
+        if obj is None:
+            continue
+        if obj.type != "MESH" or len(obj.data.vertices) == 0:
+            bpy.data.objects.remove(obj, do_unlink=True)
+            continue
+        bpy.context.collection.objects.link(obj)
+        obj.parent = None
+        if obj.data.materials:
+            for idx, src_mat in enumerate(obj.data.materials):
+                if src_mat is not None and glow_mat is not None and src_mat.name.startswith("BombBeaconMat"):
+                    obj.data.materials[idx] = glow_mat
+                else:
+                    obj.data.materials[idx] = mat
+        else:
+            obj.data.materials.append(mat)
+        if obj.data.color_attributes:
+            obj.data.color_attributes.active_color = obj.data.color_attributes[0]
+        meshes.append(obj)
+    if not meshes:
+        return None
+    bpy.ops.object.select_all(action="DESELECT")
+    for m_obj in meshes:
+        m_obj.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.join()
+    joined = bpy.context.view_layer.objects.active
+    joined.name = obj_name
+    joined.data.name = obj_name
+    joined.location = (0.0, 0.0, 0.0)
+    joined.rotation_euler = (0.0, 0.0, 0.0)
+    joined.scale = (1.0, 1.0, 1.0)
+    if joined.data.color_attributes:
+        joined.data.color_attributes.active_color = joined.data.color_attributes[0]
+    return joined
+
+
 def _build_val_pickup(mat: bpy.types.Material) -> bpy.types.Object:
-    """Farmer Val's weathered desert ranch pickup truck (facing -Y in Blender = +Z Godot)."""
+    """Farmer Val's weathered desert ranch pickup truck (loads detailed source .blend when present)."""
+    loaded = _load_joined_blend_object("val_pickup.blend", "ValPickup", mat)
+    if loaded is not None:
+        return loaded
+
     b = StoryMeshBuilder("ValPickup")
 
     # 4 tires resting at Z=0 (center Z=0.38, radius=0.38)
@@ -376,7 +430,11 @@ def _build_val_pickup(mat: bpy.types.Material) -> bpy.types.Object:
 
 
 def _build_farmer_val(mat: bpy.types.Material, glow_mat: bpy.types.Material) -> bpy.types.Object:
-    """Stylized farmer Val standing beside a lit ranch lantern post. Base at Z=0."""
+    """Farmer Val holding a lit ranch lantern (loads detailed source .blend when present)."""
+    loaded = _load_joined_blend_object("farmer_val.blend", "FarmerVal", mat, glow_mat)
+    if loaded is not None:
+        return loaded
+
     b = StoryMeshBuilder("FarmerVal")
 
     # Boots & denim jeans
