@@ -1195,7 +1195,10 @@ func _build_lore_landmarks() -> void:
 			var pr_mi := MeshInstance3D.new()
 			pr_mi.name = "TrailGeoTecProbe"
 			pr_mi.mesh = probe_mesh
-			pr_mi.material_override = _vcol_mat
+			if probe_mesh.get_surface_count() > 1:
+				pr_mi.set_surface_override_material(0, _vcol_mat)
+			else:
+				pr_mi.material_override = _vcol_mat
 			pr_mi.position = Vector3(prp.x, pry, prp.y)
 			pr_mi.rotation = Vector3(float(probe_cfg[2]), float(probe_cfg[1]), 0.0)
 			pr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON

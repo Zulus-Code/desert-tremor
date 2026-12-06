@@ -21,14 +21,21 @@ const GARAGE_REPAIR_RADIUS := 4.8
 const PSS_HQ_POS_XZ := Vector2(15.2, -6.5)
 
 const M1_FUNNEL_XZ := ZONE_RANCH_XZ + Vector2(16.0, -60.0)
+const M1_VAL_PICKUP_XZ := ZONE_RANCH_XZ + Vector2(-9.6, -7.8)
+const M1_VAL_INSPECT_XZ := ZONE_RANCH_XZ + Vector2(-9.0, -9.0)
+const M1_PROBE_XZ := M1_FUNNEL_XZ + Vector2(3.8, 3.2)
 const M2_APPROACH_XZ := ZONE_CANYON_EAST_XZ + Vector2(-40.0, 40.0)
 const M3_APPROACH_XZ := ZONE_SALT_FLATS_XZ + Vector2(0.0, -64.0)
 
+const M4_RECON_XZ := ZONE_CANYON_XZ + Vector2(16.5, -6.5)
 const M4_BOMB_A_XZ := ZONE_CANYON_XZ + Vector2(0.0, 12.0)
 const M4_BOMB_B_XZ := ZONE_CANYON_XZ + Vector2(-4.0, -16.0)
 const M4_BLOCKADE_XZ := ZONE_CANYON_XZ + Vector2(0.0, -28.0)
 const M4_ESCAPE_XZ := ZONE_CANYON_XZ + Vector2(36.0, 0.0)
 const M4_BLOCKADE_ZONE_ID := 40
+const M5_ARCHIVE_XZ := ZONE_MINE_XZ + Vector2(-8.2, 26.0)
+const M6_LAB_XZ := ZONE_NESTS_XZ + Vector2(24.5, -10.5)
+const INSPECT_DEFAULT_RADIUS := 4.2
 
 const MINE_TUNNEL_A_XZ := Vector2(-540.0, -640.0)
 const MINE_TUNNEL_B_XZ := Vector2(-960.0, -640.0)
@@ -682,6 +689,10 @@ static func smooth_atmosphere(
 static func _lerp_angle_deg(from_deg: float, to_deg: float, t: float) -> float:
 	var delta := wrapf(to_deg - from_deg, -180.0, 180.0)
 	return wrapf(from_deg + delta * t, -180.0, 180.0)
+
+
+static func rings_overlap_xz(a_xz: Vector2, a_r: float, b_xz: Vector2, b_r: float, pad: float = 0.0) -> bool:
+	return a_xz.distance_to(b_xz) < (maxf(a_r, 0.0) + maxf(b_r, 0.0) + pad)
 
 
 static func _point_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:

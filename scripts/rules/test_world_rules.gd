@@ -155,3 +155,11 @@ func _test_atmosphere_smoothing_and_bearing() -> void:
 	_check(is_equal_approx(float(ahead["angle_deg"]), 0.0) and is_equal_approx(float(ahead["distance"]), 40.0), "bearing straight ahead is 0 deg")
 	var east := WorldRules.bearing_and_distance(Vector2.ZERO, Vector2(0.0, -1.0), Vector2(25.0, 0.0))
 	_check(is_equal_approx(float(east["angle_deg"]), 90.0), "bearing right is +90 deg")
+
+	_check(WorldRules.rings_overlap_xz(Vector2.ZERO, 6.0, Vector2(10.0, 0.0), 4.5), "rings_overlap_xz detects overlapping circles")
+	_check(not WorldRules.rings_overlap_xz(WorldRules.ZONE_RANCH_XZ, 8.0, WorldRules.M1_VAL_INSPECT_XZ, 4.4), "M1 Val inspect ring stays clear of ranch report ring")
+	_check(not WorldRules.rings_overlap_xz(WorldRules.M4_BOMB_A_XZ, 6.0, WorldRules.M4_RECON_XZ, WorldRules.INSPECT_DEFAULT_RADIUS), "M4 recon inspect ring stays clear of bomb A ring")
+	_check(not WorldRules.rings_overlap_xz(WorldRules.M4_BOMB_B_XZ, 6.0, WorldRules.M4_RECON_XZ, WorldRules.INSPECT_DEFAULT_RADIUS), "M4 recon inspect ring stays clear of bomb B ring")
+	_check(not WorldRules.rings_overlap_xz(WorldRules.ZONE_MINE_XZ, 4.0, WorldRules.M5_ARCHIVE_XZ, 4.4), "M5 archive inspect ring stays clear of central generator")
+	_check(not WorldRules.rings_overlap_xz(WorldRules.ZONE_NESTS_XZ, 6.0, WorldRules.M6_LAB_XZ, 4.6), "M6 mobile lab inspect ring stays clear of thermobaric bomb ring")
+	_check(not WorldRules.is_point_on_rock_shelf(WorldRules.M4_RECON_XZ.x, WorldRules.M4_RECON_XZ.y, 0.5), "M4 recon station stays clear of rock shelf driving lane")
