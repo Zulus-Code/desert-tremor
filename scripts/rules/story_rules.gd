@@ -21,7 +21,7 @@ const DEFAULT_INSPECT_RADIUS := 4.8
 const DEFAULT_APPROACH_RADIUS := 8.5
 const DEFAULT_HOLD_SEC := 1.35
 const DIALOG_MIN_WAIT_SEC := 0.35
-const DIALOG_MAX_WAIT_SEC := 24.0
+const DIALOG_MAX_WAIT_SEC := 45.0
 
 const PROMPT_INSPECT_HOLD := "inspect_hold"
 const PROMPT_INSPECTING := "inspecting"

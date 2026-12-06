@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Offline batch voice-over generator for Chaborz Convoy radio dialogs.
+"""Legacy edge-tts batch voice-over generator (superseded by ~/dev/tools/tts-kit/voice.py).
 
 Reads canonical dialog lines directly from scripts/rules/dialog_rules.gd,
 normalizes UI tags / stress-prone words strictly for speech synthesis, generates
-distinct 5-speaker performances via Microsoft Edge Neural TTS, applies ffmpeg PSS
-radio filtering (plus optional GeoTek M5 jam static), and exports compact .ogg
+distinct 6-speaker performances via Microsoft Edge Neural TTS, applies ffmpeg PSS
+radio filtering (plus optional M4/M5 jam static), and exports compact .ogg
 assets into assets/audio/dialogs/.
 
-Usage:
-    uv run --with edge-tts python3 tools/generate_dialogs.py
+Primary local Russian TTS pipeline:
+    ~/dev/tools/tts-kit/.venv/bin/python ~/dev/tools/tts-kit/voice.py --game . --out assets/audio/dialogs --force --clean
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ class VoiceProfile:
 
 VOICE_PROFILES: dict[str, VoiceProfile] = {
     "rhonda": VoiceProfile("ru-RU-SvetlanaNeural", "+8%", "+2Hz", 360, 3200, 1480),
+    "badger": VoiceProfile("ru-RU-DmitryNeural", "+2%", "-2Hz", 290, 3150, 1320),
     "earl": VoiceProfile("en-US-BrianMultilingualNeural", "-4%", "-6Hz", 260, 2900, 980),
     "val": VoiceProfile("en-AU-WilliamMultilingualNeural", "+4%", "+2Hz", 340, 3100, 1180),
     "tech": VoiceProfile("en-US-AndrewMultilingualNeural", "+10%", "+5Hz", 420, 3400, 1680),
@@ -110,7 +111,7 @@ def parse_dialog_lines(rules_path: Path) -> list[DialogLine]:
         for idx, row_m in enumerate(row_re.finditer(beat_block)):
             speaker = row_m.group(1)
             screen_text = row_m.group(2).replace('\\"', '"')
-            jammed = (beat_id == "m4_victory" and idx == 2) or beat_id == "m5_start"
+            jammed = (beat_id == "m4_victory" and idx == 2) or beat_id in {"m5_arrival", "m5_start"}
             lines.append(DialogLine(f"{beat_id}_{idx:02d}", speaker, screen_text, jammed))
     return lines
 

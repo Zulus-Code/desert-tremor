@@ -497,6 +497,7 @@ func consume_victory_prompt() -> bool:
 func _finish_outro() -> void:
 	_outro_active = false
 	_outro_timer = BossRules.OUTRO_DURATION
+	_clear_radio_state()
 	if _just_won_pending:
 		_just_won_pending = false
 		_victory_ready = true
@@ -708,6 +709,7 @@ func update(
 		if bool(step_events.get("activated_contract", false)):
 			_activate_contract(campaign)
 		var rep := step_events.get("reported_contract", {}) as Dictionary
+		var repaired := bool(step_events.get("garage_repaired", false))
 		if not rep.is_empty():
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
@@ -722,7 +724,7 @@ func update(
 			_queue_radio_entry("earl", "Отчёт принят, Барсук! +%d кр., на счёте %d кр. На доске новые заказы ([E])." % [r_val, tot], RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.22, 0.42, 0.18)
-		elif bool(step_events.get("garage_repaired", false)):
+		elif repaired:
 			player_hp = _max_hp(campaign)
 			_decoy_cooldown = 0.0
 			_queue_dialog_beat("garage_repair", RADIO_LINE_DURATION)
@@ -735,14 +737,15 @@ func update(
 			var s_tot := int(sold.get("credits", campaign.credits))
 			_cargo_toast = "Груз сдан (%d): +%d кр. · счёт %d кр." % [s_cnt, s_earn, s_tot]
 			_cargo_toast_t = 3.6
-			if rep.is_empty():
+			if rep.is_empty() and not repaired:
 				_queue_radio_entry("earl", "Трофеи приняты, Барсук! +%d кр., всего %d кр. Загляни в мастерскую ([E])." % [s_earn, s_tot], RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.18, 0.32, 0.14)
 
 	if _outro_active:
 		_outro_timer += delta
-		if _outro_timer >= BossRules.OUTRO_DURATION:
+		var radio_done := not _is_radio_busy()
+		if _outro_timer >= BossRules.OUTRO_DURATION and (radio_done or _outro_timer >= 45.0):
 			_finish_outro()
 
 	_update_hub_and_scars_visuals(campaign)
@@ -1512,7 +1515,6 @@ func _on_campaign_mission_finished(finished_no: int, campaign: CampaignRules) ->
 
 	if bool(trans.get("cleanup", false)):
 		_spawn_cleanup_stragglers()
-		_radio_queue.clear()
 		_queue_dialog_beat("m6_cleanup", RADIO_COMPLETE_DURATION)
 		return
 
@@ -2288,7 +2290,6 @@ func _step_mission6_combat(
 			_m6_boss_hp = BossRules.BOSS_HP
 			_m6_boss_alert = "listening"
 			_spawn_worm_batch([boss_dict])
-			_radio_queue.clear()
 			_queue_dialog_beat("m6_boss", RADIO_LINE_DURATION)
 		return hit
 
@@ -2322,7 +2323,6 @@ func _step_mission6_combat(
 			_bomb_fuse_remaining = 0.0
 			if _m6_bomb_zone_ring != null:
 				_m6_bomb_zone_ring.visible = true
-			_radio_queue.clear()
 			_queue_dialog_beat("m6_bomb", RADIO_LINE_DURATION)
 		return hit_b
 
@@ -2372,6 +2372,7 @@ func _step_mission6_bomb(
 						_m6_bomb_zone_ring.visible = false
 					if _m6_bomb_mesh != null:
 						_m6_bomb_mesh.visible = true
+					_queue_dialog_beat("m6_bomb_armed", RADIO_LINE_DURATION)
 					if input != null:
 						input.rumble(0.38, 0.65, 0.22)
 				elif p_status == BombRules.STATUS_CANCELLED:
@@ -2781,6 +2782,7 @@ func _step_mission2(
 	var res := {"exploded": false, "blast_hit": false}
 	var stage_id := String(_story_step_info.get("stage_id", ""))
 	if stage_id == "m2_plant_bomb":
+		var was_armed := String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED
 		res = _step_single_bomb_site(
 			_bomb,
 			_cave_zone_pos,
@@ -2793,6 +2795,8 @@ func _step_mission2(
 			input,
 			campaign
 		)
+		if not was_armed and String(_bomb.get("state", BombRules.STATE_IDLE)) == BombRules.STATE_ARMED:
+			_queue_dialog_beat("m2_bomb_armed", RADIO_LINE_DURATION)
 	var exploded := bool(res.get("exploded", false))
 	if exploded:
 		_trigger_m2_explosion()
@@ -3095,7 +3099,6 @@ func _step_mission4(
 			_queue_dialog_beat("m4_one_bomb", RADIO_LINE_DURATION)
 		if all_armed and not bool(twin["exploded"]) and not _m4_both_armed_announced:
 			_m4_both_armed_announced = true
-			_radio_queue.clear()
 			_queue_dialog_beat("m4_both_armed", RADIO_LINE_DURATION)
 			if input != null:
 				input.rumble(0.42, 0.72, 0.25)
@@ -3469,6 +3472,7 @@ func _apply_player_damage(
 		input.rumble(0.65, 0.90, 0.28)
 	if player_hp <= 0.0 and not failed:
 		failed = true
+		_clear_radio_state()
 		if campaign != null:
 			var lost := campaign.lose_cargo_on_death()
 			if int(lost.get("lost_value", 0)) > 0:
@@ -3579,6 +3583,7 @@ func _step_mission3(
 
 		if bool(st_res.get("destroyed", false)):
 			failed = true
+			_clear_radio_state()
 			if input != null:
 				input.rumble(0.85, 1.0, 0.45)
 			return player_hit
@@ -3895,21 +3900,25 @@ func _xz_distance(a: Vector3, b: Vector3) -> float:
 	return sqrt(dx * dx + dz * dz)
 
 
-func _queue_dialog_beat(beat_id: String, duration: float) -> void:
-	for entry: Dictionary in DialogRules.get_beat(beat_id):
-		_queue_radio_entry(
-			String(entry["speaker"]),
-			String(entry["text"]),
-			duration,
-			String(entry.get("id", ""))
-		)
+func _queue_dialog_beat(beat_id: String, duration: float, interrupt: bool = true) -> void:
+	var entries := DialogRules.get_beat(beat_id)
+	if entries.is_empty():
+		return
+	if interrupt:
+		_clear_radio_state()
+	_radio_queue = DialogRules.enqueue_beat(_radio_queue, beat_id, duration, interrupt)
+	if _radio_timer <= 0.0 and _radio_body.is_empty() and not _radio_queue.is_empty():
+		advance_radio()
 
 
-func _queue_radio_entry(speaker: String, body: String, duration: float, c_id: String = "") -> void:
-	if _radio_timer <= 0.0 and _radio_body.is_empty():
-		_play_radio_entry(speaker, body, duration, c_id)
-	else:
-		_radio_queue.append({"speaker": speaker, "body": body, "duration": duration, "clip_id": c_id})
+func _queue_radio_entry(speaker: String, body: String, duration: float, c_id: String = "", interrupt: bool = true) -> void:
+	if body.is_empty():
+		return
+	if interrupt:
+		_clear_radio_state()
+	_radio_queue = DialogRules.enqueue_entry(_radio_queue, speaker, body, duration, c_id, interrupt)
+	if _radio_timer <= 0.0 and _radio_body.is_empty() and not _radio_queue.is_empty():
+		advance_radio()
 
 
 func _ensure_radio_player() -> void:
@@ -3943,7 +3952,7 @@ func _play_radio_entry(speaker: String, body: String, duration: float, c_id: Str
 	else:
 		_radio_player.stream = null
 
-	_radio_duration = DialogRules.resolve_line_duration(duration, audio_len)
+	_radio_duration = DialogRules.resolve_voiced_duration(duration, audio_len)
 	_radio_timer = _radio_duration
 
 
@@ -5297,7 +5306,7 @@ func _spawn_director_reinforcement(
 	if kind == DirectorRules.SPAWN_HUNTER:
 		_cargo_toast = "ЖАРА %d%%: вышел ОХОТНИК!" % heat_pct
 		_cargo_toast_t = 3.8
-		_queue_radio_entry("rhonda", "Внимание, Барсук! Зона раскалена — на твой шум вышел Охотник!", 4.2)
+		_queue_dialog_beat("director_hunter", 4.2)
 	elif kind == DirectorRules.SPAWN_ELITE:
 		_cargo_toast = "ЖАРА %d%%: элитный червь!" % heat_pct
 		_cargo_toast_t = 3.2
