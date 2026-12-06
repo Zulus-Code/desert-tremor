@@ -17,6 +17,7 @@ func _init() -> void:
 	_test_zone_table_and_sun_arc()
 	_test_atmosphere_smoothing_and_bearing()
 	_test_zonal_terrain_and_biomes()
+	_test_living_ranch_layout()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -216,3 +217,45 @@ func _test_zonal_terrain_and_biomes() -> void:
 	var slate_rock := WorldRules.terrain_rock_strata_color(WorldRules.ZONE_MINE_XZ.x, WorldRules.ZONE_MINE_XZ.y, r_lo, r_hi, false)
 	_check(absf(desert_c.r - ranch_c.r) + absf(desert_c.g - ranch_c.g) > 0.20, "ranch pasture tints visibly greener/darker than open sand")
 	_check(mesa_rock.r > slate_rock.r + 0.15, "east canyon sandstone is distinctly redder than NW mine slate")
+
+
+func _test_living_ranch_layout() -> void:
+	var gate := WorldRules.ZONE_RANCH_XZ
+	var segs := WorldRules.get_ranch_corral_segments(gate)
+	_check(segs.size() >= 25, "ranch corral expands into northern pasture perimeter")
+
+	var broken_count := 0
+	var segs_clear := true
+	for seg: Dictionary in segs:
+		var sp := seg["pos"] as Vector2
+		if bool(seg["broken"]):
+			broken_count += 1
+		if sp.distance_to(gate) < 18.0 or sp.distance_to(WorldRules.M1_FUNNEL_XZ) < 10.0:
+			segs_clear = false
+		if sp.distance_to(WorldRules.M1_VAL_PICKUP_XZ) < 6.0 or sp.distance_to(WorldRules.M1_VAL_INSPECT_XZ) < 6.0:
+			segs_clear = false
+	_check(broken_count >= 2, "northern corral shows worm-breached sections facing crater")
+	_check(segs_clear, "corral perimeter keeps ranch gate road, Val pickup, and crater clear")
+
+	var props := WorldRules.get_ranch_farm_props(gate)
+	var mesh_names: Array[String] = []
+	var props_clear := true
+	for p: Dictionary in props:
+		mesh_names.append(String(p["mesh"]))
+		var pp := p["pos"] as Vector2
+		if WorldRules.ranch_pasture_intensity(pp.x, pp.y) < 0.70:
+			props_clear = false
+		if pp.distance_to(gate) < 8.0 or pp.distance_to(WorldRules.M1_FUNNEL_XZ) < 12.0:
+			props_clear = false
+		if pp.distance_to(WorldRules.M1_VAL_INSPECT_XZ) < 5.0:
+			props_clear = false
+	for req: String in ["HayShed", "WaterTank", "WaterTrough", "FeedTrough", "HayBale"]:
+		_check(mesh_names.has(req), "ranch livestock infrastructure includes %s" % req)
+	_check(props_clear, "ranch livestock props stay inside pasture and clear of road and inspect rings")
+
+	var base_sand := Color(0.84, 0.72, 0.51)
+	var salt_col := Color(0.89, 0.87, 0.82)
+	var r_lo := Color(0.67, 0.44, 0.27)
+	var mud_c := WorldRules.terrain_biome_tint(WorldRules.M1_WATER_TROUGH_XZ.x, WorldRules.M1_WATER_TROUGH_XZ.y, base_sand, salt_col, r_lo, 0.0, false)
+	var meadow_c := WorldRules.terrain_biome_tint(gate.x - 16.0, gate.y - 36.0, base_sand, salt_col, r_lo, 0.0, false)
+	_check(mud_c.r < meadow_c.r - 0.12, "water trough base shows damp trampled mud patch darker than pasture")

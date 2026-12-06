@@ -954,6 +954,78 @@ func _build_desert_props() -> void:
 		_add_multimesh("DesertJoshuaTrees", joshua, _vcol_mat, joshua_xf, true)
 	if shrub != null:
 		_add_multimesh("DesertShrubs", shrub, _vcol_mat, shrub_xf, false)
+	_build_ranch_flora()
+
+
+func _build_ranch_flora() -> void:
+	var tuft := get_prop_mesh("PastureTuft")
+	var sage := get_prop_mesh("SageBrush")
+	if tuft == null and sage == null:
+		return
+
+	var gate := WorldRules.ZONE_RANCH_XZ
+	var keep_clear: Array[Dictionary] = [
+		{"pos": gate, "radius": 7.5},
+		{"pos": gate + Vector2(-19.5, -16.0), "radius": 7.8},
+		{"pos": gate + Vector2(-10.8, -22.5), "radius": 3.0},
+		{"pos": WorldRules.M1_HAY_SHED_XZ, "radius": 4.2},
+		{"pos": WorldRules.M1_WATER_TANK_XZ, "radius": 2.4},
+		{"pos": WorldRules.M1_WATER_TROUGH_XZ, "radius": 2.8},
+		{"pos": gate + Vector2(-17.8, -34.0), "radius": 2.4},
+		{"pos": gate + Vector2(-13.0, -47.5), "radius": 2.4},
+		{"pos": WorldRules.M1_VAL_PICKUP_XZ, "radius": 3.4},
+		{"pos": WorldRules.M1_VAL_INSPECT_XZ, "radius": 4.8},
+		{"pos": gate + Vector2(-11.4, -10.8), "radius": 2.4},
+		{"pos": WorldRules.M1_FUNNEL_XZ, "radius": 6.5},
+	]
+	if tuft != null:
+		var tuft_xf := _scatter_ranch_flora(170, 42.0, 38.0, 0.80, 1.35, 0.35, false, keep_clear)
+		tuft_xf.append_array(_scatter_ranch_flora(210, 96.0, 76.0, 0.95, 1.65, 0.14, false, keep_clear))
+		_add_multimesh("RanchPastureTufts", tuft, _vcol_mat, tuft_xf, false)
+	if sage != null:
+		var sage_xf := _scatter_ranch_flora(125, 114.0, 96.0, 0.78, 1.48, 0.05, true, keep_clear)
+		_add_multimesh("RanchSageBrush", sage, _vcol_mat, sage_xf, false)
+
+
+func _scatter_ranch_flora(
+	count: int,
+	half_w: float,
+	half_d: float,
+	s_min: float,
+	s_max: float,
+	min_pasture: float,
+	prefer_outer: bool,
+	keep_clear: Array[Dictionary]
+) -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	var center := WorldRules.ZONE_RANCH_XZ + Vector2(6.0, -34.0)
+	var tries := 0
+	while out.size() < count and tries < count * 16:
+		tries += 1
+		var x := center.x + _rng.randf_range(-half_w, half_w)
+		var z := center.y + _rng.randf_range(-half_d, half_d)
+		var pasture := WorldRules.ranch_pasture_intensity(x, z)
+		if pasture < min_pasture:
+			continue
+		if prefer_outer and pasture > 0.82 and _rng.randf() > 0.25:
+			continue
+		if track_distance(x, z) < 7.2 or _near_any(Vector2(x, z), keep_clear, 0.0):
+			continue
+		var s := _rng.randf_range(s_min, s_max)
+		var y := sample_height(x, z)
+		var norm := sample_normal(x, z)
+		var up_dir := Vector3.UP.lerp(norm, 0.28).normalized()
+		var yaw := _rng.randf_range(0.0, TAU)
+		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var right := up_dir.cross(fwd).normalized()
+		if right.length_squared() < 0.001:
+			right = Vector3.RIGHT
+		var aligned_fwd := right.cross(up_dir).normalized()
+		var flora_basis := Basis(right, up_dir, -aligned_fwd).scaled(
+			Vector3(s * _rng.randf_range(0.9, 1.15), s * _rng.randf_range(0.85, 1.25), s * _rng.randf_range(0.9, 1.15))
+		)
+		out.append(Transform3D(flora_basis, Vector3(x, y - 0.03, z)))
+	return out
 
 
 func _build_horizon_mesas() -> void:

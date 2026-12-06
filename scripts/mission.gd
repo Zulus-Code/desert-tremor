@@ -4556,64 +4556,48 @@ func _build_ranch_gate_at(parent_root: Node3D, gate_xz: Vector2, zone_id: int) -
 		var v_insp := WorldRules.M1_VAL_INSPECT_XZ
 		_register_inspect_point("m1_val", Vector3(v_insp.x, _sample_y(v_insp.x, v_insp.y), v_insp.y), 4.4, parent_root, "Фермер Вэл", 2.6)
 
-	var wood_mat := StandardMaterial3D.new()
-	wood_mat.albedo_color = Color(0.42, 0.29, 0.17)
-	wood_mat.roughness = 0.88
-
-	var rail_mat := StandardMaterial3D.new()
-	rail_mat.albedo_color = Color(0.50, 0.36, 0.22)
-	rail_mat.roughness = 0.90
-
 	var half_span := 6.2
-	var fence_post_mesh := CylinderMesh.new()
-	fence_post_mesh.top_radius = 0.12
-	fence_post_mesh.bottom_radius = 0.14
-	fence_post_mesh.height = 1.9
-	fence_post_mesh.radial_segments = 6
-
 	var section_len := 4.0
 	for side: float in [-1.0, 1.0]:
 		for s in 3:
 			var x0 := gx + side * (half_span + float(s) * section_len)
 			var x1 := gx + side * (half_span + float(s + 1) * section_len)
-			var y0 := _sample_y(x0, gz)
-			var y1 := _sample_y(x1, gz)
-
+			var mid_x := (x0 + x1) * 0.5
 			if side > 0.0 and s == 1:
+				var y1 := _sample_y(x1, gz)
 				_make_prop_node("ChewedPost", "landmarks", Vector3(x1, y1 - 0.05, gz), 0.7, Vector3.ONE, parent_root, true)
 				if _track != null:
 					_track.register_mission_circle(x1, gz, 0.32, zone_id)
 				continue
-
-			var fpost := MeshInstance3D.new()
-			fpost.name = "FencePost_%s_%d" % ["L" if side < 0.0 else "R", s]
-			fpost.mesh = fence_post_mesh
-			fpost.material_override = wood_mat
-			fpost.position = Vector3(x1, y1 + 0.52, gz)
-			parent_root.add_child(fpost)
-
-			var ax := minf(x0, x1)
-			var bx := maxf(x0, x1)
-			var ay := y0 if x0 <= x1 else y1
-			var by := y1 if x0 <= x1 else y0
-			var dx := bx - ax
-			var dy := by - ay
-			var span_len := sqrt(dx * dx + dy * dy)
-			var angle := atan2(dy, dx)
-			var mid_x := (ax + bx) * 0.5
-			var mid_y := (ay + by) * 0.5
+			var fy := _sample_footprint_min(mid_x, gz, 1.8, 0.28) - 0.04
+			_make_prop_node("CorralFence", "landmarks", Vector3(mid_x, fy, gz), 0.0, Vector3.ONE, parent_root, true)
 			if _track != null:
-				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.32, 0.0, zone_id)
-			for rail_h: float in [0.55, 1.12]:
-				var rail_mesh := BoxMesh.new()
-				rail_mesh.size = Vector3(span_len, 0.12, 0.10)
-				var rail := MeshInstance3D.new()
-				rail.name = "FenceRail_%s_%d" % ["L" if side < 0.0 else "R", s]
-				rail.mesh = rail_mesh
-				rail.material_override = rail_mat
-				rail.position = Vector3(mid_x, mid_y + rail_h, gz)
-				rail.rotation.z = angle
-				parent_root.add_child(rail)
+				_track.register_mission_obb(mid_x, gz, section_len * 0.5, 0.34, 0.0, zone_id)
+
+	if zone_id == 1:
+		for seg: Dictionary in WorldRules.get_ranch_corral_segments(gate_xz):
+			var sp := seg["pos"] as Vector2
+			var syaw := float(seg["yaw"])
+			var mesh_name := "CorralFenceBroken" if bool(seg["broken"]) else "CorralFence"
+			var sy := _sample_footprint_min(sp.x, sp.y, 1.8, 0.35) - 0.04
+			_make_prop_node(mesh_name, "landmarks", Vector3(sp.x, sy, sp.y), syaw, Vector3.ONE, parent_root, true)
+			if _track != null:
+				_track.register_mission_obb(sp.x, sp.y, 1.95, 0.34, syaw, zone_id)
+
+		for prop: Dictionary in WorldRules.get_ranch_farm_props(gate_xz):
+			var pp := prop["pos"] as Vector2
+			var pyaw := float(prop["yaw"])
+			var obs_r := float(prop["obs_r"])
+			var obs_h := float(prop["obs_h"])
+			var py := _sample_footprint_min(pp.x, pp.y, obs_r * 0.75) - 0.04
+			_make_prop_node(String(prop["mesh"]), "landmarks", Vector3(pp.x, py, pp.y), pyaw, Vector3.ONE, parent_root, true)
+			if _track == null:
+				continue
+			if String(prop["kind"]) == "obb":
+				_track.register_mission_obb(pp.x, pp.y, float(prop["hx"]), float(prop["hz"]), pyaw, zone_id)
+			else:
+				_track.register_mission_circle(pp.x, pp.y, float(prop["r"]), zone_id)
+			_track.register_mission_obstacle(Vector3(pp.x, py + obs_h, pp.y), obs_r, zone_id)
 
 
 func _build_field_funnel_at(parent_root: Node3D, funnel_xz: Vector2, zone_id: int) -> void:

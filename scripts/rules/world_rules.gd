@@ -26,6 +26,9 @@ const M1_FUNNEL_XZ := ZONE_RANCH_XZ + Vector2(16.0, -60.0)
 const M1_VAL_PICKUP_XZ := ZONE_RANCH_XZ + Vector2(-9.6, -7.8)
 const M1_VAL_INSPECT_XZ := ZONE_RANCH_XZ + Vector2(-9.0, -9.0)
 const M1_PROBE_XZ := M1_FUNNEL_XZ + Vector2(3.8, 3.2)
+const M1_HAY_SHED_XZ := ZONE_RANCH_XZ + Vector2(-26.2, -9.8)
+const M1_WATER_TANK_XZ := ZONE_RANCH_XZ + Vector2(-6.8, -23.4)
+const M1_WATER_TROUGH_XZ := ZONE_RANCH_XZ + Vector2(-9.5, -26.8)
 const M2_APPROACH_XZ := ZONE_CANYON_EAST_XZ + Vector2(-40.0, 40.0)
 const M3_APPROACH_XZ := ZONE_SALT_FLATS_XZ + Vector2(0.0, -64.0)
 
@@ -357,11 +360,16 @@ static func terrain_biome_tint(
 	if pasture > 0.001:
 		var loam := _biome_tint_color(Color(0.56, 0.44, 0.27), as_linear, tint_scale)
 		var grass := _biome_tint_color(Color(0.49, 0.48, 0.24), as_linear, tint_scale)
+		var mud := _biome_tint_color(Color(0.28, 0.21, 0.14), as_linear, tint_scale)
 		var tuft_n := 0.5 + 0.5 * sin(x * 0.21 + cos(z * 0.17) * 1.6)
 		var wind_dist := Vector2(x - (ZONE_RANCH_XZ.x - 10.8), z - (ZONE_RANCH_XZ.y - 22.5)).length()
-		var well_green := 1.0 - smoothstep(6.0, 32.0, wind_dist)
+		var trough_dist := Vector2(x - M1_WATER_TROUGH_XZ.x, z - M1_WATER_TROUGH_XZ.y).length()
+		var damp_mud := 1.0 - smoothstep(2.4, 6.2, trough_dist)
+		var well_green := clampf((1.0 - smoothstep(6.0, 32.0, wind_dist)) + (smoothstep(3.2, 5.5, trough_dist) * (1.0 - smoothstep(6.5, 13.0, trough_dist))) * 0.55, 0.0, 1.0)
 		var ranch_col := loam.lerp(grass, clampf(tuft_n * 0.55 + well_green * 0.45, 0.0, 1.0))
-		c = c.lerp(ranch_col, pasture * 0.78)
+		if damp_mud > 0.001:
+			ranch_col = ranch_col.lerp(mud, damp_mud * 0.82)
+		c = c.lerp(ranch_col, pasture * 0.80)
 
 	var salt := salt_flats_intensity(x, z)
 	if salt > 0.001:
@@ -746,6 +754,9 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": ZONE_RANCH_XZ, "radius": 30.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-19.5, -16.0), "radius": 15.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-10.8, -22.5), "radius": 12.0},
+		{"pos": M1_HAY_SHED_XZ, "radius": 10.0},
+		{"pos": M1_WATER_TROUGH_XZ, "radius": 10.0},
+		{"pos": ZONE_RANCH_XZ + Vector2(-12.0, -40.0), "radius": 22.0},
 		{"pos": M1_FUNNEL_XZ, "radius": 18.0},
 		{"pos": M2_APPROACH_XZ, "radius": 20.0},
 		{"pos": ZONE_CANYON_EAST_XZ, "radius": 42.0},
@@ -957,3 +968,34 @@ static func _point_segment_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
 		return p.distance_to(a)
 	var t := clampf((p - a).dot(ab) / ab2, 0.0, 1.0)
 	return p.distance_to(a + ab * t)
+
+
+## Returns 4m corral fence segments forming Val's northern pasture perimeter without blocking roads or worm spawns.
+static func get_ranch_corral_segments(gate_xz: Vector2) -> Array[Dictionary]:
+	var segs: Array[Dictionary] = []
+	for i in 3:
+		segs.append({"pos": gate_xz + Vector2(-20.2 - float(i) * 4.0, 0.0), "yaw": 0.0, "broken": false})
+	for i in 14:
+		segs.append({"pos": gate_xz + Vector2(-30.2, -2.0 - float(i) * 4.0), "yaw": PI * 0.5, "broken": false})
+	for i in 9:
+		segs.append({"pos": gate_xz + Vector2(-28.2 + float(i) * 4.0, -56.0), "yaw": 0.0, "broken": i >= 7})
+	segs.append({"pos": gate_xz + Vector2(31.0, -54.0), "yaw": 0.0, "broken": true})
+	segs.append({"pos": gate_xz + Vector2(35.0, -54.0), "yaw": 0.0, "broken": false})
+	return segs
+
+
+## Returns M1 ranch livestock infrastructure props (hay shed, water tank, troughs, hay bales) and collider descriptors.
+static func get_ranch_farm_props(gate_xz: Vector2) -> Array[Dictionary]:
+	var water_trough_xz := gate_xz + (M1_WATER_TROUGH_XZ - ZONE_RANCH_XZ)
+	var water_tank_xz := gate_xz + (M1_WATER_TANK_XZ - ZONE_RANCH_XZ)
+	var hay_shed_xz := gate_xz + (M1_HAY_SHED_XZ - ZONE_RANCH_XZ)
+	return [
+		{"mesh": "HayShed", "pos": hay_shed_xz, "yaw": 0.42, "kind": "obb", "hx": 2.55, "hz": 1.65, "obs_r": 2.8, "obs_h": 2.0},
+		{"mesh": "WaterTank", "pos": water_tank_xz, "yaw": -0.45, "kind": "circle", "r": 1.35, "obs_r": 1.5, "obs_h": 2.2},
+		{"mesh": "WaterTrough", "pos": water_trough_xz, "yaw": 1.25, "kind": "obb", "hx": 1.72, "hz": 0.64, "obs_r": 1.8, "obs_h": 0.8},
+		{"mesh": "FeedTrough", "pos": gate_xz + Vector2(-17.8, -34.0), "yaw": 0.18, "kind": "obb", "hx": 1.60, "hz": 0.52, "obs_r": 1.6, "obs_h": 0.7},
+		{"mesh": "FeedTrough", "pos": gate_xz + Vector2(-13.0, -47.5), "yaw": -0.22, "kind": "obb", "hx": 1.60, "hz": 0.52, "obs_r": 1.6, "obs_h": 0.7},
+		{"mesh": "HayBale", "pos": gate_xz + Vector2(-21.6, -7.2), "yaw": 0.90, "kind": "circle", "r": 0.95, "obs_r": 1.0, "obs_h": 0.7},
+		{"mesh": "HayBale", "pos": gate_xz + Vector2(-13.8, -32.2), "yaw": -0.70, "kind": "circle", "r": 0.95, "obs_r": 1.0, "obs_h": 0.7},
+		{"mesh": "HayBale", "pos": gate_xz + Vector2(-8.2, -45.8), "yaw": 1.80, "kind": "circle", "r": 0.95, "obs_r": 1.0, "obs_h": 0.7},
+	]
