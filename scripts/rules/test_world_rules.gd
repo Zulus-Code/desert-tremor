@@ -18,6 +18,7 @@ func _init() -> void:
 	_test_atmosphere_smoothing_and_bearing()
 	_test_zonal_terrain_and_biomes()
 	_test_living_ranch_layout()
+	_test_perfection_town_layout()
 	_test_canyon_and_cave_structures()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
@@ -325,3 +326,412 @@ func _test_canyon_and_cave_structures() -> void:
 			if pts.size() >= 2 and (pts[0] as Vector2).distance_to(WorldRules.MINE_TUNNEL_B_XZ) < 1.0 and (pts[pts.size() - 1] as Vector2).distance_to(WorldRules.ZONE_MINE_XZ) < 55.0:
 				has_mine_branch = true
 	_check(has_mine_branch, "west tunnel mouth connects directly to M5 mine courtyard")
+
+
+func _town_bake_world_roads() -> Array[PackedVector2Array]:
+	var out: Array[PackedVector2Array] = []
+	for road: Dictionary in WorldRules.get_road_network():
+		var pts2: Array = road["points"]
+		var closed := bool(road.get("closed", false))
+		var curve := Curve3D.new()
+		curve.closed = closed
+		var count := pts2.size()
+		for i in count:
+			var cur2 := pts2[i] as Vector2
+			var cur := Vector3(cur2.x, 0.0, cur2.y)
+			if count < 3 or (not closed and (i == 0 or i == count - 1)):
+				curve.add_point(cur)
+				continue
+			var prev2 := pts2[(i - 1 + count) % count] as Vector2
+			var nxt2 := pts2[(i + 1) % count] as Vector2
+			var prev := Vector3(prev2.x, 0.0, prev2.y)
+			var nxt := Vector3(nxt2.x, 0.0, nxt2.y)
+			var tangent := (nxt - prev).normalized()
+			var span := minf(cur.distance_to(prev), cur.distance_to(nxt)) * 0.28
+			curve.add_point(cur, -tangent * span, tangent * span)
+		curve.bake_interval = 4.0
+		var baked := curve.get_baked_points()
+		if closed and baked.size() > 1 and baked[0].distance_to(baked[baked.size() - 1]) < 0.1:
+			baked.resize(baked.size() - 1)
+		var poly := PackedVector2Array()
+		for p in baked:
+			poly.append(Vector2(p.x, p.z))
+		out.append(poly)
+	return out
+
+
+func _town_xform_xz(local_xz: Vector2, pos: Vector2, yaw: float) -> Vector2:
+	var c := cos(yaw)
+	var s := sin(yaw)
+	return Vector2(pos.x + local_xz.x * c + local_xz.y * s, pos.y - local_xz.x * s + local_xz.y * c)
+
+
+func _town_obb_perimeter(pos: Vector2, yaw: float, hx: float, hz: float, step: float = 0.5) -> PackedVector2Array:
+	var corners: Array[Vector2] = [
+		_town_xform_xz(Vector2(-hx, -hz), pos, yaw),
+		_town_xform_xz(Vector2(hx, -hz), pos, yaw),
+		_town_xform_xz(Vector2(hx, hz), pos, yaw),
+		_town_xform_xz(Vector2(-hx, hz), pos, yaw),
+	]
+	var out := PackedVector2Array()
+	for i in corners.size():
+		var a := corners[i]
+		var b := corners[(i + 1) % corners.size()]
+		var n := maxi(1, ceili(a.distance_to(b) / step))
+		for j in n:
+			out.append(a.lerp(b, float(j) / float(n)))
+	return out
+
+
+func _town_circle_perimeter(pos: Vector2, radius: float, segments: int = 32) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in segments:
+		var ang := TAU * float(i) / float(segments)
+		out.append(pos + Vector2(cos(ang), sin(ang)) * radius)
+	return out
+
+
+func _town_building_perimeter(entry: Dictionary) -> PackedVector2Array:
+	var pos := entry["pos"] as Vector2
+	var yaw := float(entry["yaw"])
+	if String(entry["kind"]) == "circle":
+		return _town_circle_perimeter(pos, float(entry["r"]))
+	return _town_obb_perimeter(pos, yaw, float(entry["hx"]), float(entry["hz"]))
+
+
+func _town_dist_to_polyline(p: Vector2, poly: PackedVector2Array) -> float:
+	var best := 1e9
+	for i in range(poly.size() - 1):
+		var a := poly[i]
+		var b := poly[i + 1]
+		var ab := b - a
+		var ab2 := ab.length_squared()
+		var t := 0.0
+		if ab2 > 1e-6:
+			t = clampf((p - a).dot(ab) / ab2, 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+
+func _town_point_in_obb(p: Vector2, pos: Vector2, yaw: float, hx: float, hz: float, margin: float = 0.0) -> bool:
+	var dx := p.x - pos.x
+	var dz := p.y - pos.y
+	var c := cos(yaw)
+	var s := sin(yaw)
+	var lx := dx * c - dz * s
+	var lz := dx * s + dz * c
+	return absf(lx) <= hx + margin and absf(lz) <= hz + margin
+
+
+func _town_obb_overlap(
+	a_pos: Vector2,
+	a_yaw: float,
+	a_hx: float,
+	a_hz: float,
+	b_pos: Vector2,
+	b_yaw: float,
+	b_hx: float,
+	b_hz: float
+) -> bool:
+	var axes: Array[Vector2] = [
+		Vector2(cos(a_yaw), -sin(a_yaw)),
+		Vector2(sin(a_yaw), cos(a_yaw)),
+		Vector2(cos(b_yaw), -sin(b_yaw)),
+		Vector2(sin(b_yaw), cos(b_yaw)),
+	]
+	var ax_x := Vector2(cos(a_yaw), -sin(a_yaw))
+	var ax_z := Vector2(sin(a_yaw), cos(a_yaw))
+	var bx_x := Vector2(cos(b_yaw), -sin(b_yaw))
+	var bx_z := Vector2(sin(b_yaw), cos(b_yaw))
+	var delta := b_pos - a_pos
+	for axis in axes:
+		var ra := a_hx * absf(ax_x.dot(axis)) + a_hz * absf(ax_z.dot(axis))
+		var rb := b_hx * absf(bx_x.dot(axis)) + b_hz * absf(bx_z.dot(axis))
+		if absf(delta.dot(axis)) > ra + rb:
+			return false
+	return true
+
+
+func _town_circle_obb_gap(center: Vector2, radius: float, pos: Vector2, yaw: float, hx: float, hz: float) -> float:
+	var dx := center.x - pos.x
+	var dz := center.y - pos.y
+	var c := cos(yaw)
+	var s := sin(yaw)
+	var lx := dx * c - dz * s
+	var lz := dx * s + dz * c
+	var qx := clampf(lx, -hx, hx)
+	var qz := clampf(lz, -hz, hz)
+	return Vector2(lx - qx, lz - qz).length() - radius
+
+
+func _town_street_rect(street: Dictionary, extra: float = 0.0) -> Rect2:
+	var pts := street["points"] as Array
+	var a := pts[0] as Vector2
+	var b := pts[pts.size() - 1] as Vector2
+	var half := float(street["width"]) * 0.5 + extra
+	var pad := Vector2(half, 0.0) if absf(a.x - b.x) < 0.01 else Vector2(0.0, half)
+	return Rect2(Vector2(minf(a.x, b.x), minf(a.y, b.y)) - pad, Vector2(absf(b.x - a.x), absf(b.y - a.y)) + pad * 2.0)
+
+
+func _town_rect_point_dist(p: Vector2, rect: Rect2) -> float:
+	var q := Vector2(
+		clampf(p.x, rect.position.x, rect.position.x + rect.size.x),
+		clampf(p.y, rect.position.y, rect.position.y + rect.size.y)
+	)
+	return p.distance_to(q)
+
+
+func _town_point_on_sidewalk(p: Vector2, street: Dictionary) -> bool:
+	var pts := street["points"] as Array
+	var a := pts[0] as Vector2
+	var b := pts[pts.size() - 1] as Vector2
+	var total := a.distance_to(b)
+	var dir := (b - a) / total
+	var rel := p - a
+	var along := rel.dot(dir)
+	var lateral := absf(rel.x * dir.y - rel.y * dir.x)
+	var half := float(street["width"]) * 0.5
+	var sw := float(street["sidewalk"])
+	return along >= 0.0 and along <= total and lateral >= half + 0.1 and lateral <= half + sw - 0.05
+
+
+func _test_perfection_town_layout() -> void:
+	var buildings := WorldRules.get_town_buildings()
+	var streets := WorldRules.get_town_streets()
+	var lamps := WorldRules.get_town_lamps()
+	var arch := WorldRules.get_town_entrance_arch()
+	_check(buildings.size() >= 15, "Perfection town populates a dense small-town cluster")
+	_check(streets.size() >= 4, "Perfection town defines main street plus cross streets")
+
+	var mesh_names := {}
+	for b: Dictionary in buildings:
+		mesh_names[String(b["mesh"])] = true
+	for req_mesh: String in ["TownHouseA", "TownHouseB", "TownHouseC", "TownShop", "TownOfficeA", "TownOfficeB", "TownWaterTower"]:
+		_check(mesh_names.has(req_mesh), "town building kit uses %s" % req_mesh)
+	_check(String(arch.get("mesh", "")) == "TownEntranceArch", "town has a dedicated entrance arch mesh")
+
+	var world_roads := _town_bake_world_roads()
+	var hq_yaw := atan2(-WorldRules.PSS_HQ_POS_XZ.x, 4.0 - WorldRules.PSS_HQ_POS_XZ.y)
+	var garage_pos := WorldRules.GARAGE_POS_XZ + Vector2(-0.9, 0.0)
+	var clear_spots := WorldRules.get_zone_clear_spots()
+
+	var road_safe := true
+	var existing_safe := true
+	var flat_safe := true
+	var clear_safe := true
+	var building_perims: Array[PackedVector2Array] = []
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		var pos := b["pos"] as Vector2
+		var kind := String(b["kind"])
+		_check(kind == "obb" or kind == "circle", "town building %d has a supported collider kind" % i)
+		if kind == "obb":
+			_check(float(b["hx"]) > 0.5 and float(b["hz"]) > 0.5, "town building %d has a valid OBB footprint" % i)
+		else:
+			_check(float(b["r"]) > 0.5, "town building %d has a valid circle footprint" % i)
+		var perim := _town_building_perimeter(b)
+		building_perims.append(perim)
+		var mesh_name := String(b["mesh"])
+		var hit_road := false
+		for pt in perim:
+			for road_poly in world_roads:
+				if _town_dist_to_polyline(pt, road_poly) < 8.0:
+					hit_road = true
+					break
+			if hit_road:
+				break
+			if (
+				_town_point_in_obb(pt, garage_pos, 0.0, 2.75, 4.8, 0.4)
+				or _town_point_in_obb(pt, WorldRules.PSS_HQ_POS_XZ, hq_yaw, 5.9, 4.2, 0.4)
+				or pt.distance_to(WorldRules.GARAGE_REPAIR_XZ) < WorldRules.GARAGE_REPAIR_RADIUS + 0.8
+				or pt.distance_to(WorldRules.EPILOGUE_REPORT_XZ) < WorldRules.EPILOGUE_REPORT_RADIUS + 0.4
+				or pt.distance_to(Vector2(0.0, 6.0)) < 3.5
+				or pt.distance_to(Vector2(7.2, -16.0)) < 1.4
+				or pt.distance_to(Vector2(27.0, 22.0)) < 1.4
+				or pt.distance_to(Vector2(WorldRules.GARAGE_POS_XZ.x + 3.72, WorldRules.GARAGE_POS_XZ.y - 4.15)) < 0.48 + 0.4
+				or pt.distance_to(Vector2(WorldRules.GARAGE_POS_XZ.x + 3.72, WorldRules.GARAGE_POS_XZ.y + 4.15)) < 0.36 + 0.4
+			):
+				existing_safe = false
+			if pt.length() > 84.0 or absf(WorldRules.terrain_height_at(pt.x, pt.y)) > 0.05:
+				flat_safe = false
+		if hit_road:
+			road_safe = false
+		if absf(WorldRules.terrain_height_at(pos.x, pos.y)) > 0.05:
+			flat_safe = false
+		var in_clear := false
+		for spot: Dictionary in clear_spots:
+			var spot_pos := spot["pos"] as Vector2
+			if pos.distance_to(spot_pos) <= float(spot["radius"]):
+				in_clear = true
+				break
+		if not in_clear:
+			clear_safe = false
+		_check(not hit_road, "town %s #%d keeps clear of the valley road network" % [mesh_name, i])
+
+	_check(existing_safe, "town buildings keep clear of garage, repair pad, HQ, epilogue, spawn, and road signs")
+	_check(road_safe, "no town building footprint encroaches on main valley roads")
+	_check(flat_safe, "all town building footprints sit on the leveled hub basin")
+	_check(clear_safe, "town building sites are reserved in zone clear spots")
+
+	var pair_safe := true
+	var pair_note := ""
+	for i in buildings.size():
+		var a: Dictionary = buildings[i]
+		var a_pos := a["pos"] as Vector2
+		var a_yaw := float(a["yaw"])
+		for j in range(i + 1, buildings.size()):
+			var b: Dictionary = buildings[j]
+			var b_pos := b["pos"] as Vector2
+			var b_yaw := float(b["yaw"])
+			var separated := true
+			if String(a["kind"]) == "circle" and String(b["kind"]) == "circle":
+				separated = a_pos.distance_to(b_pos) >= float(a["r"]) + float(b["r"]) + 0.8
+			elif String(a["kind"]) == "circle":
+				separated = _town_circle_obb_gap(a_pos, float(a["r"]), b_pos, b_yaw, float(b["hx"]), float(b["hz"])) >= 0.8
+			elif String(b["kind"]) == "circle":
+				separated = _town_circle_obb_gap(b_pos, float(b["r"]), a_pos, a_yaw, float(a["hx"]), float(a["hz"])) >= 0.8
+			else:
+				separated = not _town_obb_overlap(
+					a_pos,
+					a_yaw,
+					float(a["hx"]) + 0.4,
+					float(a["hz"]) + 0.4,
+					b_pos,
+					b_yaw,
+					float(b["hx"]) + 0.4,
+					float(b["hz"]) + 0.4
+				)
+			if not separated:
+				pair_safe = false
+				if pair_note.is_empty():
+					pair_note = "%d/%d" % [i, j]
+	_check(pair_safe, "town building footprints stay separated by yards %s" % pair_note)
+
+	var street_rects: Array[Rect2] = []
+	var streets_flat := true
+	var streets_clear := true
+	var streets_axis := true
+	for street: Dictionary in streets:
+		var pts := street["points"] as Array
+		var a := pts[0] as Vector2
+		var b := pts[pts.size() - 1] as Vector2
+		if absf(a.x - b.x) > 0.01 and absf(a.y - b.y) > 0.01:
+			streets_axis = false
+		_check(float(street["width"]) >= 5.0 and float(street["sidewalk"]) >= 1.4, "town street %s has a carriageway and sidewalks" % String(street["id"]))
+		var rect := _town_street_rect(street)
+		street_rects.append(rect)
+		var outer := _town_street_rect(street, float(street["sidewalk"]))
+		var outer_corners: Array[Vector2] = [
+			outer.position,
+			outer.position + Vector2(outer.size.x, 0.0),
+			outer.position + outer.size,
+			outer.position + Vector2(0.0, outer.size.y),
+		]
+		for corner in outer_corners:
+			if corner.length() > 84.0 or absf(WorldRules.terrain_height_at(corner.x, corner.y)) > 0.05:
+				streets_flat = false
+		for pt in _town_obb_perimeter(rect.get_center(), 0.0, rect.size.x * 0.5, rect.size.y * 0.5, 1.0):
+			for road_poly in world_roads:
+				if _town_dist_to_polyline(pt, road_poly) < 6.5:
+					streets_clear = false
+		if _town_rect_point_dist(WorldRules.GARAGE_REPAIR_XZ, rect) < WorldRules.GARAGE_REPAIR_RADIUS + 0.2:
+			streets_clear = false
+		if _town_rect_point_dist(WorldRules.EPILOGUE_REPORT_XZ, rect) < WorldRules.EPILOGUE_REPORT_RADIUS + 0.2:
+			streets_clear = false
+		if _town_rect_point_dist(Vector2(0.0, 6.0), rect) < 3.0:
+			streets_clear = false
+	_check(streets_axis, "town streets stay on the orthogonal grid")
+	_check(streets_flat, "town streets and sidewalks sit on the leveled hub basin")
+	_check(streets_clear, "town streets keep clear of valley roads, repair pad, spawn, and epilogue report")
+
+	var building_street_safe := true
+	for i in buildings.size():
+		var perim := building_perims[i]
+		for pt in perim:
+			for rect in street_rects:
+				if rect.grow(0.1).has_point(pt):
+					building_street_safe = false
+	_check(building_street_safe, "town buildings do not encroach onto street asphalt")
+
+	_check(lamps.size() >= 12, "town provides street lamps along main and cross streets")
+	var lamps_safe := true
+	var lamps_lit_sidewalk := true
+	for lamp: Dictionary in lamps:
+		var lp := lamp["pos"] as Vector2
+		var lr := float(lamp["collider_r"])
+		var on_sidewalk := false
+		for street: Dictionary in streets:
+			if _town_point_on_sidewalk(lp, street):
+				on_sidewalk = true
+				break
+		if not on_sidewalk:
+			lamps_lit_sidewalk = false
+		for road_poly in world_roads:
+			if _town_dist_to_polyline(lp, road_poly) < 6.5:
+				lamps_safe = false
+		for i in buildings.size():
+			var b: Dictionary = buildings[i]
+			var b_pos := b["pos"] as Vector2
+			var b_yaw := float(b["yaw"])
+			if String(b["kind"]) == "circle":
+				if lp.distance_to(b_pos) < float(b["r"]) + lr + 0.2:
+					lamps_safe = false
+			elif _town_point_in_obb(lp, b_pos, b_yaw, float(b["hx"]), float(b["hz"]), lr + 0.2):
+				lamps_safe = false
+		if (
+			_town_point_in_obb(lp, garage_pos, 0.0, 2.75, 4.8, lr + 0.2)
+			or _town_point_in_obb(lp, WorldRules.PSS_HQ_POS_XZ, hq_yaw, 5.9, 4.2, lr + 0.2)
+			or lp.distance_to(WorldRules.GARAGE_REPAIR_XZ) < WorldRules.GARAGE_REPAIR_RADIUS + lr + 0.2
+			or lp.distance_to(WorldRules.EPILOGUE_REPORT_XZ) < WorldRules.EPILOGUE_REPORT_RADIUS + lr + 0.2
+			or lp.distance_to(Vector2(0.0, 6.0)) < 2.0 + lr
+			or lp.distance_to(Vector2(7.2, -16.0)) < 0.42 + lr
+			or lp.distance_to(Vector2(27.0, 22.0)) < 0.42 + lr
+		):
+			lamps_safe = false
+	_check(lamps_lit_sidewalk, "town lamps stand within street sidewalk bands")
+	_check(lamps_safe, "town lamps stay clear of buildings, road lanes, and hub landmarks")
+
+	var arch_pos := arch["pos"] as Vector2
+	var arch_yaw := float(arch["yaw"])
+	var pillar_x := float(arch["pillar_x"])
+	var pillar_r := float(arch["pillar_r"])
+	_check(pillar_x - pillar_r >= 3.2 + 0.1, "town entrance arch leaves the full main lane open")
+	var arch_safe := true
+	for side: float in [-1.0, 1.0]:
+		var pillar := _town_xform_xz(Vector2(side * pillar_x, 0.0), arch_pos, arch_yaw)
+		var on_sidewalk := false
+		for street: Dictionary in streets:
+			if _town_point_on_sidewalk(pillar, street):
+				on_sidewalk = true
+				break
+		if not on_sidewalk or pillar.distance_to(Vector2(0.0, 6.0)) < 2.5 + pillar_r:
+			arch_safe = false
+		for i in buildings.size():
+			var b: Dictionary = buildings[i]
+			var b_pos := b["pos"] as Vector2
+			var b_yaw := float(b["yaw"])
+			if String(b["kind"]) == "circle":
+				if pillar.distance_to(b_pos) < float(b["r"]) + pillar_r + 0.2:
+					arch_safe = false
+			elif _town_point_in_obb(pillar, b_pos, b_yaw, float(b["hx"]), float(b["hz"]), pillar_r + 0.2):
+				arch_safe = false
+		if _town_point_in_obb(pillar, garage_pos, 0.0, 2.75, 4.8, pillar_r) or _town_point_in_obb(pillar, WorldRules.PSS_HQ_POS_XZ, hq_yaw, 5.9, 4.2, pillar_r):
+			arch_safe = false
+		if pillar.distance_to(WorldRules.GARAGE_REPAIR_XZ) < WorldRules.GARAGE_REPAIR_RADIUS + pillar_r:
+			arch_safe = false
+	_check(arch_safe, "town entrance arch pillars sit on sidewalks clear of buildings and spawn")
+
+	var pads := WorldRules.get_town_pads()
+	var pads_flat := true
+	for pad: Dictionary in pads:
+		var pad_pos := pad["pos"] as Vector2
+		var pad_size := pad["size"] as Vector2
+		for corner: Vector2 in [
+			pad_pos + Vector2(-pad_size.x * 0.5, -pad_size.y * 0.5),
+			pad_pos + Vector2(pad_size.x * 0.5, -pad_size.y * 0.5),
+			pad_pos + Vector2(pad_size.x * 0.5, pad_size.y * 0.5),
+			pad_pos + Vector2(-pad_size.x * 0.5, pad_size.y * 0.5),
+		]:
+			if corner.length() > 84.0 or absf(WorldRules.terrain_height_at(corner.x, corner.y)) > 0.05:
+				pads_flat = false
+	_check(pads_flat, "town utility pads sit flush on the leveled hub basin")

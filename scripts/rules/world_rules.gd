@@ -236,9 +236,9 @@ static func terrain_height_at(x: float, z: float) -> float:
 	var ripple := sin(x * 0.19 - z * 0.14) * 0.18
 	var h := dune1 + dune2 + ripple
 
-	# Perfection town hub plaza
-	if absf(x) < 62.0 and absf(z) < 62.0:
-		var hub_w := 1.0 - smoothstep(28.0, 60.0, sqrt(x * x + z * z))
+	# Perfection town hub basin: flat street grid with a soft dune rim beyond the outskirts
+	if absf(x) < 110.0 and absf(z) < 110.0:
+		var hub_w := 1.0 - smoothstep(84.0, 110.0, sqrt(x * x + z * z))
 		h = lerpf(h, 0.0, hub_w)
 
 	# M1 Ranch: leveled steppe pasture around barn, windmill & crater
@@ -774,6 +774,7 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": Vector2(0.0, 6.0), "radius": 24.0},
 		{"pos": GARAGE_POS_XZ, "radius": 18.0},
 		{"pos": PSS_HQ_POS_XZ, "radius": 18.0},
+		{"pos": Vector2(-12.0, -32.0), "radius": 58.0},
 		{"pos": ZONE_RANCH_XZ, "radius": 30.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-19.5, -16.0), "radius": 15.0},
 		{"pos": ZONE_RANCH_XZ + Vector2(-10.8, -22.5), "radius": 12.0},
@@ -794,6 +795,109 @@ static func get_zone_clear_spots() -> Array[Dictionary]:
 		{"pos": MINE_TUNNEL_B_XZ, "radius": 24.0},
 		{"pos": ZONE_NESTS_XZ + Vector2(38.0, 2.0), "radius": 20.0},
 		{"pos": ZONE_NESTS_XZ, "radius": 46.0},
+	]
+
+
+## Perfection town streets: logical centerlines with rendered asphalt width and sidewalk band.
+static func get_town_streets() -> Array[Dictionary]:
+	return [
+		{
+			"id": "main",
+			"label": "Главная улица",
+			"width": 6.4,
+			"sidewalk": 1.6,
+			"dashed": true,
+			"points": [Vector2(0.0, 2.0), Vector2(0.0, -60.0)],
+		},
+		{
+			"id": "cross_south",
+			"label": "Западный переулок",
+			"width": 5.6,
+			"sidewalk": 1.6,
+			"dashed": false,
+			"points": [Vector2(-45.0, -8.0), Vector2(0.0, -8.0)],
+		},
+		{
+			"id": "cross_mid",
+			"label": "Рыночная улица",
+			"width": 5.6,
+			"sidewalk": 1.6,
+			"dashed": true,
+			"points": [Vector2(-44.0, -36.0), Vector2(15.0, -36.0)],
+		},
+		{
+			"id": "cross_north",
+			"label": "Северная улица",
+			"width": 5.6,
+			"sidewalk": 1.6,
+			"dashed": true,
+			"points": [Vector2(-45.0, -60.0), Vector2(11.0, -60.0)],
+		},
+	]
+
+
+## Perfection town buildings and water tower. Fronts face local +Z (Godot yaw rotates +Z toward the street).
+static func get_town_buildings() -> Array[Dictionary]:
+	return [
+		{"mesh": "TownHouseB", "pos": Vector2(-27.0, 0.63), "yaw": PI, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.4},
+		{"mesh": "TownHouseA", "pos": Vector2(-38.5, 0.27), "yaw": PI, "kind": "obb", "hx": 4.0, "hz": 4.0, "obs_r": 4.4, "obs_y": 2.0},
+		{"mesh": "TownHouseB", "pos": Vector2(-36.3, -16.63), "yaw": 0.0, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.4},
+		{"mesh": "TownHouseA", "pos": Vector2(-26.2, -16.27), "yaw": 0.0, "kind": "obb", "hx": 4.0, "hz": 4.0, "obs_r": 4.4, "obs_y": 2.0},
+		{"mesh": "TownHouseC", "pos": Vector2(-17.6, -16.46), "yaw": 0.0, "kind": "obb", "hx": 3.5, "hz": 4.1, "obs_r": 4.2, "obs_y": 3.2},
+		{"mesh": "TownHouseB", "pos": Vector2(-37.0, -27.37), "yaw": PI, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.4},
+		{"mesh": "TownHouseA", "pos": Vector2(-26.3, -27.73), "yaw": PI, "kind": "obb", "hx": 4.0, "hz": 4.0, "obs_r": 4.4, "obs_y": 2.0},
+		{"mesh": "TownHouseC", "pos": Vector2(-17.5, -27.54), "yaw": PI, "kind": "obb", "hx": 3.5, "hz": 4.1, "obs_r": 4.2, "obs_y": 3.2},
+		{"mesh": "TownHouseB", "pos": Vector2(-36.0, -44.63), "yaw": 0.0, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.4},
+		{"mesh": "TownHouseA", "pos": Vector2(-25.5, -44.27), "yaw": 0.0, "kind": "obb", "hx": 4.0, "hz": 4.0, "obs_r": 4.4, "obs_y": 2.0},
+		{"mesh": "TownHouseC", "pos": Vector2(-16.0, -44.46), "yaw": 0.0, "kind": "obb", "hx": 3.5, "hz": 4.1, "obs_r": 4.2, "obs_y": 3.2},
+		{"mesh": "TownHouseB", "pos": Vector2(-31.0, -68.63), "yaw": 0.0, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.4},
+		{"mesh": "TownHouseA", "pos": Vector2(-20.0, -68.27), "yaw": 0.0, "kind": "obb", "hx": 4.0, "hz": 4.0, "obs_r": 4.4, "obs_y": 2.0},
+		{"mesh": "TownHouseC", "pos": Vector2(-11.0, -68.46), "yaw": 0.0, "kind": "obb", "hx": 3.5, "hz": 4.1, "obs_r": 4.2, "obs_y": 3.2},
+		{"mesh": "TownHouseC", "pos": Vector2(-8.86, -25.2), "yaw": PI * 0.5, "kind": "obb", "hx": 3.5, "hz": 4.1, "obs_r": 4.2, "obs_y": 3.2},
+		{"mesh": "TownShop", "pos": Vector2(9.0, -24.5), "yaw": -PI * 0.5, "kind": "obb", "hx": 5.0, "hz": 4.3, "obs_r": 5.2, "obs_y": 2.0},
+		{"mesh": "TownOfficeA", "pos": Vector2(9.51, -48.0), "yaw": -PI * 0.5, "kind": "obb", "hx": 6.0, "hz": 4.8, "obs_r": 6.4, "obs_y": 3.6},
+		{"mesh": "TownOfficeB", "pos": Vector2(0.0, -69.17), "yaw": 0.0, "kind": "obb", "hx": 6.0, "hz": 4.8, "obs_r": 6.4, "obs_y": 4.8},
+		{"mesh": "TownWaterTower", "pos": Vector2(19.5, -47.5), "yaw": 0.0, "kind": "circle", "r": 2.4, "obs_r": 2.5, "obs_y": 5.5},
+	]
+
+
+## Sidewalk street lamps: arm points toward the carriageway along local +Z.
+static func get_town_lamps() -> Array[Dictionary]:
+	return [
+		{"pos": Vector2(4.0, -13.0), "yaw": -PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(4.0, -31.0), "yaw": -PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(4.0, -45.0), "yaw": -PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(4.0, -53.0), "yaw": -PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(-4.0, -16.5), "yaw": PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(-4.0, -30.0), "yaw": PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(-4.0, -43.5), "yaw": PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(-4.0, -52.5), "yaw": PI * 0.5, "collider_r": 0.34},
+		{"pos": Vector2(-33.2, -4.4), "yaw": PI, "collider_r": 0.34},
+		{"pos": Vector2(-16.0, -4.4), "yaw": PI, "collider_r": 0.34},
+		{"pos": Vector2(-34.0, -39.6), "yaw": 0.0, "collider_r": 0.34},
+		{"pos": Vector2(-16.0, -39.6), "yaw": 0.0, "collider_r": 0.34},
+		{"pos": Vector2(-24.0, -32.4), "yaw": PI, "collider_r": 0.34},
+		{"pos": Vector2(10.0, -32.4), "yaw": PI, "collider_r": 0.34},
+		{"pos": Vector2(-25.0, -63.6), "yaw": 0.0, "collider_r": 0.34},
+		{"pos": Vector2(8.5, -63.6), "yaw": 0.0, "collider_r": 0.34},
+	]
+
+
+## Town entrance arch spanning the main street just north of the spawn forecourt.
+static func get_town_entrance_arch() -> Dictionary:
+	return {
+		"mesh": "TownEntranceArch",
+		"pos": Vector2(0.0, -1.5),
+		"yaw": 0.0,
+		"pillar_x": 4.0,
+		"pillar_r": 0.55,
+	}
+
+
+## Concrete utility pads (water tower yard) laid flush with the town ground.
+static func get_town_pads() -> Array[Dictionary]:
+	return [
+		{"pos": Vector2(19.5, -47.5), "size": Vector2(8.6, 9.0)},
 	]
 
 

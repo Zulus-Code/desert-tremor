@@ -257,6 +257,7 @@ class _WorldMapCanvas extends Control:
 				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.85), 5.0, true)
 				draw_polyline(mapped, Color(0.66, 0.55, 0.36, 0.90), 2.4, true)
 
+		_draw_town_layout(origin, map_size, half_w)
 		_draw_m4_canyon_features(origin, map_size, half_w, font)
 		_draw_garage_and_zones(origin, map_size, half_w, font)
 		_draw_nav_vectors_and_player(origin, map_size, half_w, font)
@@ -311,6 +312,22 @@ class _WorldMapCanvas extends Control:
 				var w := 4.4 if kind == WorldRules.ROAD_KIND_RING else 3.4
 				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.82), w, true)
 				draw_polyline(mapped, Color(0.68, 0.56, 0.36, 0.88), w * 0.52, true)
+
+	func _draw_town_layout(origin: Vector2, map_size: float, half_w: float) -> void:
+		var px_per_m := map_size / maxf(half_w * 2.0, 1.0)
+		for street: Dictionary in WorldRules.get_town_streets():
+			var pts := street["points"] as Array
+			if pts.size() < 2:
+				continue
+			var a := _to_canvas(pts[0] as Vector2, origin, map_size, half_w)
+			var b := _to_canvas(pts[pts.size() - 1] as Vector2, origin, map_size, half_w)
+			var w := maxf(float(street["width"]) * px_per_m, 1.6)
+			draw_line(a, b, Color(0.14, 0.13, 0.11, 0.85), w + 1.2, true)
+			draw_line(a, b, Color(0.62, 0.60, 0.55, 0.92), w, true)
+		for b_cfg: Dictionary in WorldRules.get_town_buildings():
+			var bp := _to_canvas(b_cfg["pos"] as Vector2, origin, map_size, half_w)
+			var half_px := 1.2 if String(b_cfg["kind"]) == "circle" else 1.5
+			draw_rect(Rect2(bp - Vector2(half_px, half_px), Vector2(half_px * 2.0, half_px * 2.0)), Color(0.78, 0.58, 0.36, 0.92))
 
 	func _draw_dashed_polyline(pts: PackedVector2Array, col: Color, width: float, dash_len: float, gap_len: float) -> void:
 		for i in range(pts.size() - 1):

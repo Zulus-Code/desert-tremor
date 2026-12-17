@@ -17,6 +17,7 @@ const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
 const CANYON_PROPS_PATH := "res://assets/models/canyon_props.glb"
 const GEOTEC_MINE_PATH := "res://assets/models/geotec_mine.glb"
 const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
+const TOWN_PROPS_PATH := "res://assets/models/town_props.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -41,6 +42,7 @@ var _lore_meshes: Dictionary = {}
 var _canyon_meshes: Dictionary = {}
 var _mine_meshes: Dictionary = {}
 var _quarry_meshes: Dictionary = {}
+var _town_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
@@ -64,6 +66,7 @@ func build() -> void:
 	_build_desert_props()
 	_build_horizon_mesas()
 	_build_lore_landmarks()
+	_build_town()
 	_build_wheel_dust()
 
 
@@ -86,6 +89,8 @@ func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
 		return _mine_meshes.get(mesh_name, null) as Mesh
 	if pack == "quarry":
 		return _quarry_meshes.get(mesh_name, null) as Mesh
+	if pack == "town":
+		return _town_meshes.get(mesh_name, null) as Mesh
 	return null
 
 
@@ -815,6 +820,7 @@ func _load_mesh_packs() -> void:
 	_canyon_meshes = _extract_glb_meshes(CANYON_PROPS_PATH)
 	_mine_meshes = _extract_glb_meshes(GEOTEC_MINE_PATH)
 	_quarry_meshes = _extract_glb_meshes(QUARRY_NEST_PATH)
+	_town_meshes = _extract_glb_meshes(TOWN_PROPS_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:
@@ -1327,6 +1333,206 @@ func _build_lore_landmarks() -> void:
 			add_child(pr_mi)
 			_driving_colliders.append(CollisionRules.make_circle(prp.x, prp.y, 0.65, false, 0))
 
+
+
+func _town_surface_begin() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+
+func _town_surface_add_rect(
+	st: SurfaceTool,
+	x0: float,
+	z0: float,
+	x1: float,
+	z1: float,
+	y: float,
+	col: Color
+) -> void:
+	if x1 - x0 < 0.001 or z1 - z0 < 0.001:
+		return
+	var n := Vector3.UP
+	st.set_normal(n)
+	st.set_color(col)
+	st.add_vertex(Vector3(x0, y, z0))
+	st.add_vertex(Vector3(x0, y, z1))
+	st.add_vertex(Vector3(x1, y, z1))
+	st.add_vertex(Vector3(x0, y, z0))
+	st.add_vertex(Vector3(x1, y, z1))
+	st.add_vertex(Vector3(x1, y, z0))
+
+
+func _town_surface_add_dashes(
+	st: SurfaceTool,
+	x_fixed: bool,
+	fixed: float,
+	from_c: float,
+	to_c: float,
+	y: float,
+	col: Color,
+	dash: float = 1.5,
+	gap: float = 1.8,
+	half_w: float = 0.08
+) -> void:
+	var lo := minf(from_c, to_c)
+	var hi := maxf(from_c, to_c)
+	var cursor := lo
+	while cursor + dash <= hi + 0.001:
+		if x_fixed:
+			_town_surface_add_rect(st, cursor, fixed - half_w, cursor + dash, fixed + half_w, y, col)
+		else:
+			_town_surface_add_rect(st, fixed - half_w, cursor, fixed + half_w, cursor + dash, y, col)
+		cursor += dash + gap
+
+
+func _build_town_ground() -> void:
+	var asphalt := _town_surface_begin()
+	var sidewalk := _town_surface_begin()
+	var marking := _town_surface_begin()
+	var pads := _town_surface_begin()
+	var col_asphalt := Color(0.255, 0.25, 0.24)
+	var col_sidewalk := Color(0.43, 0.40, 0.35)
+	var col_curb := Color(0.60, 0.57, 0.51)
+	var col_marking := Color(0.86, 0.80, 0.62)
+	var col_pad := Color(0.50, 0.47, 0.42)
+	var y_asphalt := 0.05
+	var y_sidewalk := 0.085
+	var y_marking := 0.062
+	var y_pad := 0.058
+
+	# Carriageways tiled without coplanar overlaps at junctions.
+	_town_surface_add_rect(asphalt, -3.2, -62.8, 3.2, 2.0, y_asphalt, col_asphalt)
+	_town_surface_add_rect(asphalt, -45.0, -10.8, -3.2, -5.2, y_asphalt, col_asphalt)
+	_town_surface_add_rect(asphalt, -44.0, -38.8, -3.2, -33.2, y_asphalt, col_asphalt)
+	_town_surface_add_rect(asphalt, 3.2, -38.8, 15.0, -33.2, y_asphalt, col_asphalt)
+	_town_surface_add_rect(asphalt, -45.0, -62.8, -3.2, -57.2, y_asphalt, col_asphalt)
+	_town_surface_add_rect(asphalt, 3.2, -62.8, 11.0, -57.2, y_asphalt, col_asphalt)
+
+	# Main street sidewalks and forecourt edge.
+	_town_surface_add_rect(sidewalk, -4.8, -57.2, -3.2, 2.0, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 3.2, -57.2, 4.8, 2.0, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -4.8, 2.0, 4.8, 3.2, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -4.8, 2.0, -3.2, 3.2, y_sidewalk, col_curb)
+
+	# Cross-south sidewalks (T-junction from the west).
+	_town_surface_add_rect(sidewalk, -46.6, -5.2, -4.8, -3.6, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -46.6, -12.4, -4.8, -10.8, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -46.6, -10.8, -45.0, -5.2, y_sidewalk, col_sidewalk)
+
+	# Cross-mid sidewalks.
+	_town_surface_add_rect(sidewalk, -45.6, -33.2, -4.8, -31.6, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -45.6, -40.4, -4.8, -38.8, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -45.6, -38.8, -44.0, -33.2, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 4.8, -33.2, 16.6, -31.6, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 4.8, -40.4, 16.6, -38.8, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 15.0, -38.8, 16.6, -33.2, y_sidewalk, col_sidewalk)
+
+	# Cross-north sidewalks.
+	_town_surface_add_rect(sidewalk, -46.6, -57.2, -4.8, -55.6, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 4.8, -57.2, 12.6, -55.6, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -46.6, -64.4, 12.6, -62.8, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, -46.6, -62.8, -45.0, -57.2, y_sidewalk, col_sidewalk)
+	_town_surface_add_rect(sidewalk, 11.0, -62.8, 12.6, -57.2, y_sidewalk, col_sidewalk)
+
+	# Centerline dashes, interrupted at junctions.
+	_town_surface_add_dashes(marking, false, 0.0, -3.2, 0.8, y_marking, col_marking)
+	_town_surface_add_dashes(marking, false, 0.0, -31.2, -12.8, y_marking, col_marking)
+	_town_surface_add_dashes(marking, false, 0.0, -55.2, -40.8, y_marking, col_marking)
+	_town_surface_add_dashes(marking, true, -36.0, -43.0, -5.2, y_marking, col_marking)
+	_town_surface_add_dashes(marking, true, -36.0, 5.2, 14.0, y_marking, col_marking)
+	_town_surface_add_dashes(marking, true, -60.0, -44.0, -5.2, y_marking, col_marking)
+	_town_surface_add_dashes(marking, true, -60.0, 5.2, 10.0, y_marking, col_marking)
+
+	# Utility pad under the water tower and a small lighter apron on the main street.
+	_town_surface_add_rect(pads, 15.2, -52.0, 23.8, -43.0, y_pad, col_pad)
+	_town_surface_add_rect(pads, -5.0, -77.0, 5.0, -64.4, y_pad, col_pad)
+
+	var mesh := ArrayMesh.new()
+	asphalt.commit(mesh)
+	sidewalk.commit(mesh)
+	marking.commit(mesh)
+	pads.commit(mesh)
+	var mi := MeshInstance3D.new()
+	mi.name = "TownStreets"
+	mi.mesh = mesh
+	mi.material_override = _vcol_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+func _build_town_structures() -> void:
+	var buildings := WorldRules.get_town_buildings()
+	for i in buildings.size():
+		var b: Dictionary = buildings[i]
+		var mesh_name := String(b["mesh"])
+		var b_mesh := _town_meshes.get(mesh_name, null) as Mesh
+		if b_mesh == null:
+			continue
+		var pos := b["pos"] as Vector2
+		var yaw := float(b["yaw"])
+		var kind := String(b["kind"])
+		var foot_r := float(b["hx"]) if kind == "obb" else float(b["r"])
+		if kind == "obb":
+			foot_r = maxf(float(b["hx"]), float(b["hz"]))
+		var base_y := sample_footprint_min_y(pos.x, pos.y, foot_r) - 0.03
+		var b_mi := MeshInstance3D.new()
+		b_mi.name = "Town_%s_%d" % [mesh_name, i]
+		b_mi.mesh = b_mesh
+		b_mi.material_override = _vcol_mat
+		b_mi.position = Vector3(pos.x, base_y, pos.y)
+		b_mi.rotation.y = yaw
+		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(b_mi)
+		if mesh_name.begins_with("TownOffice") or mesh_name == "TownShop":
+			_add_hub_light(b_mi, "TownPorchLight", Vector3(0.0, 2.8, 3.4), Color(1.0, 0.80, 0.48), 12.0, 1.4)
+		if kind == "circle":
+			_driving_colliders.append(CollisionRules.make_circle(pos.x, pos.y, float(b["r"]), false, 0))
+		else:
+			_driving_colliders.append(
+				CollisionRules.make_obb(pos.x, pos.y, float(b["hx"]), float(b["hz"]), yaw, false, 0)
+			)
+		register_obstacle(Vector3(pos.x, base_y + float(b["obs_y"]), pos.y), float(b["obs_r"]))
+
+	var lamp_mesh := _town_meshes.get("TownStreetLamp", null) as Mesh
+	if lamp_mesh != null:
+		var lamp_xf: Array[Transform3D] = []
+		for lamp: Dictionary in WorldRules.get_town_lamps():
+			var lp := lamp["pos"] as Vector2
+			var ly := sample_footprint_min_y(lp.x, lp.y, 0.3) - 0.03
+			lamp_xf.append(Transform3D(Basis(Vector3.UP, float(lamp["yaw"])), Vector3(lp.x, ly, lp.y)))
+			_driving_colliders.append(
+				CollisionRules.make_circle(lp.x, lp.y, float(lamp["collider_r"]), false, 0)
+			)
+		_add_multimesh("TownStreetLamps", lamp_mesh, _vcol_mat, lamp_xf, true)
+
+	var arch := WorldRules.get_town_entrance_arch()
+	var arch_mesh := _town_meshes.get(String(arch["mesh"]), null) as Mesh
+	if arch_mesh != null:
+		var ap := arch["pos"] as Vector2
+		var ay := float(arch["yaw"])
+		var arch_y := sample_footprint_min_y(ap.x, ap.y, 4.6) - 0.03
+		var arch_mi := MeshInstance3D.new()
+		arch_mi.name = "TownEntranceArch"
+		arch_mi.mesh = arch_mesh
+		arch_mi.material_override = _vcol_mat
+		arch_mi.position = Vector3(ap.x, arch_y, ap.y)
+		arch_mi.rotation.y = ay
+		arch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(arch_mi)
+		var pillar_x := float(arch["pillar_x"])
+		var pillar_r := float(arch["pillar_r"])
+		for side: float in [-1.0, 1.0]:
+			var lx := side * pillar_x
+			var px := ap.x + lx * cos(ay)
+			var pz := ap.y - lx * sin(ay)
+			_driving_colliders.append(CollisionRules.make_circle(px, pz, pillar_r, false, 0))
+			register_obstacle(Vector3(px, arch_y + 2.6, pz), 0.65)
+
+
+func _build_town() -> void:
+	_build_town_ground()
+	_build_town_structures()
 
 func _add_multimesh(
 	node_name: String,
