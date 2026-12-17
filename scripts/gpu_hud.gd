@@ -12,7 +12,8 @@ const PORTRAIT_PATHS := {
 	"tech": "res://assets/portraits/tech.png",
 	"geotec_agent": "res://assets/portraits/geotec_agent.png",
 }
-const MISSION_PANEL_WIDTH := 380.0
+const HUD_BLUR_SHADER_PATH := "res://shaders/hud_blur.gdshader"
+const MISSION_PANEL_WIDTH := 336.0
 
 var _corner_hint_panel: PanelContainer
 var _corner_hint_label: Label
@@ -24,6 +25,7 @@ var _mission_label: Label
 var _bomb_bar: ProgressBar
 var _notice_panel: PanelContainer
 var _notice_style: StyleBoxFlat
+var _notice_blur_mat: ShaderMaterial
 var _notice_label: Label
 var _context_center: CenterContainer
 var _context_panel: PanelContainer
@@ -826,84 +828,65 @@ func _build_ui() -> void:
 	_mission_box.name = "MissionBox"
 	_mission_box.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
 	_mission_box.add_theme_constant_override("separation", 6)
-	_mission_box.anchor_left = 0.0
-	_mission_box.anchor_right = 0.0
-	_mission_box.anchor_top = 0.0
-	_mission_box.anchor_bottom = 1.0
-	_mission_box.offset_left = 16.0
+	_mission_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	_mission_box.offset_right = 16.0 + MISSION_PANEL_WIDTH
-	_mission_box.offset_top = 16.0
-	_mission_box.offset_bottom = -150.0
-	_mission_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_mission_box.grow_horizontal = Control.GROW_DIRECTION_END
+	_mission_box.grow_vertical = Control.GROW_DIRECTION_END
+	_mission_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_mission_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_mission_box)
 
-	_mission_panel = PanelContainer.new()
-	_mission_panel.name = "MissionPanel"
-	_mission_panel.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
-	_mission_panel.visible = false
-	_mission_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var mission_style := StyleBoxFlat.new()
-	mission_style.bg_color = Color(0.055, 0.07, 0.095, 0.90)
-	mission_style.border_color = Color(0.96, 0.74, 0.34, 0.58)
-	mission_style.set_border_width_all(1)
-	mission_style.border_width_left = 3
-	mission_style.set_corner_radius_all(8)
-	mission_style.content_margin_left = 14
-	mission_style.content_margin_right = 14
-	mission_style.content_margin_top = 10
-	mission_style.content_margin_bottom = 11
-	mission_style.shadow_color = Color(0.0, 0.0, 0.0, 0.28)
-	mission_style.shadow_size = 4
-	_mission_panel.add_theme_stylebox_override("panel", mission_style)
+	var blur_shader: Shader = null
+	if ResourceLoader.exists(HUD_BLUR_SHADER_PATH):
+		blur_shader = load(HUD_BLUR_SHADER_PATH) as Shader
+
+	var m_card := _make_frosted_panel("MissionPanel", Vector4(13.0, 11.0, 7.0, 8.0), Color(0.98, 0.75, 0.32, 0.90), blur_shader)
+	_mission_panel = m_card["panel"] as PanelContainer
 	_mission_box.add_child(_mission_panel)
 
 	var mission_content := VBoxContainer.new()
 	mission_content.name = "MissionContent"
-	mission_content.add_theme_constant_override("separation", 5)
-	_mission_panel.add_child(mission_content)
+	mission_content.add_theme_constant_override("separation", 3)
+	(m_card["body"] as MarginContainer).add_child(mission_content)
 
 	var mission_tag_row := HBoxContainer.new()
 	mission_tag_row.name = "MissionTagRow"
-	mission_tag_row.add_theme_constant_override("separation", 6)
+	mission_tag_row.add_theme_constant_override("separation", 5)
 	mission_content.add_child(mission_tag_row)
 
 	var mission_tag_diamond := Label.new()
 	mission_tag_diamond.name = "MissionTagDiamond"
 	mission_tag_diamond.text = "◆"
-	mission_tag_diamond.add_theme_font_size_override("font_size", 10)
+	mission_tag_diamond.add_theme_font_size_override("font_size", 9)
 	mission_tag_diamond.add_theme_color_override("font_color", Color(0.98, 0.74, 0.32, 0.95))
 	mission_tag_row.add_child(mission_tag_diamond)
 
 	_mission_tag_label = Label.new()
 	_mission_tag_label.name = "MissionTagLabel"
 	_mission_tag_label.text = "ЗАДАНИЕ"
-	_mission_tag_label.add_theme_font_size_override("font_size", 11)
-	_mission_tag_label.add_theme_color_override("font_color", Color(0.80, 0.76, 0.64))
+	_mission_tag_label.add_theme_font_size_override("font_size", 10)
+	_mission_tag_label.add_theme_color_override("font_color", Color(0.84, 0.80, 0.68))
+	_apply_mission_label_contrast(_mission_tag_label)
 	mission_tag_row.add_child(_mission_tag_label)
 
 	_mission_title_label = Label.new()
 	_mission_title_label.name = "MissionTitleLabel"
 	_mission_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mission_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mission_title_label.add_theme_font_size_override("font_size", 17)
-	_mission_title_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.46))
-	_mission_title_label.add_theme_constant_override("line_spacing", 2)
+	_mission_title_label.add_theme_font_size_override("font_size", 15)
+	_mission_title_label.add_theme_color_override("font_color", Color(1.0, 0.86, 0.48))
+	_mission_title_label.add_theme_constant_override("line_spacing", 1)
+	_apply_mission_label_contrast(_mission_title_label)
 	mission_content.add_child(_mission_title_label)
-
-	var mission_divider := ColorRect.new()
-	mission_divider.name = "MissionDivider"
-	mission_divider.custom_minimum_size = Vector2(0.0, 1.0)
-	mission_divider.color = Color(0.96, 0.74, 0.34, 0.26)
-	mission_divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	mission_content.add_child(mission_divider)
 
 	_mission_label = Label.new()
 	_mission_label.name = "MissionLabel"
 	_mission_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mission_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_mission_label.add_theme_font_size_override("font_size", 15)
-	_mission_label.add_theme_color_override("font_color", Color(0.94, 0.93, 0.88))
-	_mission_label.add_theme_constant_override("line_spacing", 4)
+	_mission_label.add_theme_font_size_override("font_size", 14)
+	_mission_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
+	_mission_label.add_theme_constant_override("line_spacing", 3)
+	_apply_mission_label_contrast(_mission_label)
 	mission_content.add_child(_mission_label)
 
 	_bomb_bar = ProgressBar.new()
@@ -912,10 +895,10 @@ func _build_ui() -> void:
 	_bomb_bar.max_value = 1.0
 	_bomb_bar.value = 0.0
 	_bomb_bar.show_percentage = false
-	_bomb_bar.custom_minimum_size = Vector2(0.0, 6.0)
+	_bomb_bar.custom_minimum_size = Vector2(0.0, 5.0)
 	_bomb_bar.visible = false
 	var bar_bg := StyleBoxFlat.new()
-	bar_bg.bg_color = Color(0.16, 0.17, 0.19, 0.90)
+	bar_bg.bg_color = Color(0.16, 0.17, 0.19, 0.82)
 	bar_bg.set_corner_radius_all(3)
 	var bar_fill := StyleBoxFlat.new()
 	bar_fill.bg_color = Color(1.0, 0.72, 0.20, 0.95)
@@ -924,33 +907,22 @@ func _build_ui() -> void:
 	_bomb_bar.add_theme_stylebox_override("fill", bar_fill)
 	mission_content.add_child(_bomb_bar)
 
-	_notice_panel = PanelContainer.new()
-	_notice_panel.name = "NoticePanel"
-	_notice_panel.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
-	_notice_panel.visible = false
-	_notice_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_notice_style = StyleBoxFlat.new()
-	_notice_style.bg_color = Color(0.055, 0.07, 0.095, 0.86)
-	_notice_style.border_color = Color(1.0, 0.76, 0.32, 0.48)
-	_notice_style.set_border_width_all(1)
-	_notice_style.border_width_left = 3
-	_notice_style.set_corner_radius_all(7)
-	_notice_style.content_margin_left = 12
-	_notice_style.content_margin_right = 12
-	_notice_style.content_margin_top = 7
-	_notice_style.content_margin_bottom = 7
-	_notice_panel.add_theme_stylebox_override("panel", _notice_style)
+	var n_card := _make_frosted_panel("NoticePanel", Vector4(13.0, 11.0, 6.0, 7.0), Color(1.0, 0.76, 0.32, 0.90), blur_shader)
+	_notice_panel = n_card["panel"] as PanelContainer
+	_notice_style = n_card["style"] as StyleBoxFlat
+	_notice_blur_mat = n_card["mat"] as ShaderMaterial
 	_mission_box.add_child(_notice_panel)
 
 	_notice_label = Label.new()
 	_notice_label.name = "NoticeLabel"
 	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_notice_label.add_theme_font_size_override("font_size", 15)
+	_notice_label.add_theme_font_size_override("font_size", 13)
 	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
-	_notice_label.add_theme_constant_override("line_spacing", 3)
+	_notice_label.add_theme_constant_override("line_spacing", 2)
 	_notice_label.text = ""
-	_notice_panel.add_child(_notice_label)
+	_apply_mission_label_contrast(_notice_label)
+	(n_card["body"] as MarginContainer).add_child(_notice_label)
 
 	_drive_box = VBoxContainer.new()
 	_drive_box.name = "DriveBox"
@@ -1015,6 +987,69 @@ func _build_ui() -> void:
 	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_radar.visible = false
 	add_child(_radar)
+
+
+func _make_frosted_panel(
+	panel_name: String,
+	margins: Vector4,
+	accent: Color,
+	blur_shader: Shader
+) -> Dictionary:
+	var panel := PanelContainer.new()
+	panel.name = panel_name
+	panel.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
+	panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	panel.visible = false
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var body := MarginContainer.new()
+	body.name = panel_name + "Margin"
+	body.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_theme_constant_override("margin_left", int(margins.x))
+	body.add_theme_constant_override("margin_right", int(margins.y))
+	body.add_theme_constant_override("margin_top", int(margins.z))
+	body.add_theme_constant_override("margin_bottom", int(margins.w))
+
+	var fallback_style := StyleBoxFlat.new()
+	fallback_style.bg_color = Color(0.035, 0.05, 0.075, 0.50)
+	fallback_style.border_color = Color(accent.r, accent.g, accent.b, 0.65)
+	fallback_style.set_border_width_all(0)
+	fallback_style.border_width_left = 2
+	fallback_style.set_corner_radius_all(7)
+
+	var mat: ShaderMaterial = null
+	if blur_shader != null:
+		panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		mat = ShaderMaterial.new()
+		mat.shader = blur_shader
+		mat.set_shader_parameter("tint_color", Color(0.035, 0.05, 0.075, 0.46))
+		mat.set_shader_parameter("border_color", Color(1.0, 1.0, 1.0, 0.13))
+		mat.set_shader_parameter("accent_color", accent)
+		mat.set_shader_parameter("box_size", Vector2(MISSION_PANEL_WIDTH, 72.0))
+		var blur_bg := ColorRect.new()
+		blur_bg.name = "FrostedBg"
+		blur_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		blur_bg.material = mat
+		panel.add_child(blur_bg)
+		panel.resized.connect(_sync_frosted_box_size.bind(panel, mat))
+	else:
+		panel.add_theme_stylebox_override("panel", fallback_style)
+
+	panel.add_child(body)
+	return {"panel": panel, "body": body, "mat": mat, "style": fallback_style}
+
+
+func _sync_frosted_box_size(panel: PanelContainer, mat: ShaderMaterial) -> void:
+	if is_instance_valid(panel) and is_instance_valid(mat):
+		mat.set_shader_parameter("box_size", panel.size)
+
+
+func _apply_mission_label_contrast(lbl: Label) -> void:
+	lbl.add_theme_color_override("font_shadow_color", Color(0.01, 0.02, 0.03, 0.80))
+	lbl.add_theme_constant_override("shadow_offset_x", 1)
+	lbl.add_theme_constant_override("shadow_offset_y", 1)
+	lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.04, 0.58))
+	lbl.add_theme_constant_override("outline_size", 1)
 
 
 func _build_buggy_cluster(base_style: StyleBoxFlat) -> void:
@@ -1989,8 +2024,10 @@ func set_combat_status(
 	_notice_label.text = notice_text
 	if _notice_panel != null:
 		_notice_panel.visible = not notice_text.is_empty()
+	if _notice_blur_mat != null:
+		_notice_blur_mat.set_shader_parameter("accent_color", Color(notice_color.r, notice_color.g, notice_color.b, 0.90))
 	if _notice_style != null:
-		_notice_style.border_color = Color(notice_color.r, notice_color.g, notice_color.b, 0.48)
+		_notice_style.border_color = Color(notice_color.r, notice_color.g, notice_color.b, 0.65)
 
 	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device, float(extra.get("radar_jam", 0.0)))
 
