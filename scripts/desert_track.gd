@@ -129,7 +129,7 @@ func get_driving_colliders() -> Array[Dictionary]:
 	return _driving_colliders
 
 
-func get_world_map_backdrop(tex_size: int = 256) -> Dictionary:
+func get_world_map_backdrop(tex_size: int = 384) -> Dictionary:
 	if not _map_backdrop.is_empty() and int(_map_backdrop.get("tex_size", 0)) == tex_size:
 		return _map_backdrop
 
@@ -141,10 +141,10 @@ func get_world_map_backdrop(tex_size: int = 256) -> Dictionary:
 	var buf := PackedByteArray()
 	buf.resize(sz * sz * 3)
 	var ptr := 0
-	var sand_col := Color(0.14, 0.13, 0.10)
-	var salt_col := Color(0.24, 0.25, 0.23)
-	var rock_col := Color(0.28, 0.18, 0.13)
-	var road_col := Color(0.32, 0.27, 0.19)
+	var sand_col := Color(0.18, 0.16, 0.12)
+	var salt_col := Color(0.29, 0.30, 0.27)
+	var rock_col := Color(0.31, 0.20, 0.14)
+	var road_col := Color(0.40, 0.33, 0.22)
 	var px_m := WORLD_SIZE / float(sz)
 	for py in sz:
 		var v := (float(py) + 0.5) / float(sz)
@@ -154,9 +154,9 @@ func get_world_map_backdrop(tex_size: int = 256) -> Dictionary:
 			var wx := lerpf(-HALF_WORLD, HALF_WORLD, u)
 			var rock := WorldRules.terrain_zone_rockiness(wx, wz)
 			var h := sample_height(wx, wz)
-			var shade := clampf(0.88 + h * 0.045, 0.65, 1.32)
-			var contour := 0.05 if absf(fposmod(h + 24.0, 2.5) - 1.25) < 0.12 else 0.0
-			var rock_patch := WorldRules.terrain_rock_strata_color(wx, wz, rock_col * 1.12, rock_col * 0.72, false, 0.34)
+			var shade := clampf(0.88 + h * 0.045, 0.68, 1.30)
+			var contour := 0.042 if absf(fposmod(h + 24.0, 2.5) - 1.25) < 0.12 else 0.0
+			var rock_patch := WorldRules.terrain_rock_strata_color(wx, wz, rock_col * 1.12, rock_col * 0.74, false, 0.34)
 			var c := WorldRules.terrain_biome_tint(wx, wz, sand_col, salt_col, rock_patch, rock, false, 0.34) * shade
 			var rd := _closest_track_raw(wx, wz).x
 			if rd < px_m * 1.1:

@@ -438,7 +438,7 @@ static func _append_m6_marker(out: Array[Dictionary], ctx: Dictionary) -> void:
 		else:
 			out.append({
 				"id": "m6_bomb",
-				"label": "Логово Матки [E]",
+				"label": "Логово Матки",
 				"short_label": "ЗАРЯД",
 				"kind": KIND_OBJECTIVE,
 				"world_xz": BossRules.QUARRY_CENTER_XZ,

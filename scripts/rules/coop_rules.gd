@@ -4,7 +4,7 @@ extends RefCounted
 ## spawn placement, respawn timers, address parsing and compact worm snapshots.
 
 const MODE_NET_HUNT := "net_hunt"
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
 const DEFAULT_PORT := 24680
 const MAX_PLAYERS := 4
 const MAX_WORM_SLOTS := 6

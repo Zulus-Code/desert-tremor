@@ -316,7 +316,7 @@ func _test_pause_summary_formatting() -> void:
 		CampaignRules.MODE_EPILOGUE,
 		6,
 		"Охота на матку",
-		{"epilogue_info": {"objective": "Вернись к штабу PSS и передай досье [E]"}}
+		{"epilogue_info": {"objective": "Вернись к штабу PSS и передай досье"}}
 	)
 	_check("Финал" in ep_txt and "досье" in ep_txt, "epilogue pause summary displays PSS dossier objective")
 

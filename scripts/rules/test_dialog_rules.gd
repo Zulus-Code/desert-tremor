@@ -40,7 +40,7 @@ func _test_catalog_completeness_and_files() -> void:
 			total += 1
 
 	_check(DialogRules.SPEAKER_PROFILES.has("badger"), "badger speaker profile exists")
-	_check(total == 86, "catalog matches all 86 campaign dialog lines (got %d)" % total)
+	_check(total == 85, "catalog matches all 85 campaign dialog lines (got %d)" % total)
 	_check(not bool(DialogRules.get_beat("m4_victory")[0].get("jammed", true)), "m4_victory badger line is clean")
 	_check(bool(DialogRules.get_beat("m4_victory")[2].get("jammed", false)), "geotec_agent line on m4_victory preserves jammed flag")
 	_check(bool(DialogRules.get_beat("m5_arrival")[0].get("jammed", false)), "m5_arrival lines carry jammed flag")

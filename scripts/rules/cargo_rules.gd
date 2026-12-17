@@ -43,7 +43,7 @@ static func get_shop_catalog() -> Array[Dictionary]:
 		{
 			"id": "turbo_tuning",
 			"title": "Продувка турбины",
-			"subtitle": "-15% времени перезарядки рывка [Shift]",
+			"subtitle": "-15% времени перезарядки рывка",
 			"price": 180,
 		},
 		{

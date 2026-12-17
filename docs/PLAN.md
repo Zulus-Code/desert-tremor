@@ -35,7 +35,7 @@
 
 - **Сейсморадар** в углу экрана: всплески, кольцо собственного шума, дальность, направление атак, пинги приманок.
 - **Полоса компаса и карта `[M]`**: активный шаг миссии (`StoryRules.get_nav_marker`), дороги/срезки, скальные островки, сектора M1–M6, **Гараж PSS** и **Штаб PSS**.
-- **HUD миссии (`HudRules` / `GpuHud`)**: счётчик шагов (`Шаг X/Y`), прогресс скана `[E]` / таймера бомбы, состояние станции/генератора/босса, индикатор груза и уровня угрозы «Режиссёра» (`Heat`).
+- **HUD миссии (`HudRules` / `GpuHud`)**: счётчик шагов (`Шаг X/Y`), прогресс скана `[E]` / таймера бомбы, состояние станции/генератора/босса, индикатор скорости, шума и груза.
 - **Меню паузы (`MenuRules`)**: показывает актуальную сводку миссии с номером шага и задачей (`StoryRules.format_pause_summary`), управление, сетевой режим и после победы — Доску заказов / Мастерскую Эрла.
 
 ## 5. Карта
@@ -80,13 +80,12 @@
 - **Финал и эпилог:** добить **3 беглых особи** в финальной зачистке (`MODE_CLEANUP`) → вернуться в **Штаб PSS** в Перфекшне и передать досье `[E]` (`MODE_EPILOGUE` → финальный пролёт камеры и выход в **Свободную охоту** `MODE_FREEROAM`).
 - **Новое правило:** босс по акустическим всплескам + закрытие всех угроз в долине перед финальным докладом.
 
-## 7. Контракты PSS, трофеи и Режиссёр угрозы
+## 7. Контракты PSS и трофеи
 
 После завершения кампании (или со входа в **Гараже PSS**) открывается бесконечный цикл контрактов и трофеев:
 
 - **Доска заказов PSS (`ContractRules`):** 6 архетипов (`clear`, `bomb`, `defense`, `recon`, `nest`, `elite`), 5 погодных/тактических модификаторов (`night`, `storm`, `jammer`, `swarm`, `quiet`), 3 категории сложности (зелёный / жёлтый / красный).
 - **Трофейный груз (`CargoRules`):** подбор груза увеличивает массу, влияет на скорость и шум; сдача в Гараже Эрла приносит кредиты.
-- **Режиссёр угрозы (`DirectorRules`):** накопление шума и активности (`Heat`) поднимает уровень опасности вплоть до спавна отряда-охотника.
 
 ## 8. Лор и персонажи
 
@@ -111,8 +110,8 @@
 ## 10. Техника и архитектура
 
 - **Ядро и сцена (`scripts/`):** `main.gd`, `mission.gd`, `buggy_rig.gd`, `desert_track.gd`, `turret.gd`, `worm_visual.gd`, `input_controller.gd`, `gpu_hud.gd`, `game_menu.gd`.
-- **Чистые правила без `SceneTree` (`scripts/rules/`):** `story_rules.gd`, `dialog_rules.gd`, `campaign_rules.gd`, `world_rules.gd`, `navigation_rules.gd`, `worm_rules.gd`, `boss_rules.gd`, `mine_rules.gd`, `station_rules.gd`, `bomb_rules.gd`, `contract_rules.gd`, `cargo_rules.gd`, `director_rules.gd`, `driving_rules.gd`, `collision_rules.gd`, `lock_rules.gd`, `hud_rules.gd`, `menu_rules.gd`, `input_rules.gd`, `coop_rules.gd`, `relay_rules.gd` + их headless-тесты `test_*.gd`.
-- **Озвучка и диалоги (`DialogRules` + `~/dev/tools/tts-kit/voice.py`):** 86 реплик (`.ogg` в `assets/audio/dialogs/`), 6 отдельных голосовых профилей на **Silero `v5_6_ru` + `rubberband`**, строгая очередь с прерыванием активной фразы при смене сцены/действии и фильтром помех для глушилки 5-й миссии.
+- **Чистые правила без `SceneTree` (`scripts/rules/`):** `story_rules.gd`, `dialog_rules.gd`, `campaign_rules.gd`, `world_rules.gd`, `navigation_rules.gd`, `worm_rules.gd`, `boss_rules.gd`, `mine_rules.gd`, `station_rules.gd`, `bomb_rules.gd`, `contract_rules.gd`, `cargo_rules.gd`, `driving_rules.gd`, `collision_rules.gd`, `lock_rules.gd`, `hud_rules.gd`, `menu_rules.gd`, `input_rules.gd`, `coop_rules.gd`, `relay_rules.gd` + их headless-тесты `test_*.gd`.
+- **Озвучка и диалоги (`DialogRules` + `~/dev/tools/tts-kit/voice.py`):** 85 реплик (`.ogg` в `assets/audio/dialogs/`), 6 отдельных голосовых профилей на **Silero `v5_6_ru` + `rubberband`**, строгая очередь с прерыванием активной фразы при смене сцены/действии и фильтром помех для глушилки 5-й миссии.
 - **Сетевой кооп и ретранслятор:** ENet-сессия до 4 игроков (`net_session.gd`, `net_hunt.gd`), локальный UDP-мост (`relay_link.gd`) и сервер-ретранслятор (`tools/relay/desert_relay.py`), дымовые тесты `tools/net_smoke.sh`.
 - **Ассеты и пайплайн:** Blender 3D-модели (`assets/models/*.glb`), 3D-шум камуфляжа (`shaders/camo.gdshader`), жёсткие блокирующие локальные хуки `.pre-commit-config.yaml` (`gdscript-check`, `gdlint`, headless-тесты, `godot-import`, `godot-scene-smoke`).
 
