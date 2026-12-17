@@ -19,6 +19,7 @@ const GEOTEC_MINE_PATH := "res://assets/models/geotec_mine.glb"
 const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
 const RANCH_CATTLE_PATH := "res://assets/models/ranch_cattle.glb"
 const TOWN_PROPS_PATH := "res://assets/models/town_props.glb"
+const DESERT_CACTUS_PATH := "res://assets/models/desert_cactus.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -45,6 +46,7 @@ var _mine_meshes: Dictionary = {}
 var _quarry_meshes: Dictionary = {}
 var _cattle_meshes: Dictionary = {}
 var _town_meshes: Dictionary = {}
+var _cactus_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _dust_mm: MultiMeshInstance3D
@@ -97,6 +99,8 @@ func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
 		return _quarry_meshes.get(mesh_name, null) as Mesh
 	if pack == "town":
 		return _town_meshes.get(mesh_name, null) as Mesh
+	if pack == "cactus":
+		return _cactus_meshes.get(mesh_name, null) as Mesh
 	return null
 
 
@@ -828,6 +832,7 @@ func _load_mesh_packs() -> void:
 	_quarry_meshes = _extract_glb_meshes(QUARRY_NEST_PATH)
 	_cattle_meshes = _extract_glb_meshes(RANCH_CATTLE_PATH)
 	_town_meshes = _extract_glb_meshes(TOWN_PROPS_PATH)
+	_cactus_meshes = _extract_glb_meshes(DESERT_CACTUS_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:
@@ -1024,6 +1029,10 @@ func _build_desert_props() -> void:
 	var shrub_xf := _scatter_desert(520, 7.2, 0.75, 1.60, clear_spots, -3.5, 0.0, false, false, 1840.0)
 	shrub_xf.append_array(_scatter_desert(75, 7.2, 0.75, 1.55, clear_spots, -3.5, 0.0, false, false, 180.0))
 
+	var cactus_tall := get_world_pack_mesh("cactus", "CactusSaguaroTall")
+	var cactus_arm := get_world_pack_mesh("cactus", "CactusSaguaroArm")
+	var cactus_barrel := get_world_pack_mesh("cactus", "CactusBarrel")
+
 	if rock_a != null:
 		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true)
 	if rock_b != null:
@@ -1032,6 +1041,12 @@ func _build_desert_props() -> void:
 		_add_multimesh("DesertJoshuaTrees", joshua, _vcol_mat, joshua_xf, true)
 	if shrub != null:
 		_add_multimesh("DesertShrubs", shrub, _vcol_mat, shrub_xf, false)
+	if cactus_tall != null:
+		_add_multimesh("DesertCactiSaguaroTall", cactus_tall, _vcol_mat, _scatter_cacti(55, 0.85, 1.25, false), true)
+	if cactus_arm != null:
+		_add_multimesh("DesertCactiSaguaroArm", cactus_arm, _vcol_mat, _scatter_cacti(45, 0.90, 1.30, false), true)
+	if cactus_barrel != null:
+		_add_multimesh("DesertCactiBarrel", cactus_barrel, _vcol_mat, _scatter_cacti(70, 0.75, 1.15, true), false)
 	_build_ranch_flora()
 
 
@@ -1203,6 +1218,43 @@ func _scatter_desert(
 			_obstacles.append({"center": pos + Vector3(0.0, sy * 0.45, 0.0), "radius": sy * 0.72})
 		if solid_radius_mult > 0.0:
 			_driving_colliders.append(CollisionRules.make_circle(x, z, s * solid_radius_mult))
+	return out
+
+
+func _scatter_cacti(count: int, s_min: float, s_max: float, prefer_rock: bool) -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	var clear_spots := WorldRules.get_zone_clear_spots()
+	var tries := 0
+	while out.size() < count and tries < count * 16:
+		tries += 1
+		var x := _rng.randf_range(-1700.0, 1700.0)
+		var z := _rng.randf_range(-1700.0, 1700.0)
+		if track_distance(x, z) < 9.0:
+			continue
+		if _near_any(Vector2(x, z), clear_spots, 0.0) or WorldRules.is_in_quiet_tunnel(x, z):
+			continue
+		if Vector2(x, z).distance_to(WorldRules.ZONE_SALT_FLATS_XZ) < 230.0:
+			continue
+		var rock := WorldRules.terrain_zone_rockiness(x, z)
+		if prefer_rock and rock < 0.18 and _rng.randf() > 0.25:
+			continue
+		if not prefer_rock and rock > 0.55 and _rng.randf() > 0.30:
+			continue
+		var norm := sample_normal(x, z)
+		if norm.y < 0.84:
+			continue
+		var s := _rng.randf_range(s_min, s_max)
+		var y := sample_footprint_min_y(x, z, 0.5 * s)
+		var up_dir := Vector3.UP.lerp(norm, 0.18).normalized()
+		var yaw := _rng.randf_range(0.0, TAU)
+		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var right := up_dir.cross(fwd).normalized()
+		if right.length_squared() < 0.001:
+			right = Vector3.RIGHT
+		var aligned_fwd := right.cross(up_dir).normalized()
+		var basis := Basis(right, up_dir, -aligned_fwd)
+		basis = basis.scaled(Vector3(s, s * _rng.randf_range(0.90, 1.12), s))
+		out.append(Transform3D(basis, Vector3(x, y - 0.10, z)))
 	return out
 
 
