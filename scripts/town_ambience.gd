@@ -1,23 +1,23 @@
 class_name TownAmbience
 extends Node3D
-## Procedural Perfection town soundscape: wind, low town hum, and faint garage/shop radio.
+## Procedural Perfection town soundscape: soft broadband wind and faint intermittent radios.
 
 const SAMPLE_RATE := 8000
-const WIND_SECONDS := 4.0
-const HUM_SECONDS := 2.0
-const RADIO_SECONDS := 4.0
+const WIND_SECONDS := 6.0
+const WIND_FADE_SECONDS := 1.5
+const RADIO_SECONDS := 8.0
+const RADIO_NOTE_SECONDS := 0.42
+const RADIO_NOTES := [261.63, 329.63, 392.0, 329.63, 293.66, 246.94]
 
 
 func _ready() -> void:
-	var wind_stream := _build_stream(WIND_SECONDS, "wind")
-	var hum_stream := _build_stream(HUM_SECONDS, "hum")
-	var radio_stream := _build_stream(RADIO_SECONDS, "radio")
-	if wind_stream == null or hum_stream == null or radio_stream == null:
+	var wind_stream := _build_wind_stream()
+	var radio_stream := _build_radio_stream()
+	if wind_stream == null or radio_stream == null:
 		return
-	_add_loop(wind_stream, Vector3(0.0, 3.0, -30.0), -13.0, 34.0, 320.0)
-	_add_loop(hum_stream, Vector3(5.0, 1.8, -26.0), -15.0, 15.0, 95.0)
-	_add_loop(radio_stream, Vector3(-12.0, 2.2, 8.0), -16.0, 10.0, 58.0)
-	_add_loop(radio_stream, Vector3(7.0, 2.2, -24.0), -16.0, 10.0, 58.0)
+	_add_loop(wind_stream, Vector3(0.0, 3.0, -30.0), -19.0, 26.0, 210.0)
+	_add_loop(radio_stream, Vector3(-12.0, 2.2, 8.0), -22.0, 5.0, 26.0)
+	_add_loop(radio_stream, Vector3(7.0, 2.2, -24.0), -22.0, 5.0, 26.0)
 
 
 func _add_loop(
@@ -38,50 +38,61 @@ func _add_loop(
 	add_child(player)
 
 
-func _build_stream(seconds: float, kind: String) -> AudioStreamWAV:
-	return _make_wav(_synthesize(seconds, kind))
-
-
-func _synthesize(seconds: float, kind: String) -> PackedFloat32Array:
-	var count := int(round(seconds * float(SAMPLE_RATE)))
+func _build_wind_stream() -> AudioStreamWAV:
+	var count := int(round(WIND_SECONDS * float(SAMPLE_RATE)))
+	var fade := int(round(WIND_FADE_SECONDS * float(SAMPLE_RATE)))
+	var total := count + fade
+	var generated := PackedFloat32Array()
+	generated.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x5EED39
+	var air := 0.0
+	var low := 0.0
+	var air_alpha := 1.0 - exp(-TAU * 420.0 / float(SAMPLE_RATE))
+	var low_alpha := 1.0 - exp(-TAU * 70.0 / float(SAMPLE_RATE))
+	for i in total:
+		var t := float(i) / float(SAMPLE_RATE)
+		var white := rng.randf() * 2.0 - 1.0
+		air += air_alpha * (white - air)
+		low += low_alpha * (white - low)
+		var gust := 0.58 + 0.24 * sin(TAU * t / WIND_SECONDS)
+		gust += 0.18 * sin(TAU * 2.0 * t / WIND_SECONDS + 1.3)
+		generated[i] = (air - low) * gust * 0.90
 	var samples := PackedFloat32Array()
 	samples.resize(count)
 	for i in count:
-		var t := float(i) / float(SAMPLE_RATE)
-		var v := 0.0
-		if kind == "wind":
-			v = _wind_at(t)
-		elif kind == "hum":
-			v = _hum_at(t)
+		if i < fade:
+			var blend := float(i) / float(fade)
+			samples[i] = generated[i] * blend + generated[count + i] * (1.0 - blend)
 		else:
-			v = _radio_at(t)
-		samples[i] = clampf(v, -0.85, 0.85)
-	return samples
+			samples[i] = generated[i]
+	return _make_wav(samples)
 
 
-func _wind_at(t: float) -> float:
-	var gust := 0.62 + 0.38 * sin(TAU * 0.25 * t)
-	var v := 0.20 * sin(TAU * 68.0 * t) * gust
-	v += 0.14 * sin(TAU * 102.0 * t + 0.7 * sin(TAU * 0.25 * t))
-	v += 0.09 * sin(TAU * 153.0 * t + 1.1) * (0.5 + 0.5 * sin(TAU * 0.5 * t))
-	v += 0.06 * sin(TAU * 221.0 * t)
-	v += 0.04 * sin(TAU * 317.0 * t + 0.4 * sin(TAU * 0.75 * t))
-	return v * 0.72
+func _build_radio_stream() -> AudioStreamWAV:
+	var count := int(round(RADIO_SECONDS * float(SAMPLE_RATE)))
+	var samples := PackedFloat32Array()
+	samples.resize(count)
+	var phrase_len := float(RADIO_NOTES.size()) * RADIO_NOTE_SECONDS
+	for i in count:
+		var t := float(i) / float(SAMPLE_RATE)
+		samples[i] = _radio_at(t, phrase_len)
+	return _make_wav(samples)
 
 
-func _hum_at(t: float) -> float:
-	var v := 0.11 * sin(TAU * 60.0 * t) + 0.075 * sin(TAU * 59.5 * t)
-	v += 0.05 * sin(TAU * 120.0 * t) + 0.025 * sin(TAU * 180.0 * t)
-	return v * (0.78 + 0.22 * sin(TAU * 0.5 * t))
-
-
-func _radio_at(t: float) -> float:
-	var gate := maxf(0.0, 0.55 + 0.35 * sin(TAU * 0.5 * t) + 0.15 * sin(TAU * 1.25 * t))
-	var warble := 0.55 * sin(TAU * 2.0 * t)
-	var v := 0.11 * sin(TAU * 440.0 * t + warble) + 0.06 * sin(TAU * 587.25 * t)
-	v += 0.05 * sin(TAU * 659.25 * t + 0.3 * sin(TAU * 1.5 * t))
-	var crackle := pow(maxf(0.0, sin(TAU * 0.75 * t)), 8.0) * 0.06 * sin(TAU * 1200.0 * t)
-	return (v * (0.25 + 0.75 * gate) + crackle) * 0.8
+func _radio_at(t: float, phrase_len: float) -> float:
+	if t >= phrase_len:
+		return 0.0
+	var note_index := int(t / RADIO_NOTE_SECONDS)
+	var local := t - float(note_index) * RADIO_NOTE_SECONDS
+	var freq := float(RADIO_NOTES[note_index])
+	var env := sin(PI * local / RADIO_NOTE_SECONDS)
+	env *= env
+	var phase := TAU * freq * local
+	var v := 0.30 * sin(phase)
+	v += 0.07 * sin(phase * 2.0)
+	v += 0.03 * sin(phase * 3.0)
+	return v * env * 0.55
 
 
 func _make_wav(samples: PackedFloat32Array) -> AudioStreamWAV:
