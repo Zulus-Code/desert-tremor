@@ -12,13 +12,18 @@ const PORTRAIT_PATHS := {
 	"tech": "res://assets/portraits/tech.png",
 	"geotec_agent": "res://assets/portraits/geotec_agent.png",
 }
+const MISSION_PANEL_WIDTH := 380.0
 
 var _corner_hint_panel: PanelContainer
 var _corner_hint_label: Label
 var _mission_box: VBoxContainer
 var _mission_panel: PanelContainer
+var _mission_tag_label: Label
+var _mission_title_label: Label
 var _mission_label: Label
 var _bomb_bar: ProgressBar
+var _notice_panel: PanelContainer
+var _notice_style: StyleBoxFlat
 var _notice_label: Label
 var _context_center: CenterContainer
 var _context_panel: PanelContainer
@@ -819,14 +824,37 @@ func _build_ui() -> void:
 
 	_mission_box = VBoxContainer.new()
 	_mission_box.name = "MissionBox"
+	_mission_box.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
 	_mission_box.add_theme_constant_override("separation", 6)
-	_mission_box.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	_mission_box.anchor_left = 0.0
+	_mission_box.anchor_right = 0.0
+	_mission_box.anchor_top = 0.0
+	_mission_box.anchor_bottom = 1.0
+	_mission_box.offset_left = 16.0
+	_mission_box.offset_right = 16.0 + MISSION_PANEL_WIDTH
+	_mission_box.offset_top = 16.0
+	_mission_box.offset_bottom = -150.0
+	_mission_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(_mission_box)
 
 	_mission_panel = PanelContainer.new()
 	_mission_panel.name = "MissionPanel"
+	_mission_panel.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
 	_mission_panel.visible = false
-	_mission_panel.add_theme_stylebox_override("panel", style.duplicate())
+	_mission_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mission_style := StyleBoxFlat.new()
+	mission_style.bg_color = Color(0.055, 0.07, 0.095, 0.90)
+	mission_style.border_color = Color(0.96, 0.74, 0.34, 0.58)
+	mission_style.set_border_width_all(1)
+	mission_style.border_width_left = 3
+	mission_style.set_corner_radius_all(8)
+	mission_style.content_margin_left = 14
+	mission_style.content_margin_right = 14
+	mission_style.content_margin_top = 10
+	mission_style.content_margin_bottom = 11
+	mission_style.shadow_color = Color(0.0, 0.0, 0.0, 0.28)
+	mission_style.shadow_size = 4
+	_mission_panel.add_theme_stylebox_override("panel", mission_style)
 	_mission_box.add_child(_mission_panel)
 
 	var mission_content := VBoxContainer.new()
@@ -834,11 +862,48 @@ func _build_ui() -> void:
 	mission_content.add_theme_constant_override("separation", 5)
 	_mission_panel.add_child(mission_content)
 
+	var mission_tag_row := HBoxContainer.new()
+	mission_tag_row.name = "MissionTagRow"
+	mission_tag_row.add_theme_constant_override("separation", 6)
+	mission_content.add_child(mission_tag_row)
+
+	var mission_tag_diamond := Label.new()
+	mission_tag_diamond.name = "MissionTagDiamond"
+	mission_tag_diamond.text = "◆"
+	mission_tag_diamond.add_theme_font_size_override("font_size", 10)
+	mission_tag_diamond.add_theme_color_override("font_color", Color(0.98, 0.74, 0.32, 0.95))
+	mission_tag_row.add_child(mission_tag_diamond)
+
+	_mission_tag_label = Label.new()
+	_mission_tag_label.name = "MissionTagLabel"
+	_mission_tag_label.text = "ЗАДАНИЕ"
+	_mission_tag_label.add_theme_font_size_override("font_size", 11)
+	_mission_tag_label.add_theme_color_override("font_color", Color(0.80, 0.76, 0.64))
+	mission_tag_row.add_child(_mission_tag_label)
+
+	_mission_title_label = Label.new()
+	_mission_title_label.name = "MissionTitleLabel"
+	_mission_title_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mission_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mission_title_label.add_theme_font_size_override("font_size", 17)
+	_mission_title_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.46))
+	_mission_title_label.add_theme_constant_override("line_spacing", 2)
+	mission_content.add_child(_mission_title_label)
+
+	var mission_divider := ColorRect.new()
+	mission_divider.name = "MissionDivider"
+	mission_divider.custom_minimum_size = Vector2(0.0, 1.0)
+	mission_divider.color = Color(0.96, 0.74, 0.34, 0.26)
+	mission_divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mission_content.add_child(mission_divider)
+
 	_mission_label = Label.new()
 	_mission_label.name = "MissionLabel"
-	_mission_label.add_theme_font_size_override("font_size", 17)
-	_mission_label.add_theme_color_override("font_color", Color(0.95, 0.94, 0.90))
-	_mission_label.add_theme_constant_override("line_spacing", 3)
+	_mission_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mission_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mission_label.add_theme_font_size_override("font_size", 15)
+	_mission_label.add_theme_color_override("font_color", Color(0.94, 0.93, 0.88))
+	_mission_label.add_theme_constant_override("line_spacing", 4)
 	mission_content.add_child(_mission_label)
 
 	_bomb_bar = ProgressBar.new()
@@ -859,16 +924,33 @@ func _build_ui() -> void:
 	_bomb_bar.add_theme_stylebox_override("fill", bar_fill)
 	mission_content.add_child(_bomb_bar)
 
+	_notice_panel = PanelContainer.new()
+	_notice_panel.name = "NoticePanel"
+	_notice_panel.custom_minimum_size = Vector2(MISSION_PANEL_WIDTH, 0.0)
+	_notice_panel.visible = false
+	_notice_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_notice_style = StyleBoxFlat.new()
+	_notice_style.bg_color = Color(0.055, 0.07, 0.095, 0.86)
+	_notice_style.border_color = Color(1.0, 0.76, 0.32, 0.48)
+	_notice_style.set_border_width_all(1)
+	_notice_style.border_width_left = 3
+	_notice_style.set_corner_radius_all(7)
+	_notice_style.content_margin_left = 12
+	_notice_style.content_margin_right = 12
+	_notice_style.content_margin_top = 7
+	_notice_style.content_margin_bottom = 7
+	_notice_panel.add_theme_stylebox_override("panel", _notice_style)
+	_mission_box.add_child(_notice_panel)
+
 	_notice_label = Label.new()
 	_notice_label.name = "NoticeLabel"
-	_notice_label.custom_minimum_size = Vector2(480.0, 0.0)
 	_notice_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_notice_label.add_theme_font_size_override("font_size", 17)
+	_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_notice_label.add_theme_font_size_override("font_size", 15)
 	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.32))
-	_notice_label.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.06, 0.92))
-	_notice_label.add_theme_constant_override("outline_size", 4)
+	_notice_label.add_theme_constant_override("line_spacing", 3)
 	_notice_label.text = ""
-	_mission_box.add_child(_notice_label)
+	_notice_panel.add_child(_notice_label)
 
 	_drive_box = VBoxContainer.new()
 	_drive_box.name = "DriveBox"
@@ -1681,6 +1763,24 @@ func _contract_progress_detail(
 	return "Цели: %d/%d" % [worms_alive, worms_total]
 
 
+func _mission_tag_text(campaign_mode: String, is_outro: bool) -> String:
+	if is_outro:
+		return "ИТОГ КАМПАНИИ"
+	if campaign_mode == CoopRules.MODE_NET_HUNT:
+		return "СЕТЕВАЯ ОХОТА"
+	if campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE or campaign_mode == CampaignRules.MODE_CONTRACT_TRANSIT or campaign_mode == CampaignRules.MODE_CONTRACT_RETURN:
+		return "КОНТРАКТ PSS"
+	if campaign_mode == CampaignRules.MODE_FREEROAM:
+		return "СВОБОДНАЯ ОХОТА"
+	if campaign_mode == CampaignRules.MODE_TRANSIT:
+		return "ПЕРЕГОН"
+	if campaign_mode == CampaignRules.MODE_EPILOGUE:
+		return "ФИНАЛ"
+	if campaign_mode == CampaignRules.MODE_CLEANUP:
+		return "ЗАЧИСТКА"
+	return "ЗАДАНИЕ"
+
+
 func _mission_progress_detail(
 	campaign_mode: String,
 	mission_no: int,
@@ -1843,14 +1943,18 @@ func set_combat_status(
 	var title := String(extra.get("mission_title", "Миссия 1: Пропавший скот"))
 	var mission_no := int(extra.get("mission_no", 1))
 	var bomb_state := String(extra.get("bomb_state", ""))
+	if _mission_tag_label != null:
+		_mission_tag_label.text = _mission_tag_text(campaign_mode, is_outro)
+	if _mission_title_label != null:
+		_mission_title_label.text = title
 	if is_outro:
-		_mission_label.text = "%s\nКампания пройдена (100%%)" % title
+		_mission_label.text = "Кампания пройдена (100%%)"
 	else:
 		var detail := _mission_progress_detail(campaign_mode, mission_no, worms_alive, worms_total, extra)
 		if detail.is_empty():
-			_mission_label.text = "%s\nЦель: %s" % [title, objective]
+			_mission_label.text = "Цель: %s" % objective
 		else:
-			_mission_label.text = "%s\nЦель: %s\n%s" % [title, objective, detail]
+			_mission_label.text = "Цель: %s\n%s" % [objective, detail]
 
 	if _bomb_bar != null:
 		var bomb_hud_active := campaign_mode == CampaignRules.MODE_ACTIVE or campaign_mode == CampaignRules.MODE_CONTRACT_ACTIVE
@@ -1866,21 +1970,27 @@ func set_combat_status(
 	var radio_progress := float(extra.get("radio_progress", 0.0))
 	var queue_rem := int(extra.get("radio_queue_remaining", 0))
 
+	var notice_text := ""
+	var notice_color := Color(1.0, 0.76, 0.32)
 	if defeat:
-		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.25))
+		notice_color = Color(1.0, 0.32, 0.25)
 		var station_broken := mission_no == 3 and float(extra.get("station_hp", 1.0)) <= 0.0
-		_notice_label.text = "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
+		notice_text = "СТАНЦИЯ РАЗРУШЕНА" if station_broken else "БАГГИ УНИЧТОЖЕН"
 	elif victory and campaign_mode == CampaignRules.MODE_ACTIVE:
-		_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.48))
-		_notice_label.text = "МИССИЯ ВЫПОЛНЕНА!"
+		notice_color = Color(0.45, 0.95, 0.48)
+		notice_text = "МИССИЯ ВЫПОЛНЕНА!"
 	elif radio_body.is_empty() and not notice.is_empty():
-		_notice_label.add_theme_color_override("font_color", _speaker_id_color(speaker_id))
-		_notice_label.text = notice
+		notice_color = _speaker_id_color(speaker_id)
+		notice_text = notice
 	elif radio_body.is_empty() and not String(extra.get("cargo_toast", "")).is_empty():
-		_notice_label.add_theme_color_override("font_color", Color(1.0, 0.80, 0.32))
-		_notice_label.text = String(extra.get("cargo_toast", ""))
-	else:
-		_notice_label.text = ""
+		notice_color = Color(1.0, 0.80, 0.32)
+		notice_text = String(extra.get("cargo_toast", ""))
+	_notice_label.add_theme_color_override("font_color", notice_color)
+	_notice_label.text = notice_text
+	if _notice_panel != null:
+		_notice_panel.visible = not notice_text.is_empty()
+	if _notice_style != null:
+		_notice_style.border_color = Color(notice_color.r, notice_color.g, notice_color.b, 0.48)
 
 	_update_dialog_panel(speaker_id, speaker_title, radio_body, radio_progress, queue_rem, device, float(extra.get("radar_jam", 0.0)))
 
