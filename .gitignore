@@ -6,3 +6,5 @@ dist/
 
 __pycache__/
 docs/screenshots/*.import
+*.blend1
+*_before_*.blend
