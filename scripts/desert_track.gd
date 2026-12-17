@@ -17,6 +17,7 @@ const LORE_PROPS_PATH := "res://assets/models/lore_props.glb"
 const CANYON_PROPS_PATH := "res://assets/models/canyon_props.glb"
 const GEOTEC_MINE_PATH := "res://assets/models/geotec_mine.glb"
 const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
+const RANCH_CATTLE_PATH := "res://assets/models/ranch_cattle.glb"
 const TOWN_PROPS_PATH := "res://assets/models/town_props.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
@@ -42,6 +43,7 @@ var _lore_meshes: Dictionary = {}
 var _canyon_meshes: Dictionary = {}
 var _mine_meshes: Dictionary = {}
 var _quarry_meshes: Dictionary = {}
+var _cattle_meshes: Dictionary = {}
 var _town_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
@@ -80,6 +82,10 @@ func get_landmark_mesh(mesh_name: String) -> Mesh:
 
 func get_lore_mesh(mesh_name: String) -> Mesh:
 	return _lore_meshes.get(mesh_name, null) as Mesh
+
+
+func get_cattle_mesh(mesh_name: String) -> Mesh:
+	return _cattle_meshes.get(mesh_name, null) as Mesh
 
 
 func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
@@ -820,6 +826,7 @@ func _load_mesh_packs() -> void:
 	_canyon_meshes = _extract_glb_meshes(CANYON_PROPS_PATH)
 	_mine_meshes = _extract_glb_meshes(GEOTEC_MINE_PATH)
 	_quarry_meshes = _extract_glb_meshes(QUARRY_NEST_PATH)
+	_cattle_meshes = _extract_glb_meshes(RANCH_CATTLE_PATH)
 	_town_meshes = _extract_glb_meshes(TOWN_PROPS_PATH)
 
 
@@ -1049,6 +1056,8 @@ func _build_ranch_flora() -> void:
 		{"pos": gate + Vector2(-11.4, -10.8), "radius": 2.4},
 		{"pos": WorldRules.M1_FUNNEL_XZ, "radius": 6.5},
 	]
+	for cow: Dictionary in WorldRules.get_ranch_cattle_layout(gate):
+		keep_clear.append({"pos": cow["pos"] as Vector2, "radius": 1.8})
 	if tuft != null:
 		var tuft_xf := _scatter_ranch_flora(170, 42.0, 38.0, 0.80, 1.35, 0.35, false, keep_clear)
 		tuft_xf.append_array(_scatter_ranch_flora(210, 96.0, 76.0, 0.95, 1.65, 0.14, false, keep_clear))

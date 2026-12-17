@@ -268,6 +268,31 @@ func _test_living_ranch_layout() -> void:
 	var meadow_c := WorldRules.terrain_biome_tint(gate.x - 16.0, gate.y - 36.0, base_sand, salt_col, r_lo, 0.0, false)
 	_check(mud_c.r < meadow_c.r - 0.12, "water trough base shows damp trampled mud patch darker than pasture")
 
+	var cattle := WorldRules.get_ranch_cattle_layout(gate)
+	_check(cattle.size() >= 3 and cattle.size() <= 5, "ranch cattle pen holds 3 to 5 distinct static cows")
+	var cow_meshes: Array[String] = []
+	var cattle_valid := true
+	for i in cattle.size():
+		var cow := cattle[i]
+		var cm := String(cow["mesh"])
+		var cp := cow["pos"] as Vector2
+		if cow_meshes.has(cm):
+			cattle_valid = false
+		cow_meshes.append(cm)
+		if cp.x < gate.x - 25.5 or cp.x > gate.x - 10.5 or cp.y < gate.y - 42.5 or cp.y > gate.y - 27.5:
+			cattle_valid = false
+		if WorldRules.ranch_pasture_intensity(cp.x, cp.y) < 0.75:
+			cattle_valid = false
+		if cp.distance_to(gate) < 12.0 or cp.distance_to(WorldRules.M1_FUNNEL_XZ) < 12.0:
+			cattle_valid = false
+		if cp.distance_to(WorldRules.M1_VAL_INSPECT_XZ) < 8.0 or cp.distance_to(WorldRules.M1_WATER_TROUGH_XZ) < 2.1:
+			cattle_valid = false
+		for j in range(i + 1, cattle.size()):
+			var other := cattle[j]["pos"] as Vector2
+			if cp.distance_to(other) < 2.8:
+				cattle_valid = false
+	_check(cattle_valid, "ranch cattle have distinct coats, stay inside open pen, and clear props and each other")
+
 
 func _test_canyon_and_cave_structures() -> void:
 	var m4_list := WorldRules.get_m4_canyon_structures(WorldRules.ZONE_CANYON_XZ, true)

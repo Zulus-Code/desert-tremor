@@ -1108,7 +1108,27 @@ static func get_ranch_corral_segments(gate_xz: Vector2) -> Array[Dictionary]:
 		segs.append({"pos": gate_xz + Vector2(-28.2 + float(i) * 4.0, -56.0), "yaw": 0.0, "broken": i >= 7})
 	segs.append({"pos": gate_xz + Vector2(31.0, -54.0), "yaw": 0.0, "broken": true})
 	segs.append({"pos": gate_xz + Vector2(35.0, -54.0), "yaw": 0.0, "broken": false})
+	# Open cattle pen beside Farmer Val's house (x in [-26..-10], z in [-43..-27], open SE onto WaterTrough)
+	for i in 4:
+		segs.append({"pos": gate_xz + Vector2(-26.0, -29.0 - float(i) * 4.0), "yaw": PI * 0.5, "broken": false})
+	for i in 4:
+		segs.append({"pos": gate_xz + Vector2(-24.0 + float(i) * 4.0, -43.0), "yaw": 0.0, "broken": false})
+	for i in 2:
+		segs.append({"pos": gate_xz + Vector2(-10.0, -41.0 + float(i) * 4.0), "yaw": PI * 0.5, "broken": false})
+	for i in 3:
+		segs.append({"pos": gate_xz + Vector2(-24.0 + float(i) * 4.0, -27.0), "yaw": 0.0, "broken": false})
 	return segs
+
+
+## Returns static ranch cattle placements inside the open cattle pen in distinct breeds and poses.
+static func get_ranch_cattle_layout(gate_xz: Vector2) -> Array[Dictionary]:
+	return [
+		{"mesh": "Cow_Drink_Hereford", "pos": gate_xz + Vector2(-11.7, -27.9), "yaw": 1.11, "scale": Vector3.ONE, "radius": 1.05},
+		{"mesh": "Cow_Alert_Black", "pos": gate_xz + Vector2(-15.5, -29.6), "yaw": 0.72, "scale": Vector3.ONE, "radius": 1.05},
+		{"mesh": "Cow_Graze_Holstein", "pos": gate_xz + Vector2(-19.8, -35.4), "yaw": 0.96, "scale": Vector3.ONE, "radius": 1.05},
+		{"mesh": "Cow_Rest_Jersey", "pos": gate_xz + Vector2(-14.6, -37.2), "yaw": 0.52, "scale": Vector3.ONE, "radius": 1.10},
+		{"mesh": "Cow_Walk_Dun", "pos": gate_xz + Vector2(-21.6, -39.8), "yaw": 1.42, "scale": Vector3.ONE, "radius": 1.05},
+	]
 
 
 ## Returns M1 ranch livestock infrastructure props (hay shed, water tank, troughs, hay bales) and collider descriptors.

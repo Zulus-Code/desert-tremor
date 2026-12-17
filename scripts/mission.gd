@@ -4635,6 +4635,16 @@ func _build_ranch_gate_at(parent_root: Node3D, gate_xz: Vector2, zone_id: int) -
 				_track.register_mission_circle(pp.x, pp.y, float(prop["r"]), zone_id)
 			_track.register_mission_obstacle(Vector3(pp.x, py + obs_h, pp.y), obs_r, zone_id)
 
+		for cow: Dictionary in WorldRules.get_ranch_cattle_layout(gate_xz):
+			var cp := cow["pos"] as Vector2
+			var cyaw := float(cow["yaw"])
+			var cow_r := float(cow["radius"])
+			var cy := _sample_footprint_min(cp.x, cp.y, 0.85) - 0.03
+			_make_prop_node(String(cow["mesh"]), "cattle", Vector3(cp.x, cy, cp.y), cyaw, cow["scale"] as Vector3, parent_root, true)
+			if _track != null:
+				_track.register_mission_circle(cp.x, cp.y, cow_r, zone_id)
+				_track.register_mission_obstacle(Vector3(cp.x, cy + 0.75, cp.y), cow_r, zone_id)
+
 
 func _build_field_funnel_at(parent_root: Node3D, funnel_xz: Vector2, zone_id: int) -> void:
 	var fx := funnel_xz.x
@@ -4745,15 +4755,18 @@ func _make_prop_node(
 			mi.mesh = _track.get_landmark_mesh(mesh_name)
 		elif pack == "lore":
 			mi.mesh = _track.get_lore_mesh(mesh_name)
+		elif pack == "cattle":
+			mi.mesh = _track.get_cattle_mesh(mesh_name)
 		elif pack in ["canyon", "mine", "quarry"]:
 			mi.mesh = _track.get_world_pack_mesh(pack, mesh_name)
 		else:
 			mi.mesh = _track.get_prop_mesh(mesh_name)
-		if mi.mesh != null and mi.mesh.get_surface_count() > 1:
-			mi.set_surface_override_material(0, _track.get_vcol_material())
-			_apply_prop_glow_surface(mi, mesh_name)
-		else:
-			mi.material_override = _track.get_vcol_material()
+		if pack != "cattle":
+			if mi.mesh != null and mi.mesh.get_surface_count() > 1:
+				mi.set_surface_override_material(0, _track.get_vcol_material())
+				_apply_prop_glow_surface(mi, mesh_name)
+			else:
+				mi.material_override = _track.get_vcol_material()
 	mi.position = pos
 	mi.rotation.y = yaw
 	mi.scale = sc
