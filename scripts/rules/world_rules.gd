@@ -1264,3 +1264,216 @@ static func get_m2_cave_surrounds() -> Dictionary:
 			{"mesh": "CanyonScreeBed", "local_pos": Vector3(0.4, 0.0, 29.0), "yaw": 0.08, "scale": Vector3(1.15, 1.0, 1.15)},
 		],
 	}
+
+
+## Minimum 2D XZ distance in meters from any road centerline in get_road_network().
+static func road_distance_xz(x: float, z: float, include_sand_shortcut: bool = true) -> float:
+	var p := Vector2(x, z)
+	var best := INF
+	for road: Dictionary in get_road_network():
+		if not include_sand_shortcut and String(road.get("kind", "")) == ROAD_KIND_SAND_SHORTCUT:
+			continue
+		var pts := road["points"] as Array
+		var typed_pts: Array[Vector2] = []
+		for pt_v in pts:
+			typed_pts.append(pt_v as Vector2)
+		best = minf(best, _min_polyline_dist(p, typed_pts))
+		if bool(road.get("closed", false)) and typed_pts.size() >= 2:
+			best = minf(best, _point_segment_dist(p, typed_pts[typed_pts.size() - 1], typed_pts[0]))
+	return best
+
+
+static func _billboard_yaw(pos_xz: Vector2, look_at_xz: Vector2) -> float:
+	var delta := look_at_xz - pos_xz
+	if delta.length_squared() < 1e-6:
+		return 0.0
+	return atan2(delta.x, delta.y)
+
+
+## Deterministic roadside billboards along valley_ring and spurs, facing approaching traffic clear of signs and town.
+static func get_roadside_billboards() -> Array[Dictionary]:
+	return [
+		{
+			"mesh": "BillboardEarlsShop",
+			"pos": Vector2(13.2, -138.0),
+			"yaw": _billboard_yaw(Vector2(13.2, -138.0), Vector2(0.0, -116.0)),
+			"hx": 1.95,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardPssSafety",
+			"pos": Vector2(-13.4, -335.0),
+			"yaw": _billboard_yaw(Vector2(-13.4, -335.0), Vector2(0.0, -313.0)),
+			"hx": 2.05,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardPssSafety",
+			"pos": Vector2(41.5, 194.0),
+			"yaw": _billboard_yaw(Vector2(41.5, 194.0), Vector2(24.0, 174.0)),
+			"hx": 2.05,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardEarlsShop",
+			"pos": Vector2(171.1, -40.4),
+			"yaw": _billboard_yaw(Vector2(171.1, -40.4), Vector2(145.4, -44.6)),
+			"hx": 1.95,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardGeoTecOld",
+			"pos": Vector2(752.1, -317.1),
+			"yaw": _billboard_yaw(Vector2(752.1, -317.1), Vector2(737.3, -295.5)),
+			"hx": 2.05,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardGeoTecOld",
+			"pos": Vector2(-490.3, -531.9),
+			"yaw": _billboard_yaw(Vector2(-490.3, -531.9), Vector2(-466.9, -520.5)),
+			"hx": 2.05,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardPssSafety",
+			"pos": Vector2(-255.1, 725.5),
+			"yaw": _billboard_yaw(Vector2(-255.1, 725.5), Vector2(-230.6, 716.6)),
+			"hx": 2.05,
+			"hz": 0.65,
+		},
+		{
+			"mesh": "BillboardEarlsShop",
+			"pos": Vector2(-882.8, 387.8),
+			"yaw": _billboard_yaw(Vector2(-882.8, 387.8), Vector2(-892.8, 412.0)),
+			"hx": 1.95,
+			"hz": 0.65,
+		},
+	]
+
+
+## Returns curated zonal props: dry washes, bones, wrecks, broken poles, and trail markers.
+static func get_zonal_desert_decor() -> Array[Dictionary]:
+	return [
+		{"mesh": "DesertDryWash", "pos": Vector2(145.0, -210.0), "yaw": 0.52, "scale": 1.15, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertDryWash", "pos": Vector2(-210.0, 145.0), "yaw": -0.78, "scale": 1.25, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertDryWash", "pos": Vector2(620.0, -145.0), "yaw": 1.10, "scale": 1.20, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertDryWash", "pos": Vector2(-640.0, 480.0), "yaw": -0.35, "scale": 1.30, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertDryWash", "pos": Vector2(490.0, 290.0), "yaw": 0.85, "scale": 1.10, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(-75.0, 585.0), "yaw": 0.45, "scale": 1.15, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(315.0, 795.0), "yaw": -1.20, "scale": 1.25, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(-165.0, -490.0), "yaw": 2.10, "scale": 1.10, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(660.0, -110.0), "yaw": -0.60, "scale": 1.20, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(-1060.0, 490.0), "yaw": 1.55, "scale": 1.15, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertSkullBones", "pos": Vector2(-540.0, -140.0), "yaw": -2.40, "scale": 1.10, "kind": "none", "r": 0.0, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertAbandonedWreck", "pos": Vector2(248.0, 712.0), "yaw": 0.72, "scale": 1.05, "kind": "obb", "r": 2.2, "hx": 1.05, "hz": 1.90},
+		{"mesh": "DesertAbandonedWreck", "pos": Vector2(685.0, -355.0), "yaw": -1.85, "scale": 1.00, "kind": "obb", "r": 2.1, "hx": 1.00, "hz": 1.85},
+		{"mesh": "DesertAbandonedWreck", "pos": Vector2(-685.0, 225.0), "yaw": 2.45, "scale": 1.08, "kind": "obb", "r": 2.2, "hx": 1.08, "hz": 1.95},
+		{"mesh": "DesertBrokenPole", "pos": Vector2(96.0, 560.0), "yaw": 0.60, "scale": 1.00, "kind": "circle", "r": 0.48, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertBrokenPole", "pos": Vector2(-495.0, -515.0), "yaw": -1.15, "scale": 1.00, "kind": "circle", "r": 0.48, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertBrokenPole", "pos": Vector2(-935.0, 295.0), "yaw": 2.15, "scale": 1.00, "kind": "circle", "r": 0.48, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertBrokenPole", "pos": Vector2(515.0, -235.0), "yaw": -0.45, "scale": 1.00, "kind": "circle", "r": 0.48, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(10.5, -104.0), "yaw": _billboard_yaw(Vector2(10.5, -104.0), Vector2(0.0, -82.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(28.5, 112.0), "yaw": _billboard_yaw(Vector2(28.5, 112.0), Vector2(10.0, 82.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(108.0, -44.0), "yaw": _billboard_yaw(Vector2(108.0, -44.0), Vector2(88.0, -18.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(-128.0, 42.0), "yaw": _billboard_yaw(Vector2(-128.0, 42.0), Vector2(-105.0, 24.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(-1155.0, -545.0), "yaw": _billboard_yaw(Vector2(-1155.0, -545.0), Vector2(-1175.0, -560.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(80.0, 420.0), "yaw": _billboard_yaw(Vector2(80.0, 420.0), Vector2(60.0, 420.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(882.0, -342.0), "yaw": _billboard_yaw(Vector2(882.0, -342.0), Vector2(895.0, -365.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+		{"mesh": "DesertRoadMarker", "pos": Vector2(-770.0, 620.0), "yaw": _billboard_yaw(Vector2(-770.0, 620.0), Vector2(-750.0, 646.0)), "scale": 1.0, "kind": "circle", "r": 0.36, "hx": 0.0, "hz": 0.0},
+	]
+
+
+## Enforces strict biome exclusion for cacti: salt flats, roads, town, ranch, rocky cliffs, and tunnel.
+static func is_cactus_excluded(x: float, z: float, clear_spots: Array[Dictionary] = []) -> bool:
+	var p := Vector2(x, z)
+	if is_in_quiet_tunnel(x, z) or p.length() < 92.0:
+		return true
+	if p.distance_to(ZONE_SALT_FLATS_XZ) < 285.0 or salt_flats_intensity(x, z) >= 0.02:
+		return true
+	if p.distance_to(ZONE_RANCH_XZ) < 88.0 or ranch_pasture_intensity(x, z) >= 0.05:
+		return true
+	if road_distance_xz(x, z, true) < 9.2 or terrain_zone_rockiness(x, z) >= 0.55:
+		return true
+	if absf(x) > WORLD_HALF_EXTENT - 75.0 or absf(z) > WORLD_HALF_EXTENT - 75.0:
+		return true
+	for spot: Dictionary in clear_spots:
+		var sp := spot["pos"] as Vector2
+		if p.distance_to(sp) < float(spot["radius"]) + 2.5:
+			return true
+	return false
+
+
+## Deterministic cactus cluster seeds around Perfection outskirts and desert roadside corridors.
+static func get_cactus_cluster_seeds() -> Array[Dictionary]:
+	return [
+		{"pos": Vector2(84.0, -125.0), "radius": 18.0, "count": 6, "tall_bias": 0.55},
+		{"pos": Vector2(135.0, -195.0), "radius": 20.0, "count": 6, "tall_bias": 0.50},
+		{"pos": Vector2(135.0, 65.0), "radius": 18.0, "count": 5, "tall_bias": 0.48},
+		{"pos": Vector2(165.0, 165.0), "radius": 22.0, "count": 6, "tall_bias": 0.52},
+		{"pos": Vector2(-88.0, 118.0), "radius": 18.0, "count": 5, "tall_bias": 0.52},
+		{"pos": Vector2(-155.0, 155.0), "radius": 22.0, "count": 6, "tall_bias": 0.50},
+		{"pos": Vector2(-145.0, -35.0), "radius": 18.0, "count": 6, "tall_bias": 0.55},
+		{"pos": Vector2(-68.0, -175.0), "radius": 18.0, "count": 5, "tall_bias": 0.50},
+		{"pos": Vector2(32.0, -260.0), "radius": 15.0, "count": 5, "tall_bias": 0.60},
+		{"pos": Vector2(-28.0, -375.0), "radius": 14.0, "count": 4, "tall_bias": 0.55},
+		{"pos": Vector2(92.0, 290.0), "radius": 16.0, "count": 5, "tall_bias": 0.58},
+		{"pos": Vector2(-42.0, 215.0), "radius": 16.0, "count": 5, "tall_bias": 0.54},
+		{"pos": Vector2(285.0, -82.0), "radius": 16.0, "count": 5, "tall_bias": 0.56},
+		{"pos": Vector2(540.0, -245.0), "radius": 16.0, "count": 5, "tall_bias": 0.58},
+		{"pos": Vector2(-215.0, -195.0), "radius": 16.0, "count": 5, "tall_bias": 0.52},
+		{"pos": Vector2(-520.0, -445.0), "radius": 16.0, "count": 5, "tall_bias": 0.55},
+		{"pos": Vector2(-560.0, 595.0), "radius": 16.0, "count": 5, "tall_bias": 0.52},
+		{"pos": Vector2(-845.0, 290.0), "radius": 16.0, "count": 5, "tall_bias": 0.55},
+	]
+
+
+## Normalized [0..1] ambient layer gains driven by biome position, driving speed, surface, and time of day.
+static func compute_desert_ambience(
+	pos_xz: Vector2,
+	speed_mps: float,
+	on_track: bool,
+	on_rock: bool,
+	in_tunnel: bool,
+	night_factor: float = 0.0
+) -> Dictionary:
+	var speed_abs := absf(speed_mps)
+	var speed_t := clampf(speed_abs / 30.0, 0.0, 1.0)
+	var nf := clampf(night_factor, 0.0, 1.0)
+
+	var hub_prox := 1.0 - smoothstep(28.0, 118.0, pos_xz.distance_to(ZONE_TOWN_XZ))
+	var ranch_prox := 1.0 - smoothstep(26.0, 96.0, pos_xz.distance_to(ZONE_RANCH_XZ))
+	var mine_prox := 1.0 - smoothstep(22.0, 82.0, pos_xz.distance_to(ZONE_MINE_XZ))
+	var salt_w := salt_flats_intensity(pos_xz.x, pos_xz.y)
+	var rock_w := terrain_zone_rockiness(pos_xz.x, pos_xz.y)
+
+	var wind_gain := (0.24 + 0.18 * salt_w + 0.10 * rock_w + 0.36 * speed_t) * (1.0 - 0.22 * hub_prox)
+	if in_tunnel:
+		wind_gain *= 0.45
+
+	var move_t := smoothstep(1.0, 28.0, speed_abs)
+	var surface_mult := 1.0
+	if in_tunnel:
+		surface_mult = 0.38
+	elif on_rock:
+		surface_mult = 0.84
+	elif salt_w >= 0.45:
+		surface_mult = 0.60
+	elif on_track:
+		surface_mult = 0.68
+	var sand_gain := move_t * surface_mult
+
+	var cicada_gain := 0.0
+	if not in_tunnel:
+		var quiet_t := 1.0 - 0.72 * smoothstep(8.0, 26.0, speed_abs)
+		var scrub_w := clampf((1.0 - 0.90 * salt_w) * (1.0 - 0.35 * rock_w) + 0.20 * ranch_prox, 0.0, 1.0)
+		var tod_mult := lerpf(1.0, 0.58, nf)
+		cicada_gain = 0.42 * quiet_t * scrub_w * tod_mult
+
+	var hub_gain := clampf(maxf(hub_prox * 0.70, maxf(ranch_prox * 0.48, mine_prox * 0.44)), 0.0, 0.70)
+	return {
+		"wind_gain": clampf(wind_gain, 0.0, 1.0),
+		"sand_gain": clampf(sand_gain, 0.0, 1.0),
+		"cicada_gain": clampf(cicada_gain, 0.0, 1.0),
+		"hub_gain": hub_gain,
+	}

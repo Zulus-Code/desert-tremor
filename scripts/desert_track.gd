@@ -20,6 +20,7 @@ const QUARRY_NEST_PATH := "res://assets/models/quarry_nest.glb"
 const RANCH_CATTLE_PATH := "res://assets/models/ranch_cattle.glb"
 const TOWN_PROPS_PATH := "res://assets/models/town_props.glb"
 const DESERT_CACTUS_PATH := "res://assets/models/desert_cactus.glb"
+const DESERT_DECOR_PATH := "res://assets/models/desert_decor.glb"
 
 var _pts: PackedVector3Array = PackedVector3Array()
 var _cum_lengths: PackedFloat32Array = PackedFloat32Array()
@@ -47,6 +48,7 @@ var _quarry_meshes: Dictionary = {}
 var _cattle_meshes: Dictionary = {}
 var _town_meshes: Dictionary = {}
 var _cactus_meshes: Dictionary = {}
+var _decor_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
 var _town_glow_mat: ShaderMaterial
@@ -71,6 +73,7 @@ func build() -> void:
 	_build_quiet_tunnel()
 	_build_roadside_poles()
 	_build_desert_props()
+	_build_billboards_and_zonal_decor()
 	_build_horizon_mesas()
 	_build_lore_landmarks()
 	_build_town()
@@ -104,6 +107,8 @@ func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
 		return _town_meshes.get(mesh_name, null) as Mesh
 	if pack == "cactus":
 		return _cactus_meshes.get(mesh_name, null) as Mesh
+	if pack == "decor":
+		return _decor_meshes.get(mesh_name, null) as Mesh
 	return null
 
 
@@ -855,6 +860,7 @@ func _load_mesh_packs() -> void:
 	_cattle_meshes = _extract_glb_meshes(RANCH_CATTLE_PATH)
 	_town_meshes = _extract_glb_meshes(TOWN_PROPS_PATH)
 	_cactus_meshes = _extract_glb_meshes(DESERT_CACTUS_PATH)
+	_decor_meshes = _extract_glb_meshes(DESERT_DECOR_PATH)
 
 
 func _extract_glb_meshes(path: String) -> Dictionary:
@@ -1007,6 +1013,7 @@ func _build_roadside_poles() -> void:
 
 	var pole_xforms: Array[Transform3D] = []
 	var clear_spots := WorldRules.get_zone_clear_spots()
+	var avoid_pts := _billboard_and_sign_spots()
 	var accum_dist := 0.0
 	var next_mark := 26.0
 	var step_dist := 85.0
@@ -1021,9 +1028,10 @@ func _build_roadside_poles() -> void:
 		var dir := (b - a).normalized()
 		var right := Vector3(-dir.z, 0.0, dir.x).normalized()
 		var p := a + right * (TRACK_HALF_WIDTH + 3.8)
+		var p2 := Vector2(p.x, p.z)
 		if absf(p.x) < 16.0 and p.z > -32.0 and p.z < 24.0:
 			continue
-		if _near_any(Vector2(p.x, p.z), clear_spots, 6.0) or WorldRules.is_in_quiet_tunnel(p.x, p.z):
+		if _near_any(p2, clear_spots, 6.0) or _near_any(p2, avoid_pts, 4.0) or WorldRules.is_in_quiet_tunnel(p.x, p.z):
 			continue
 		p.y = sample_footprint_min_y(p.x, p.z, 0.35) - 0.05
 		var lean := Basis.from_euler(Vector3(_rng.randf_range(-0.04, 0.04), atan2(dir.x, dir.z), _rng.randf_range(-0.05, 0.05)))
@@ -1031,7 +1039,7 @@ func _build_roadside_poles() -> void:
 		_obstacles.append({"center": p + Vector3(0.0, 1.5, 0.0), "radius": 0.35})
 		_driving_colliders.append(CollisionRules.make_circle(p.x, p.z, 0.38))
 
-	_add_multimesh("DesertPowerPoles", pole_mesh, _vcol_mat, pole_xforms, true)
+	_add_multimesh("DesertPowerPoles", pole_mesh, _vcol_mat, pole_xforms, true, 540.0)
 
 
 func _build_desert_props() -> void:
@@ -1041,34 +1049,45 @@ func _build_desert_props() -> void:
 	var shrub := get_prop_mesh("DesertShrub")
 
 	var clear_spots := WorldRules.get_zone_clear_spots()
+	var cactus_avoid := _billboard_and_sign_spots()
+	for d: Dictionary in WorldRules.get_zonal_desert_decor():
+		cactus_avoid.append({"pos": d["pos"] as Vector2, "radius": 6.5})
+	var prop_clear := clear_spots.duplicate()
+	prop_clear.append_array(cactus_avoid)
 
-	var rock_a_xf := _scatter_desert(320, 9.5, 0.65, 1.75, clear_spots, 0.0, 1.15, true, false, 1840.0)
-	rock_a_xf.append_array(_scatter_desert(40, 8.8, 0.65, 1.65, clear_spots, 0.0, 1.15, true, false, 180.0))
-	var rock_b_xf := _scatter_desert(220, 10.2, 0.70, 1.85, clear_spots, 0.0, 1.25, true, true, 1840.0)
-	rock_b_xf.append_array(_scatter_desert(28, 9.6, 0.70, 1.75, clear_spots, 0.0, 1.25, true, true, 180.0))
-	var joshua_xf := _scatter_desert(200, 9.2, 0.85, 1.40, clear_spots, 1.5, 0.36, false, false, 1840.0)
-	joshua_xf.append_array(_scatter_desert(26, 9.2, 0.85, 1.35, clear_spots, 1.5, 0.36, false, false, 180.0))
-	var shrub_xf := _scatter_desert(520, 7.2, 0.75, 1.60, clear_spots, -3.5, 0.0, false, false, 1840.0)
-	shrub_xf.append_array(_scatter_desert(75, 7.2, 0.75, 1.55, clear_spots, -3.5, 0.0, false, false, 180.0))
+	var rock_a_xf := _scatter_desert(320, 9.5, 0.65, 1.75, prop_clear, 0.0, 1.15, true, false, 1840.0)
+	rock_a_xf.append_array(_scatter_desert(40, 8.8, 0.65, 1.65, prop_clear, 0.0, 1.15, true, false, 180.0))
+	var rock_b_xf := _scatter_desert(220, 10.2, 0.70, 1.85, prop_clear, 0.0, 1.25, true, true, 1840.0)
+	rock_b_xf.append_array(_scatter_desert(28, 9.6, 0.70, 1.75, prop_clear, 0.0, 1.25, true, true, 180.0))
+	_append_zonal_rock_accents(rock_a_xf, rock_b_xf, clear_spots)
+	var joshua_xf := _scatter_desert(200, 9.2, 0.85, 1.40, prop_clear, 1.5, 0.36, false, false, 1840.0)
+	joshua_xf.append_array(_scatter_desert(26, 9.2, 0.85, 1.35, prop_clear, 1.5, 0.36, false, false, 180.0))
+	var shrub_xf := _scatter_desert(520, 7.2, 0.75, 1.60, prop_clear, -3.5, 0.0, false, false, 1840.0)
+	shrub_xf.append_array(_scatter_desert(75, 7.2, 0.75, 1.55, prop_clear, -3.5, 0.0, false, false, 180.0))
 
 	var cactus_tall := get_world_pack_mesh("cactus", "CactusSaguaroTall")
 	var cactus_arm := get_world_pack_mesh("cactus", "CactusSaguaroArm")
 	var cactus_barrel := get_world_pack_mesh("cactus", "CactusBarrel")
 
 	if rock_a != null:
-		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true)
+		_add_multimesh("DesertRocksA", rock_a, _vcol_mat, rock_a_xf, true, 620.0)
 	if rock_b != null:
-		_add_multimesh("DesertRocksB", rock_b, _vcol_mat, rock_b_xf, true)
+		_add_multimesh("DesertRocksB", rock_b, _vcol_mat, rock_b_xf, true, 620.0)
 	if joshua != null:
-		_add_multimesh("DesertJoshuaTrees", joshua, _vcol_mat, joshua_xf, true)
+		_add_multimesh("DesertJoshuaTrees", joshua, _vcol_mat, joshua_xf, true, 560.0)
 	if shrub != null:
-		_add_multimesh("DesertShrubs", shrub, _vcol_mat, shrub_xf, false)
+		_add_multimesh("DesertShrubs", shrub, _vcol_mat, shrub_xf, false, 340.0)
+
+	var tall_xf := _scatter_cacti(55, 0.85, 1.25, false, true, cactus_avoid)
+	var arm_xf := _scatter_cacti(45, 0.90, 1.30, false, true, cactus_avoid)
+	var barrel_xf := _scatter_cacti(70, 0.75, 1.15, true, false, cactus_avoid)
+	_append_cactus_clusters(tall_xf, arm_xf, barrel_xf, clear_spots, cactus_avoid)
 	if cactus_tall != null:
-		_add_multimesh("DesertCactiSaguaroTall", cactus_tall, _vcol_mat, _scatter_cacti(55, 0.85, 1.25, false), true)
+		_add_multimesh("DesertCactiSaguaroTall", cactus_tall, _vcol_mat, tall_xf, true, 520.0)
 	if cactus_arm != null:
-		_add_multimesh("DesertCactiSaguaroArm", cactus_arm, _vcol_mat, _scatter_cacti(45, 0.90, 1.30, false), true)
+		_add_multimesh("DesertCactiSaguaroArm", cactus_arm, _vcol_mat, arm_xf, true, 520.0)
 	if cactus_barrel != null:
-		_add_multimesh("DesertCactiBarrel", cactus_barrel, _vcol_mat, _scatter_cacti(70, 0.75, 1.15, true), false)
+		_add_multimesh("DesertCactiBarrel", cactus_barrel, _vcol_mat, barrel_xf, false, 290.0)
 	_build_ranch_flora()
 
 
@@ -1098,10 +1117,10 @@ func _build_ranch_flora() -> void:
 	if tuft != null:
 		var tuft_xf := _scatter_ranch_flora(170, 42.0, 38.0, 0.80, 1.35, 0.35, false, keep_clear)
 		tuft_xf.append_array(_scatter_ranch_flora(210, 96.0, 76.0, 0.95, 1.65, 0.14, false, keep_clear))
-		_add_multimesh("RanchPastureTufts", tuft, _vcol_mat, tuft_xf, false)
+		_add_multimesh("RanchPastureTufts", tuft, _vcol_mat, tuft_xf, false, 260.0)
 	if sage != null:
 		var sage_xf := _scatter_ranch_flora(125, 114.0, 96.0, 0.78, 1.48, 0.05, true, keep_clear)
-		_add_multimesh("RanchSageBrush", sage, _vcol_mat, sage_xf, false)
+		_add_multimesh("RanchSageBrush", sage, _vcol_mat, sage_xf, false, 310.0)
 
 
 func _scatter_ranch_flora(
@@ -1243,41 +1262,230 @@ func _scatter_desert(
 	return out
 
 
-func _scatter_cacti(count: int, s_min: float, s_max: float, prefer_rock: bool) -> Array[Transform3D]:
+func _billboard_and_sign_spots() -> Array[Dictionary]:
+	var spots: Array[Dictionary] = [
+		{"pos": Vector2(7.2, -16.0), "radius": 8.0},
+		{"pos": Vector2(27.0, 22.0), "radius": 8.0},
+		{"pos": WorldRules.ZONE_RANCH_XZ + Vector2(12.0, 22.0), "radius": 8.0},
+	]
+	for bb: Dictionary in WorldRules.get_roadside_billboards():
+		spots.append({"pos": bb["pos"] as Vector2, "radius": 7.5})
+	return spots
+
+
+func _build_billboards_and_zonal_decor() -> void:
+	var bb_groups: Dictionary = {}
+	for bb: Dictionary in WorldRules.get_roadside_billboards():
+		var mname := String(bb["mesh"])
+		var p2 := bb["pos"] as Vector2
+		var byaw := float(bb["yaw"])
+		var y := sample_footprint_min_y(p2.x, p2.y, 1.4, 0.7) - 0.05
+		var xform := Transform3D(Basis(Vector3.UP, byaw), Vector3(p2.x, y, p2.y))
+		if not bb_groups.has(mname):
+			var init_arr: Array[Transform3D] = []
+			bb_groups[mname] = init_arr
+		(bb_groups[mname] as Array[Transform3D]).append(xform)
+		_driving_colliders.append(CollisionRules.make_obb(p2.x, p2.y, float(bb["hx"]), float(bb["hz"]), byaw))
+		_obstacles.append({"center": Vector3(p2.x, y + 2.4, p2.y), "radius": 2.0})
+
+	for mname: String in bb_groups:
+		var bb_mesh := get_world_pack_mesh("decor", mname)
+		if bb_mesh != null:
+			_add_multimesh("DesertBillboards_%s" % mname, bb_mesh, _vcol_mat, bb_groups[mname] as Array[Transform3D], true, 680.0)
+
+	var decor_groups: Dictionary = {}
+	for d: Dictionary in WorldRules.get_zonal_desert_decor():
+		var mname := String(d["mesh"])
+		var p2 := d["pos"] as Vector2
+		var dyaw := float(d["yaw"])
+		var sc := float(d["scale"])
+		var kind := String(d["kind"])
+		var is_dry_wash := (mname == "DesertDryWash")
+		var is_skulls := (mname == "DesertSkullBones")
+		var fp := 1.4 * sc if kind == "obb" else 0.55
+		var y := (sample_height(p2.x, p2.y) - 0.02) if is_dry_wash else ((sample_height(p2.x, p2.y) + 0.01) if is_skulls else (sample_footprint_min_y(p2.x, p2.y, fp) - 0.06))
+		var norm := sample_normal(p2.x, p2.y)
+		var align_w := 0.78 if mname == "DesertDryWash" else (0.55 if mname == "DesertSkullBones" else 0.22)
+		var up_dir := Vector3.UP.lerp(norm, align_w).normalized()
+		var fwd := Vector3(-sin(dyaw), 0.0, -cos(dyaw))
+		var right := up_dir.cross(fwd).normalized()
+		if right.length_squared() < 0.001:
+			right = Vector3.RIGHT
+		var aligned_fwd := right.cross(up_dir).normalized()
+		var b := Basis(right, up_dir, -aligned_fwd).scaled(Vector3.ONE * sc)
+		if not decor_groups.has(mname):
+			var init_d: Array[Transform3D] = []
+			decor_groups[mname] = init_d
+		(decor_groups[mname] as Array[Transform3D]).append(Transform3D(b, Vector3(p2.x, y, p2.y)))
+
+		if kind == "circle":
+			var cr := float(d["r"]) * sc
+			_driving_colliders.append(CollisionRules.make_circle(p2.x, p2.y, cr))
+			_obstacles.append({"center": Vector3(p2.x, y + 1.0, p2.y), "radius": maxf(cr, 0.45)})
+		elif kind == "obb":
+			var hx := float(d["hx"]) * sc
+			var hz := float(d["hz"]) * sc
+			_driving_colliders.append(CollisionRules.make_obb(p2.x, p2.y, hx, hz, dyaw))
+			_obstacles.append({"center": Vector3(p2.x, y + 1.1, p2.y), "radius": maxf(hx, hz)})
+
+	for mname: String in decor_groups:
+		var d_mesh := get_world_pack_mesh("decor", mname)
+		if d_mesh == null:
+			continue
+		var is_large := (mname == "DesertAbandonedWreck" or mname == "DesertBrokenPole")
+		var d_vis := 580.0 if is_large else 420.0
+		_add_multimesh("DesertDecor_%s" % mname, d_mesh, _vcol_mat, decor_groups[mname] as Array[Transform3D], is_large, d_vis)
+
+
+func _append_zonal_rock_accents(
+	rock_a_xf: Array[Transform3D],
+	rock_b_xf: Array[Transform3D],
+	clear_spots: Array[Dictionary]
+) -> void:
+	var centers: Array[Dictionary] = [
+		{"pos": WorldRules.ZONE_SALT_FLATS_XZ, "r_min": 210.0, "r_max": 360.0, "count": 46, "salt_rim": true},
+		{"pos": WorldRules.ZONE_CANYON_XZ, "r_min": 46.0, "r_max": 185.0, "count": 42, "salt_rim": false},
+		{"pos": WorldRules.ZONE_CANYON_EAST_XZ, "r_min": 44.0, "r_max": 165.0, "count": 36, "salt_rim": false},
+	]
+	for zone_cfg: Dictionary in centers:
+		var c2 := zone_cfg["pos"] as Vector2
+		var r_min := float(zone_cfg["r_min"])
+		var r_max := float(zone_cfg["r_max"])
+		var target := int(zone_cfg["count"])
+		var salt_rim := bool(zone_cfg["salt_rim"])
+		var placed := 0
+		var tries := 0
+		while placed < target and tries < target * 18:
+			tries += 1
+			var ang := _rng.randf_range(0.0, TAU)
+			var dist := _rng.randf_range(r_min, r_max)
+			var p2 := c2 + Vector2(cos(ang), sin(ang)) * dist
+			if track_distance(p2.x, p2.y) < 12.0 or WorldRules.road_distance_xz(p2.x, p2.y, true) < 11.0:
+				continue
+			if _near_any(p2, clear_spots, 2.0) or WorldRules.is_in_quiet_tunnel(p2.x, p2.y):
+				continue
+			if salt_rim:
+				var sw := WorldRules.salt_flats_intensity(p2.x, p2.y)
+				if sw < 0.05 or sw > 0.36:
+					continue
+			else:
+				if WorldRules.terrain_zone_rockiness(p2.x, p2.y) < 0.40:
+					continue
+			var norm := sample_normal(p2.x, p2.y)
+			if norm.y < 0.72:
+				continue
+			var s := _rng.randf_range(0.75, 1.85)
+			var xform := _prop_ground_transform(p2.x, p2.y, s, 0.52, 0.12)
+			if placed % 2 == 0:
+				rock_a_xf.append(xform)
+			else:
+				rock_b_xf.append(xform)
+			_obstacles.append({"center": xform.origin + Vector3(0.0, s * 0.45, 0.0), "radius": s * 0.72})
+			_driving_colliders.append(CollisionRules.make_circle(p2.x, p2.y, s * 1.15))
+			placed += 1
+
+
+func _prop_ground_transform(x: float, z: float, s: float, norm_blend: float, sink: float) -> Transform3D:
+	var y := sample_footprint_min_y(x, z, 0.55 * s)
+	var norm := sample_normal(x, z)
+	var up_dir := Vector3.UP.lerp(norm, norm_blend).normalized()
+	var yaw := _rng.randf_range(0.0, TAU)
+	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var right := up_dir.cross(fwd).normalized()
+	if right.length_squared() < 0.001:
+		right = Vector3.RIGHT
+	var aligned_fwd := right.cross(up_dir).normalized()
+	var rot_basis := Basis(right, up_dir, -aligned_fwd)
+	rot_basis = rot_basis.scaled(Vector3(s, s * _rng.randf_range(0.90, 1.12), s))
+	return Transform3D(rot_basis, Vector3(x, y - sink, z))
+
+
+func _register_cactus_sample(
+	x: float,
+	z: float,
+	s: float,
+	is_saguaro: bool,
+	target_arr: Array[Transform3D]
+) -> void:
+	var xform := _prop_ground_transform(x, z, s, 0.18, 0.10)
+	target_arr.append(xform)
+	if is_saguaro:
+		_driving_colliders.append(CollisionRules.make_circle(x, z, maxf(0.44, 0.44 * s)))
+		_obstacles.append({"center": xform.origin + Vector3(0.0, 1.8 * s, 0.0), "radius": 0.54 * s})
+
+
+func _scatter_cacti(
+	count: int,
+	s_min: float,
+	s_max: float,
+	prefer_rock: bool,
+	is_saguaro: bool,
+	avoid_pts: Array[Dictionary]
+) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var clear_spots := WorldRules.get_zone_clear_spots()
 	var tries := 0
-	while out.size() < count and tries < count * 16:
+	while out.size() < count and tries < count * 18:
 		tries += 1
 		var x := _rng.randf_range(-1700.0, 1700.0)
 		var z := _rng.randf_range(-1700.0, 1700.0)
-		if track_distance(x, z) < 9.0:
+		if track_distance(x, z) < 9.5:
 			continue
-		if _near_any(Vector2(x, z), clear_spots, 0.0) or WorldRules.is_in_quiet_tunnel(x, z):
-			continue
-		if Vector2(x, z).distance_to(WorldRules.ZONE_SALT_FLATS_XZ) < 230.0:
+		if WorldRules.is_cactus_excluded(x, z, clear_spots) or _near_any(Vector2(x, z), avoid_pts, 0.0):
 			continue
 		var rock := WorldRules.terrain_zone_rockiness(x, z)
 		if prefer_rock and rock < 0.18 and _rng.randf() > 0.25:
-			continue
-		if not prefer_rock and rock > 0.55 and _rng.randf() > 0.30:
 			continue
 		var norm := sample_normal(x, z)
 		if norm.y < 0.84:
 			continue
 		var s := _rng.randf_range(s_min, s_max)
-		var y := sample_footprint_min_y(x, z, 0.5 * s)
-		var up_dir := Vector3.UP.lerp(norm, 0.18).normalized()
-		var yaw := _rng.randf_range(0.0, TAU)
-		var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
-		var right := up_dir.cross(fwd).normalized()
-		if right.length_squared() < 0.001:
-			right = Vector3.RIGHT
-		var aligned_fwd := right.cross(up_dir).normalized()
-		var basis := Basis(right, up_dir, -aligned_fwd)
-		basis = basis.scaled(Vector3(s, s * _rng.randf_range(0.90, 1.12), s))
-		out.append(Transform3D(basis, Vector3(x, y - 0.10, z)))
+		_register_cactus_sample(x, z, s, is_saguaro, out)
 	return out
+
+
+func _append_cactus_clusters(
+	tall_xf: Array[Transform3D],
+	arm_xf: Array[Transform3D],
+	barrel_xf: Array[Transform3D],
+	clear_spots: Array[Dictionary],
+	avoid_pts: Array[Dictionary]
+) -> void:
+	var placed_pts: Array[Vector2] = []
+	for seed_cfg: Dictionary in WorldRules.get_cactus_cluster_seeds():
+		var c2 := seed_cfg["pos"] as Vector2
+		var rad := float(seed_cfg["radius"])
+		var goal := int(seed_cfg["count"])
+		var tall_bias := float(seed_cfg["tall_bias"])
+		var spawned := 0
+		var tries := 0
+		while spawned < goal and tries < goal * 16:
+			tries += 1
+			var ang := _rng.randf_range(0.0, TAU)
+			var dist := _rng.randf_range(1.5, rad)
+			var p2 := c2 + Vector2(cos(ang), sin(ang)) * dist
+			if track_distance(p2.x, p2.y) < 10.0:
+				continue
+			if WorldRules.is_cactus_excluded(p2.x, p2.y, clear_spots) or _near_any(p2, avoid_pts, 0.0):
+				continue
+			if sample_normal(p2.x, p2.y).y < 0.84:
+				continue
+			var too_close := false
+			for prev: Vector2 in placed_pts:
+				if p2.distance_to(prev) < 3.2:
+					too_close = true
+					break
+			if too_close:
+				continue
+			placed_pts.append(p2)
+			var roll := _rng.randf()
+			if roll < tall_bias * 0.55:
+				_register_cactus_sample(p2.x, p2.y, _rng.randf_range(0.92, 1.32), true, tall_xf)
+			elif roll < tall_bias:
+				_register_cactus_sample(p2.x, p2.y, _rng.randf_range(0.95, 1.36), true, arm_xf)
+			else:
+				_register_cactus_sample(p2.x, p2.y, _rng.randf_range(0.78, 1.18), false, barrel_xf)
+			spawned += 1
 
 
 func _near_any(p: Vector2, spots: Array[Dictionary], radius_pad: float) -> bool:
@@ -1703,7 +1911,51 @@ func _add_multimesh(
 	mesh: Mesh,
 	mat: Material,
 	xforms: Array[Transform3D],
-	cast_shadows: bool = false
+	cast_shadows: bool = false,
+	vis_end: float = 0.0
+) -> void:
+	if xforms.is_empty() or vis_end <= 0.0:
+		_spawn_multimesh_leaf(node_name, mesh, mat, xforms, Vector3.ZERO, cast_shadows, 0.0, self)
+		return
+
+	const CHUNK_M := 320.0
+	var buckets: Dictionary = {}
+	for xf in xforms:
+		var cell := Vector2i(floori(xf.origin.x / CHUNK_M), floori(xf.origin.z / CHUNK_M))
+		if not buckets.has(cell):
+			var empty_arr: Array[Transform3D] = []
+			buckets[cell] = empty_arr
+		(buckets[cell] as Array[Transform3D]).append(xf)
+
+	var group := Node3D.new()
+	group.name = node_name
+	add_child(group)
+	var eff_vis_end := vis_end + 180.0
+	for cell: Vector2i in buckets:
+		var chunk_xfs := buckets[cell] as Array[Transform3D]
+		var centroid := Vector3.ZERO
+		for xf in chunk_xfs:
+			centroid += xf.origin
+		centroid /= float(chunk_xfs.size())
+		var rel_xfs: Array[Transform3D] = []
+		rel_xfs.resize(chunk_xfs.size())
+		for i in chunk_xfs.size():
+			var xf := chunk_xfs[i]
+			xf.origin -= centroid
+			rel_xfs[i] = xf
+		var leaf_name := "%s_%d_%d" % [node_name, cell.x, cell.y]
+		_spawn_multimesh_leaf(leaf_name, mesh, mat, rel_xfs, centroid, cast_shadows, eff_vis_end, group)
+
+
+func _spawn_multimesh_leaf(
+	node_name: String,
+	mesh: Mesh,
+	mat: Material,
+	xforms: Array[Transform3D],
+	origin_pos: Vector3,
+	cast_shadows: bool,
+	vis_end: float,
+	parent_node: Node
 ) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -1715,12 +1967,16 @@ func _add_multimesh(
 	mmi.name = node_name
 	mmi.multimesh = mm
 	mmi.material_override = mat
+	mmi.position = origin_pos
+	if vis_end > 0.0:
+		mmi.visibility_range_end = vis_end
+		mmi.visibility_range_end_margin = vis_end * 0.12
 	mmi.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if cast_shadows
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
-	add_child(mmi)
+	parent_node.add_child(mmi)
 
 
 func _build_wheel_dust() -> void:

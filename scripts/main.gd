@@ -21,6 +21,7 @@ var mission: Mission
 var turret: Turret
 var net_session: NetSession
 var net_hunt: NetHunt
+var desert_ambience: DesertAmbience
 var input := InputController.new()
 var campaign := CampaignRules.new()
 var _active_mission_no := 1
@@ -63,6 +64,7 @@ func _ready() -> void:
 	_build_combat_and_mission()
 	_build_net()
 	_build_menu()
+	_build_audio()
 	_atmo_current = WorldRules.get_scene_profile(1, true)
 	_apply_atmosphere_dict(_atmo_current)
 	_reset_buggy()
@@ -324,6 +326,24 @@ func _build_menu() -> void:
 	game_menu.name = "GameMenu"
 	game_menu.action_triggered.connect(_on_menu_action)
 	add_child(game_menu)
+
+
+func _build_audio() -> void:
+	desert_ambience = DesertAmbience.new()
+	desert_ambience.name = "DesertAmbience"
+	add_child(desert_ambience)
+
+
+func _step_ambience(dt: float, on_track: bool, menu_open: bool) -> void:
+	if desert_ambience == null:
+		return
+	var p2 := Vector2(_pos.x, _pos.z)
+	var on_rock := WorldRules.is_buggy_on_rock(_pos.x, _pos.z) or BossRules.is_point_on_quarry_cover(_pos.x, _pos.z)
+	var in_tunnel := WorldRules.is_in_quiet_tunnel(_pos.x, _pos.z)
+	var pitch_deg := float(_atmo_current.get("sun_pitch_deg", -35.0))
+	var night_factor := clampf(smoothstep(-18.0, -4.0, pitch_deg), 0.0, 1.0)
+	var menu_att := 0.45 if menu_open else 1.0
+	desert_ambience.update_ambience(dt, p2, _speed, on_track, on_rock, in_tunnel, night_factor, menu_att)
 
 
 func _on_menu_action(action: Dictionary) -> void:
@@ -629,6 +649,7 @@ func _process(delta: float) -> void:
 	track.update_dust(dt, rig, _speed)
 
 	_step_atmosphere(dt, false)
+	_step_ambience(dt, on_track, false)
 
 	var boosting := _boost_active > 0.0
 	var buggy_fwd := -rig.global_transform.basis.z
@@ -982,6 +1003,7 @@ func _update_menu_backdrop(dt: float) -> void:
 		_cam_pitch_deg = 20.0
 		_cam_yaw_offset = wrapf(_cam_yaw_offset + dt * 0.14, -PI, PI)
 	_step_atmosphere(dt, idle_menu)
+	_step_ambience(dt, true, true)
 	_sync_rig_transform(dt)
 	_update_camera(dt)
 	if track != null:

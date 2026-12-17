@@ -21,6 +21,7 @@ func _init() -> void:
 	_test_perfection_town_layout()
 	_test_perfection_town_life()
 	_test_canyon_and_cave_structures()
+	_test_billboards_decor_cacti_and_ambience()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
 	quit(1 if _fails > 0 else 0)
@@ -949,3 +950,91 @@ func _test_perfection_town_layout() -> void:
 			if corner.length() > 84.0 or absf(WorldRules.terrain_height_at(corner.x, corner.y)) > 0.05:
 				pads_flat = false
 	_check(pads_flat, "town utility pads sit flush on the leveled hub basin")
+
+
+func _test_billboards_decor_cacti_and_ambience() -> void:
+	var clear_spots := WorldRules.get_zone_clear_spots()
+	var signs: Array[Vector2] = [
+		Vector2(7.2, -16.0),
+		Vector2(27.0, 22.0),
+		WorldRules.ZONE_RANCH_XZ + Vector2(12.0, 22.0),
+	]
+	var billboards := WorldRules.get_roadside_billboards()
+	_check(billboards.size() >= 6, "desert highway places at least 6 roadside billboards")
+
+	var seen_bb := {}
+	var bb_positions: Array[Vector2] = []
+	for i in billboards.size():
+		var bb: Dictionary = billboards[i]
+		var mesh_name := String(bb["mesh"])
+		var bp := bb["pos"] as Vector2
+		var byaw := float(bb["yaw"])
+		seen_bb[mesh_name] = true
+		bb_positions.append(bp)
+
+		var rd := WorldRules.road_distance_xz(bp.x, bp.y, true)
+		_check(rd >= 10.0 and rd <= 22.0, "%s #%d sits safely beside a highway (%0.1f m)" % [mesh_name, i, rd])
+		_check(bp.length() >= 95.0, "%s #%d stays outside Perfection town plaza" % [mesh_name, i])
+		_check(bp.distance_to(WorldRules.ZONE_RANCH_XZ) >= 95.0, "%s #%d stays outside Ranch corral" % [mesh_name, i])
+		_check(not WorldRules.is_in_quiet_tunnel(bp.x, bp.y), "%s #%d stays outside mine tunnel" % [mesh_name, i])
+		_check(WorldRules.salt_flats_intensity(bp.x, bp.y) < 0.05, "%s #%d stays off interior salt flats" % [mesh_name, i])
+		for sp: Dictionary in clear_spots:
+			_check(bp.distance_to(sp["pos"] as Vector2) >= float(sp["radius"]), "%s #%d clears zone clear spots" % [mesh_name, i])
+		for sg: Vector2 in signs:
+			_check(bp.distance_to(sg) >= 12.0, "%s #%d clears PssRoadSign" % [mesh_name, i])
+		for j in i:
+			_check(bp.distance_to(bb_positions[j]) >= 60.0, "billboards #%d and #%d stay spaced apart" % [j, i])
+
+		# Local +Z front points toward the road rather than facing away into empty desert.
+		var fwd := Vector2(sin(byaw), cos(byaw))
+		var rd_ahead := WorldRules.road_distance_xz(bp.x + fwd.x * 4.0, bp.y + fwd.y * 4.0, true)
+		_check(rd_ahead < rd - 1.5, "%s #%d front face turns toward the road" % [mesh_name, i])
+
+	_check(seen_bb.has("BillboardPssSafety") and seen_bb.has("BillboardEarlsShop") and seen_bb.has("BillboardGeoTecOld"), "all three roadside billboard models are represented")
+
+	var decor := WorldRules.get_zonal_desert_decor()
+	var seen_decor := {}
+	for i in decor.size():
+		var d: Dictionary = decor[i]
+		var mname := String(d["mesh"])
+		var dp := d["pos"] as Vector2
+		var kind := String(d["kind"])
+		seen_decor[mname] = true
+		var min_rd := 7.8 if kind == "circle" else (11.0 if kind == "obb" else 12.0)
+		var drd := WorldRules.road_distance_xz(dp.x, dp.y, true)
+		_check(drd >= min_rd, "zonal decor %s #%d clears road beds (%0.1f m)" % [mname, i, drd])
+		for sp: Dictionary in clear_spots:
+			_check(dp.distance_to(sp["pos"] as Vector2) >= float(sp["radius"]), "zonal decor %s #%d clears zone spots" % [mname, i])
+		for sg: Vector2 in signs:
+			_check(dp.distance_to(sg) >= 8.0, "zonal decor %s #%d clears PssRoadSign" % [mname, i])
+		for bp in bb_positions:
+			_check(dp.distance_to(bp) >= 10.0, "zonal decor %s #%d clears billboards" % [mname, i])
+
+	for req_mesh: String in ["DesertDryWash", "DesertSkullBones", "DesertAbandonedWreck", "DesertBrokenPole", "DesertRoadMarker"]:
+		_check(seen_decor.has(req_mesh), "zonal decor includes %s" % req_mesh)
+
+	_check(WorldRules.is_cactus_excluded(WorldRules.ZONE_SALT_FLATS_XZ.x, WorldRules.ZONE_SALT_FLATS_XZ.y, clear_spots), "salt flats excludes cacti")
+	_check(WorldRules.is_cactus_excluded(120.0, 700.0, clear_spots), "outer salt pan excludes cacti")
+	_check(WorldRules.is_cactus_excluded(0.0, -250.0, clear_spots), "north highway road excludes cacti")
+	_check(WorldRules.is_cactus_excluded(WorldRules.ZONE_TOWN_XZ.x, WorldRules.ZONE_TOWN_XZ.y, clear_spots), "Perfection town excludes cacti")
+	_check(WorldRules.is_cactus_excluded(WorldRules.ZONE_RANCH_XZ.x, WorldRules.ZONE_RANCH_XZ.y, clear_spots), "Val's ranch excludes cacti")
+	var tun_mid := WorldRules.MINE_TUNNEL_A_XZ.lerp(WorldRules.MINE_TUNNEL_B_XZ, 0.5)
+	_check(WorldRules.is_cactus_excluded(tun_mid.x, tun_mid.y, clear_spots), "mine tunnel excludes cacti")
+
+	var seeds := WorldRules.get_cactus_cluster_seeds()
+	_check(seeds.size() >= 12, "provides desert outskirts and roadside cactus clusters")
+	for seed_d: Dictionary in seeds:
+		var sp_c := seed_d["pos"] as Vector2
+		_check(not WorldRules.is_cactus_excluded(sp_c.x, sp_c.y, clear_spots), "cactus cluster seed (%0.0f,%0.0f) lies in valid arid zone" % [sp_c.x, sp_c.y])
+
+	var idle_town := WorldRules.compute_desert_ambience(WorldRules.ZONE_TOWN_XZ, 0.0, true, false, false, 0.0)
+	var fast_sand := WorldRules.compute_desert_ambience(Vector2(500.0, 300.0), 26.0, false, false, false, 0.0)
+	var quiet_sand := WorldRules.compute_desert_ambience(Vector2(500.0, 300.0), 0.0, false, false, false, 0.0)
+	var in_salt := WorldRules.compute_desert_ambience(WorldRules.ZONE_SALT_FLATS_XZ, 0.0, false, false, false, 0.0)
+	var in_tun := WorldRules.compute_desert_ambience(tun_mid, 12.0, true, true, true, 0.0)
+	_check(float(idle_town["hub_gain"]) >= 0.50 and float(fast_sand["hub_gain"]) < 0.01, "hub presence sounds only near settlements")
+	_check(float(quiet_sand["sand_gain"]) < 0.01 and float(fast_sand["sand_gain"]) >= 0.70, "sand hiss tracks driving speed")
+	_check(float(fast_sand["wind_gain"]) > float(quiet_sand["wind_gain"]), "wind rush rises with speed")
+	_check(float(quiet_sand["cicada_gain"]) > float(fast_sand["cicada_gain"]), "cicadas fade down at high speed")
+	_check(float(quiet_sand["cicada_gain"]) > float(in_salt["cicada_gain"]) * 2.5, "cicadas drop off on barren salt flats")
+	_check(float(in_tun["cicada_gain"]) == 0.0 and float(in_tun["wind_gain"]) < float(quiet_sand["wind_gain"]), "mine tunnel silences cicadas and dampens wind")
