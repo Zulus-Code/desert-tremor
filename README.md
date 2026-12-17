@@ -8,17 +8,21 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Assets](https://img.shields.io/badge/assets-CC%20BY%204.0-lightgrey)
 
-![Дрожь пустыни](docs/screenshots/01-driving.png)
+![Дрожь пустыни](docs/screenshots/00-hero.png)
 
 ## Скриншоты
 
-| Бой на турели | Озвученное радио |
+| Главное меню | Тактическая карта |
 |---|---|
-| ![Бой](docs/screenshots/03-combat.png) | ![Диалог](docs/screenshots/02-dialog.png) |
+| ![Главное меню](docs/screenshots/10-menu-title-1600x900.png) | ![Тактическая карта](docs/screenshots/39-tactical-map.png) |
 
-| Оборона станции |
-|---|
-| ![Сейсмостанция](docs/screenshots/04-station.png) |
+| Вождение и телеметрия | Бой на турели |
+|---|---|
+| ![Вождение и телеметрия](docs/screenshots/01-driving.png) | ![Бой на турели](docs/screenshots/03-combat.png) |
+
+| Озвученное радио | Оборона станции |
+|---|---|
+| ![Озвученное радио](docs/screenshots/02-dialog.png) | ![Оборона станции](docs/screenshots/04-station.png) |
 
 ## Об игре
 
