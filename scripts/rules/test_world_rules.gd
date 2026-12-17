@@ -19,6 +19,7 @@ func _init() -> void:
 	_test_zonal_terrain_and_biomes()
 	_test_living_ranch_layout()
 	_test_perfection_town_layout()
+	_test_perfection_town_life()
 	_test_canyon_and_cave_structures()
 	if _fails == 0:
 		print("ALL WORLD RULE TESTS PASSED")
@@ -518,6 +519,194 @@ func _town_point_on_sidewalk(p: Vector2, street: Dictionary) -> bool:
 	var half := float(street["width"]) * 0.5
 	var sw := float(street["sidewalk"])
 	return along >= 0.0 and along <= total and lateral >= half + 0.1 and lateral <= half + sw - 0.05
+
+
+func _town_life_shape(entry: Dictionary) -> Dictionary:
+	var kind := String(entry.get("kind", "circle"))
+	return {
+		"pos": entry["pos"] as Vector2,
+		"yaw": float(entry.get("yaw", 0.0)),
+		"kind": kind,
+		"r": float(entry.get("r", entry.get("collider_r", 0.0))),
+		"hx": float(entry.get("hx", 0.0)),
+		"hz": float(entry.get("hz", 0.0)),
+	}
+
+
+func _town_life_perimeter(shape: Dictionary) -> PackedVector2Array:
+	var pos := shape["pos"] as Vector2
+	if String(shape["kind"]) == "circle":
+		return _town_circle_perimeter(pos, float(shape["r"]), 16)
+	return _town_obb_perimeter(pos, float(shape["yaw"]), float(shape["hx"]), float(shape["hz"]), 0.35)
+
+
+func _town_life_overlap(a: Dictionary, b: Dictionary, margin: float = 0.0) -> bool:
+	var ak := String(a["kind"])
+	var bk := String(b["kind"])
+	var ap := a["pos"] as Vector2
+	var bp := b["pos"] as Vector2
+	if ak == "circle" and bk == "circle":
+		return ap.distance_to(bp) < float(a["r"]) + float(b["r"]) + margin
+	if ak == "circle":
+		var gap := _town_circle_obb_gap(ap, float(a["r"]), bp, float(b["yaw"]), float(b["hx"]), float(b["hz"]))
+		return gap < margin
+	if bk == "circle":
+		var gap := _town_circle_obb_gap(bp, float(b["r"]), ap, float(a["yaw"]), float(a["hx"]), float(a["hz"]))
+		return gap < margin
+	return _town_obb_overlap(
+		ap,
+		float(a["yaw"]),
+		float(a["hx"]) + margin * 0.5,
+		float(a["hz"]) + margin * 0.5,
+		bp,
+		float(b["yaw"]),
+		float(b["hx"]) + margin * 0.5,
+		float(b["hz"]) + margin * 0.5
+	)
+
+
+func _test_perfection_town_life() -> void:
+	var npcs := WorldRules.get_town_npcs()
+	var decor := WorldRules.get_town_decor()
+	var night_lights := WorldRules.get_town_night_lights()
+	_check(npcs.size() >= 4, "Perfection town places Earl, Rhonda, and townsfolk NPCs")
+	_check(decor.size() >= 30, "Perfection town has dense street decor")
+	_check(night_lights.size() >= 6, "Perfection town defines local lights for the night layer")
+
+	var npc_names := {}
+	for npc: Dictionary in npcs:
+		npc_names[String(npc["mesh"])] = true
+		_check(float(npc["collider_r"]) >= 0.25, "town NPC %s has a solid collider radius" % String(npc["mesh"]))
+	for req_npc: String in ["TownEarl", "TownRhonda", "TownVillagerA", "TownVillagerB"]:
+		_check(npc_names.has(req_npc), "town NPC kit uses %s" % req_npc)
+
+	var decor_names := {}
+	for item: Dictionary in decor:
+		decor_names[String(item["mesh"])] = true
+		_check(String(item["kind"]) == "circle" or String(item["kind"]) == "obb", "town decor %s has a supported footprint" % String(item["mesh"]))
+	for req_decor: String in [
+		"TownBench",
+		"TownBin",
+		"TownCrate",
+		"TownBarrel",
+		"TownBollard",
+		"TownNoticeBoard",
+		"TownAFrameSign",
+		"TownPicketFence",
+		"TownFlagLine",
+	]:
+		_check(decor_names.has(req_decor), "town decor kit uses %s" % req_decor)
+
+	var buildings := WorldRules.get_town_buildings()
+	var streets := WorldRules.get_town_streets()
+	var lamps := WorldRules.get_town_lamps()
+	var arch := WorldRules.get_town_entrance_arch()
+	var world_roads := _town_bake_world_roads()
+	var hq_yaw := atan2(-WorldRules.PSS_HQ_POS_XZ.x, 4.0 - WorldRules.PSS_HQ_POS_XZ.y)
+	var garage_pos := WorldRules.GARAGE_POS_XZ + Vector2(-0.9, 0.0)
+	var street_rects: Array[Rect2] = []
+	for street: Dictionary in streets:
+		street_rects.append(_town_street_rect(street))
+	var arch_pos := arch["pos"] as Vector2
+	var arch_yaw := float(arch["yaw"])
+	var arch_pillars: Array[Vector2] = [
+		_town_xform_xz(Vector2(-float(arch["pillar_x"]), 0.0), arch_pos, arch_yaw),
+		_town_xform_xz(Vector2(float(arch["pillar_x"]), 0.0), arch_pos, arch_yaw),
+	]
+
+	var all_entries: Array[Dictionary] = []
+	var shapes: Array[Dictionary] = []
+	for npc: Dictionary in npcs:
+		var shape := _town_life_shape(npc)
+		shapes.append(shape)
+		all_entries.append({"name": String(npc["mesh"]), "shape": shape})
+	for item: Dictionary in decor:
+		var shape := _town_life_shape(item)
+		shapes.append(shape)
+		all_entries.append({"name": String(item["mesh"]), "shape": shape})
+
+	var ground_safe := true
+	var road_safe := true
+	var road_note := ""
+	var street_safe := true
+	var street_note := ""
+	var building_safe := true
+	var hub_safe := true
+	for entry: Dictionary in all_entries:
+		var shape := entry["shape"] as Dictionary
+		var perim := _town_life_perimeter(shape)
+		for pt in perim:
+			if pt.length() > 84.0 or absf(WorldRules.terrain_height_at(pt.x, pt.y)) > 0.05:
+				ground_safe = false
+			for road_poly in world_roads:
+				var rd := _town_dist_to_polyline(pt, road_poly)
+				if rd < 6.0:
+					road_safe = false
+					if road_note.is_empty():
+						road_note = "%s %.2f @ %s" % [String(entry["name"]), rd, str(pt)]
+			for rect in street_rects:
+				if rect.has_point(pt):
+					street_safe = false
+					if street_note.is_empty():
+						street_note = "%s @ %s" % [String(entry["name"]), str(pt)]
+			if (
+				pt.distance_to(WorldRules.GARAGE_REPAIR_XZ) < WorldRules.GARAGE_REPAIR_RADIUS + 0.2
+				or pt.distance_to(WorldRules.EPILOGUE_REPORT_XZ) < WorldRules.EPILOGUE_REPORT_RADIUS + 0.2
+				or pt.distance_to(Vector2(0.0, 6.0)) < 2.5
+				or pt.distance_to(Vector2(7.2, -16.0)) < 0.42 + 0.2
+				or pt.distance_to(Vector2(27.0, 22.0)) < 0.42 + 0.2
+			):
+				hub_safe = false
+		for b: Dictionary in buildings:
+			var b_shape := _town_life_shape(b)
+			if _town_life_overlap(shape, b_shape, 0.12):
+				building_safe = false
+		if (
+			_town_life_overlap(shape, {"pos": garage_pos, "yaw": 0.0, "kind": "obb", "hx": 2.75, "hz": 4.8, "r": 0.0}, 0.12)
+			or _town_life_overlap(shape, {"pos": WorldRules.PSS_HQ_POS_XZ, "yaw": hq_yaw, "kind": "obb", "hx": 5.9, "hz": 4.2, "r": 0.0}, 0.12)
+		):
+			building_safe = false
+		for lamp: Dictionary in lamps:
+			var lp := lamp["pos"] as Vector2
+			var lr := float(lamp["collider_r"])
+			if _town_life_overlap(shape, {"pos": lp, "yaw": 0.0, "kind": "circle", "r": lr, "hx": 0.0, "hz": 0.0}, 0.12):
+				building_safe = false
+		for pillar in arch_pillars:
+			if _town_life_overlap(shape, {"pos": pillar, "yaw": 0.0, "kind": "circle", "r": float(arch["pillar_r"]), "hx": 0.0, "hz": 0.0}, 0.12):
+				building_safe = false
+	_check(ground_safe, "town NPCs and decor sit on the leveled hub basin")
+	_check(road_safe, "town NPCs and decor keep clear of the valley road network %s" % road_note)
+	_check(street_safe, "town NPCs and decor never block street carriageways %s" % street_note)
+	_check(building_safe, "town NPCs and decor keep clear of buildings, lamps, arch, garage, HQ, spawn, and signs")
+	_check(hub_safe, "town NPCs and decor keep clear of repair pad, epilogue report, spawn, and road signs")
+
+	var pair_safe := true
+	var pair_note := ""
+	for i in all_entries.size():
+		var a := all_entries[i]["shape"] as Dictionary
+		for j in range(i + 1, all_entries.size()):
+			var b := all_entries[j]["shape"] as Dictionary
+			if _town_life_overlap(a, b, 0.12):
+				pair_safe = false
+				if pair_note.is_empty():
+					pair_note = "%s/%s" % [String(all_entries[i]["name"]), String(all_entries[j]["name"])]
+	_check(pair_safe, "town NPCs and decor props keep clear of each other %s" % pair_note)
+
+	var lights_safe := true
+	for light: Dictionary in night_lights:
+		var lp := light["pos"] as Vector2
+		if lp.length() > 84.0 or absf(WorldRules.terrain_height_at(lp.x, lp.y)) > 0.05:
+			lights_safe = false
+		if float(light["range"]) < 6.0 or float(light["energy"]) <= 0.0:
+			lights_safe = false
+		var near_lamp := false
+		for lamp: Dictionary in lamps:
+			if lp.distance_to(lamp["pos"] as Vector2) <= 2.2:
+				near_lamp = true
+				break
+		if not near_lamp:
+			lights_safe = false
+	_check(lights_safe, "town night lights match street lamp heads on the flat hub basin")
 
 
 func _test_perfection_town_layout() -> void:

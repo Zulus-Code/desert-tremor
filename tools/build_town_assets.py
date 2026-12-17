@@ -67,6 +67,20 @@ COL_DOOR_TEAL = (0.18, 0.42, 0.46)
 COL_DOOR_WOOD = (0.43, 0.28, 0.16)
 COL_CANVAS_RED = (0.68, 0.26, 0.18)
 COL_TOWER_STEEL = (0.58, 0.60, 0.59)
+COL_SKIN_LIGHT = (0.74, 0.55, 0.41)
+COL_SKIN_TAN = (0.59, 0.41, 0.29)
+COL_HAIR_DARK = (0.17, 0.13, 0.11)
+COL_HAIR_GRAY = (0.58, 0.56, 0.52)
+COL_EARL_SHIRT = (0.46, 0.50, 0.37)
+COL_EARL_DENIM = (0.22, 0.35, 0.49)
+COL_RHONDA_JACKET = (0.17, 0.29, 0.45)
+COL_RHONDA_PANTS = (0.24, 0.25, 0.29)
+COL_HAT_STRAW = (0.78, 0.66, 0.44)
+COL_VILLAGER_RED = (0.64, 0.29, 0.20)
+COL_VILLAGER_CREAM = (0.80, 0.72, 0.57)
+COL_APRON_GREEN = (0.33, 0.47, 0.35)
+COL_FENCE_CREAM = (0.84, 0.80, 0.70)
+COL_FENCE_ALT = (0.76, 0.71, 0.60)
 
 
 def _front_window(
@@ -562,6 +576,236 @@ def _build_town_entrance_arch(mat: bpy.types.Material) -> bpy.types.Object:
     return b.build_object(mat)
 
 
+def _build_npc_base(
+    name: str,
+    shirt: tuple[float, float, float],
+    pants: tuple[float, float, float],
+    skin: tuple[float, float, float],
+    hair: tuple[float, float, float],
+    accent: tuple[float, float, float],
+) -> MeshBuilder:
+    """Builds a faceted low-poly townsperson body facing -Y (Godot +Z)."""
+    b = MeshBuilder(name)
+    for sx in (-0.13, 0.13):
+        b.box((sx, 0.0, 0.08), (0.20, 0.32, 0.16), COL_STEEL_DARK)
+        b.box((sx, 0.0, 0.48), (0.18, 0.22, 0.76), pants)
+    b.box((0.0, 0.0, 0.88), (0.46, 0.27, 0.26), pants)
+    b.tapered_box((0.0, 0.0, 1.25), (0.44, 0.25), (0.52, 0.28), 0.62, shirt)
+    b.box((0.0, 0.0, 0.98), (0.47, 0.29, 0.08), COL_STEEL_DARK)
+    b.box((0.0, -0.15, 0.98), (0.10, 0.04, 0.09), accent)
+    for sx in (-0.32, 0.32):
+        b.box((sx, 0.0, 1.27), (0.15, 0.18, 0.56), shirt, rot_deg=(0.0, 8.0 if sx > 0.0 else -8.0, 0.0))
+        b.box((sx * 1.10, 0.0, 0.93), (0.13, 0.15, 0.18), skin)
+    b.cyl((0.0, 0.0, 1.57), 0.08, 0.08, 0.12, 8, skin)
+    b.box((0.0, -0.01, 1.74), (0.26, 0.25, 0.28), skin)
+    b.box((0.0, 0.06, 1.86), (0.28, 0.20, 0.12), hair)
+    b.box((0.0, 0.11, 1.74), (0.28, 0.08, 0.22), hair)
+    b.box((0.0, -0.14, 1.70), (0.06, 0.06, 0.07), skin)
+    for sx in (-0.065, 0.065):
+        b.box((sx, -0.135, 1.79), (0.04, 0.03, 0.04), COL_STEEL_DARK)
+    return b
+
+
+def _build_town_earl(mat: bpy.types.Material) -> bpy.types.Object:
+    """Earl: stocky garage mechanic in denim overalls, gray beard and a PSS cap."""
+    b = _build_npc_base("TownEarl", COL_EARL_SHIRT, COL_EARL_DENIM, COL_SKIN_TAN, COL_HAIR_GRAY, COL_PSS_AMBER)
+    b.box((0.0, -0.145, 1.27), (0.32, 0.04, 0.38), COL_EARL_DENIM)
+    for sx in (-0.16, 0.16):
+        b.box((sx, -0.145, 1.48), (0.07, 0.04, 0.22), COL_EARL_DENIM)
+        b.box((sx, 0.145, 1.48), (0.07, 0.04, 0.22), COL_EARL_DENIM)
+    b.box((0.0, -0.15, 1.68), (0.23, 0.07, 0.13), COL_HAIR_GRAY)
+    b.box((0.0, -0.16, 1.74), (0.16, 0.05, 0.05), COL_HAIR_GRAY)
+    b.box((0.0, 0.0, 1.92), (0.31, 0.28, 0.12), COL_PSS_BLUE)
+    b.box((0.0, -0.18, 1.88), (0.27, 0.15, 0.04), COL_PSS_BLUE)
+    b.box((0.0, -0.16, 1.92), (0.10, 0.04, 0.07), COL_PSS_AMBER)
+    b.box((0.26, -0.02, 1.04), (0.12, 0.12, 0.16), COL_WOOD)
+    b.box((0.30, -0.04, 0.94), (0.04, 0.04, 0.22), COL_STEEL_LIGHT)
+    return b.build_object(mat)
+
+
+def _build_town_rhonda(mat: bpy.types.Material) -> bpy.types.Object:
+    """Rhonda: PSS dispatcher with navy jacket, headset, amber trim and clipboard."""
+    b = _build_npc_base("TownRhonda", COL_RHONDA_JACKET, COL_RHONDA_PANTS, COL_SKIN_LIGHT, COL_HAIR_DARK, COL_PSS_AMBER)
+    b.box((0.0, -0.15, 1.34), (0.46, 0.04, 0.09), COL_PSS_AMBER)
+    b.box((0.0, -0.15, 1.10), (0.16, 0.04, 0.10), COL_PSS_CYAN)
+    for sx in (-0.27, 0.27):
+        b.box((sx, -0.02, 1.47), (0.15, 0.20, 0.10), COL_PSS_AMBER)
+    b.box((0.0, 0.10, 1.82), (0.22, 0.16, 0.18), COL_HAIR_DARK)
+    b.box((0.0, 0.19, 1.76), (0.13, 0.08, 0.13), COL_HAIR_DARK)
+    b.box((0.0, 0.0, 1.90), (0.32, 0.28, 0.035), COL_STEEL_DARK)
+    for sx in (-0.155, 0.155):
+        b.box((sx, 0.0, 1.78), (0.05, 0.14, 0.16), COL_STEEL_DARK)
+    b.box((0.155, -0.09, 1.74), (0.035, 0.14, 0.035), COL_STEEL_DARK)
+    b.box((0.11, -0.15, 1.69), (0.06, 0.05, 0.05), COL_STEEL_MID)
+    b.box((0.34, -0.16, 1.14), (0.05, 0.28, 0.36), COL_CARD_CREAM, rot_deg=(0.0, 8.0, 0.0))
+    b.box((0.36, -0.18, 1.24), (0.04, 0.24, 0.06), COL_PSS_BLUE, rot_deg=(0.0, 8.0, 0.0))
+    return b.build_object(mat)
+
+
+def _build_town_villager_a(mat: bpy.types.Material) -> bpy.types.Object:
+    """Townsperson A: wide-brim straw hat, red shirt and work trousers."""
+    b = _build_npc_base("TownVillagerA", COL_VILLAGER_RED, COL_RUST_DARK, COL_SKIN_TAN, COL_HAIR_DARK, COL_CARD_CREAM)
+    b.box((0.0, -0.15, 1.34), (0.44, 0.04, 0.30), COL_VILLAGER_CREAM)
+    b.box((0.0, 0.0, 1.91), (0.30, 0.26, 0.05), COL_HAT_STRAW)
+    b.box((0.0, 0.0, 1.97), (0.42, 0.40, 0.04), COL_HAT_STRAW)
+    b.cyl((0.0, 0.0, 2.03), 0.17, 0.14, 0.14, 12, COL_HAT_STRAW)
+    b.box((0.0, 0.0, 1.98), (0.31, 0.27, 0.035), COL_RUST_DARK)
+    b.box((-0.30, 0.05, 1.12), (0.10, 0.24, 0.28), COL_WOOD)
+    return b.build_object(mat)
+
+
+def _build_town_villager_b(mat: bpy.types.Material) -> bpy.types.Object:
+    """Townsperson B: green work apron, cream shirt and sun cap."""
+    b = _build_npc_base("TownVillagerB", COL_VILLAGER_CREAM, COL_CONCRETE_DARK, COL_SKIN_LIGHT, COL_HAIR_DARK, COL_APRON_GREEN)
+    b.box((0.0, -0.15, 1.14), (0.40, 0.04, 0.62), COL_APRON_GREEN)
+    b.box((0.0, -0.16, 1.32), (0.20, 0.03, 0.12), COL_APRON_GREEN)
+    b.box((0.0, -0.17, 1.12), (0.18, 0.03, 0.10), COL_CARD_CREAM)
+    b.box((0.0, 0.0, 1.91), (0.31, 0.28, 0.11), COL_APRON_GREEN)
+    b.box((0.0, -0.17, 1.88), (0.26, 0.14, 0.04), COL_APRON_GREEN)
+    b.box((0.32, 0.0, 0.95), (0.16, 0.22, 0.26), COL_STEEL_MID)
+    b.cyl((0.32, 0.0, 1.09), 0.09, 0.09, 0.04, 8, COL_PSS_CYAN)
+    return b.build_object(mat)
+
+
+def _build_town_bench(mat: bpy.types.Material) -> bpy.types.Object:
+    """1.8m wooden slat bench with steel frame, seat front facing -Y."""
+    b = MeshBuilder("TownBench")
+    for sy in (-0.16, 0.0, 0.16):
+        b.box((0.0, sy, 0.46), (1.72, 0.14, 0.06), COL_WOOD)
+    for bz in (0.72, 0.90):
+        b.box((0.0, 0.28, bz), (1.72, 0.06, 0.13), COL_WOOD, rot_deg=(-10.0, 0.0, 0.0))
+    for sx in (-0.74, 0.74):
+        b.box((sx, 0.06, 0.23), (0.08, 0.56, 0.08), COL_STEEL_DARK)
+        b.box((sx, -0.18, 0.21), (0.08, 0.08, 0.42), COL_STEEL_DARK)
+        b.box((sx, 0.24, 0.64), (0.08, 0.08, 0.74), COL_STEEL_DARK, rot_deg=(-10.0, 0.0, 0.0))
+        b.box((sx, 0.0, 0.68), (0.07, 0.50, 0.06), COL_STEEL_DARK)
+        b.box((sx, -0.20, 0.40), (0.10, 0.10, 0.08), COL_CONCRETE_DARK)
+    return b.build_object(mat)
+
+
+def _build_town_bin(mat: bpy.types.Material) -> bpy.types.Object:
+    """Cylindrical street trash bin with PSS blue rim and amber band."""
+    b = MeshBuilder("TownBin")
+    b.cyl((0.0, 0.0, 0.08), 0.32, 0.32, 0.10, 12, COL_CONCRETE_DARK)
+    b.cyl((0.0, 0.0, 0.46), 0.29, 0.31, 0.72, 12, COL_STEEL_MID)
+    b.cyl((0.0, 0.0, 0.64), 0.315, 0.315, 0.06, 12, COL_PSS_AMBER)
+    b.cyl((0.0, 0.0, 0.85), 0.33, 0.31, 0.08, 12, COL_PSS_BLUE)
+    b.cyl((0.0, 0.0, 0.91), 0.25, 0.20, 0.06, 12, COL_STEEL_DARK)
+    b.box((0.0, -0.30, 0.47), (0.20, 0.04, 0.14), COL_CARD_CREAM)
+    for sx in (-0.31, 0.31):
+        b.box((sx, 0.0, 0.72), (0.05, 0.12, 0.10), COL_STEEL_DARK)
+    return b.build_object(mat)
+
+
+def _build_town_crate(mat: bpy.types.Material) -> bpy.types.Object:
+    """0.72m wooden supply crate with dark frame and PSS stencil."""
+    b = MeshBuilder("TownCrate")
+    b.box((0.0, 0.0, 0.36), (0.72, 0.72, 0.72), COL_WOOD)
+    for sx in (-0.32, 0.32):
+        for sy in (-0.32, 0.32):
+            b.box((sx, sy, 0.36), (0.09, 0.09, 0.74), COL_RUST_DARK)
+    for sz in (0.05, 0.67):
+        b.box((0.0, -0.33, sz), (0.70, 0.05, 0.08), COL_RUST_DARK)
+        b.box((0.0, 0.33, sz), (0.70, 0.05, 0.08), COL_RUST_DARK)
+    b.box((0.0, -0.365, 0.36), (0.56, 0.025, 0.10), COL_RUST_DARK)
+    b.box((0.0, -0.385, 0.45), (0.18, 0.02, 0.16), COL_PSS_AMBER)
+    b.box((-0.20, -0.365, 0.36), (0.05, 0.025, 0.56), COL_STEEL_DARK)
+    b.box((0.20, -0.365, 0.36), (0.05, 0.025, 0.56), COL_STEEL_DARK)
+    return b.build_object(mat)
+
+
+def _build_town_barrel(mat: bpy.types.Material) -> bpy.types.Object:
+    """Steel oil barrel with dark hoops and PSS amber band."""
+    b = MeshBuilder("TownBarrel")
+    b.cyl((0.0, 0.0, 0.45), 0.29, 0.29, 0.86, 12, COL_BLUE_TANK)
+    for bz in (0.16, 0.74):
+        b.cyl((0.0, 0.0, bz), 0.305, 0.305, 0.055, 12, COL_STEEL_DARK)
+    b.cyl((0.0, 0.0, 0.50), 0.30, 0.30, 0.065, 12, COL_PSS_AMBER)
+    b.cyl((0.0, 0.0, 0.90), 0.26, 0.24, 0.06, 12, COL_STEEL_DARK)
+    b.cyl((0.0, 0.0, 0.94), 0.08, 0.08, 0.04, 8, COL_STEEL_LIGHT)
+    return b.build_object(mat)
+
+
+def _build_town_bollard(mat: bpy.types.Material) -> bpy.types.Object:
+    """Short reflective parking bollard."""
+    b = MeshBuilder("TownBollard")
+    b.box((0.0, 0.0, 0.07), (0.28, 0.28, 0.14), COL_CONCRETE_DARK)
+    b.cyl((0.0, 0.0, 0.49), 0.085, 0.075, 0.76, 10, COL_STEEL_DARK)
+    b.cyl((0.0, 0.0, 0.73), 0.095, 0.092, 0.12, 10, COL_PSS_AMBER)
+    b.cyl((0.0, 0.0, 0.89), 0.11, 0.07, 0.06, 10, COL_STEEL_MID)
+    return b.build_object(mat)
+
+
+def _build_town_picket_fence(mat: bpy.types.Material) -> bpy.types.Object:
+    """3.6m whitewashed picket fence segment with posts and two rails."""
+    b = MeshBuilder("TownPicketFence")
+    for px in (-1.7, 0.0, 1.7):
+        b.box((px, 0.0, 0.50), (0.11, 0.11, 1.0), COL_WOOD)
+        b.box((px, 0.0, 1.03), (0.15, 0.15, 0.06), COL_RUST_DARK)
+    for rz in (0.34, 0.68):
+        b.box((0.0, 0.0, rz), (3.45, 0.07, 0.08), COL_FENCE_ALT)
+    for i in range(12):
+        px = -1.65 + float(i) * 0.30
+        col = COL_FENCE_CREAM if i % 2 == 0 else COL_FENCE_ALT
+        b.box((px, 0.0, 0.47), (0.13, 0.045, 0.74), col)
+        b.tapered_box((px, 0.0, 0.88), (0.13, 0.045), (0.01, 0.01), 0.08, col)
+    return b.build_object(mat)
+
+
+def _build_town_flag_line(mat: bpy.types.Material) -> bpy.types.Object:
+    """5.2m alley clothes/flag line with wooden poles, bunting and two hanging cloths."""
+    b = MeshBuilder("TownFlagLine")
+    for sx in (-2.6, 2.6):
+        b.box((sx, 0.0, 0.08), (0.34, 0.34, 0.16), COL_CONCRETE_DARK)
+        b.cyl((sx, 0.0, 1.66), 0.075, 0.055, 3.16, 8, COL_WOOD)
+        b.cyl((sx, 0.0, 3.28), 0.10, 0.06, 0.08, 8, COL_STEEL_DARK)
+    b.strut((-2.6, 0.0, 3.20), (2.6, 0.0, 3.20), 0.025, COL_STEEL_DARK, 6)
+    flag_cols = (COL_PSS_AMBER, COL_PSS_BLUE, COL_CARD_CREAM, COL_RED_PAINT)
+    for i in range(9):
+        fx = -2.0 + float(i) * 0.50
+        col = flag_cols[i % len(flag_cols)]
+        b.tapered_box((fx, 0.0, 3.03), (0.26, 0.03), (0.02, 0.03), 0.28, col)
+    b.box((-1.10, 0.0, 2.82), (0.56, 0.035, 0.70), COL_CARD_CREAM, rot_deg=(0.0, 4.0, 0.0))
+    b.box((-1.10, -0.03, 2.96), (0.08, 0.05, 0.08), COL_WOOD)
+    b.box((0.78, 0.0, 2.84), (0.50, 0.035, 0.66), COL_PLASTER_BLUE, rot_deg=(0.0, -5.0, 0.0))
+    b.box((0.78, -0.03, 2.97), (0.08, 0.05, 0.08), COL_WOOD)
+    return b.build_object(mat)
+
+
+def _build_town_notice_board(mat: bpy.types.Material) -> bpy.types.Object:
+    """Covered 1.4m town notice board with pinned paper notices, facing -Y."""
+    b = MeshBuilder("TownNoticeBoard")
+    for px in (-0.58, 0.58):
+        b.box((px, 0.0, 0.92), (0.09, 0.09, 1.84), COL_WOOD)
+    b.box((0.0, 0.0, 1.55), (1.42, 0.10, 0.88), COL_RUST_DARK)
+    b.box((0.0, -0.065, 1.55), (1.22, 0.04, 0.70), COL_CARD_CREAM)
+    b.box((0.0, -0.07, 1.86), (1.18, 0.035, 0.10), COL_PSS_BLUE)
+    b.box((0.0, -0.03, 2.04), (1.62, 0.36, 0.08), COL_RUST_ROOF, rot_deg=(8.0, 0.0, 0.0))
+    notes = [
+        (-0.38, 1.68, 0.28, 0.24, COL_PSS_AMBER),
+        (-0.04, 1.63, 0.34, 0.32, COL_CARD_CREAM),
+        (0.34, 1.66, 0.26, 0.22, COL_PSS_CYAN),
+        (-0.34, 1.35, 0.30, 0.20, COL_CARD_CREAM),
+        (0.14, 1.34, 0.44, 0.18, COL_PSS_AMBER),
+    ]
+    for nx, nz, nw, nh, col in notes:
+        b.box((nx, -0.09, nz), (nw, 0.025, nh), col)
+        b.box((nx, -0.105, nz + 0.02), (nw * 0.55, 0.015, 0.035), COL_STEEL_DARK)
+    return b.build_object(mat)
+
+
+def _build_town_aframe_sign(mat: bpy.types.Material) -> bpy.types.Object:
+    """A-frame sidewalk chalkboard sign for the town shop."""
+    b = MeshBuilder("TownAFrameSign")
+    b.box((0.0, -0.11, 0.50), (0.64, 0.055, 0.92), COL_WOOD, rot_deg=(-12.0, 0.0, 0.0))
+    b.box((0.0, 0.11, 0.50), (0.64, 0.055, 0.92), COL_WOOD, rot_deg=(12.0, 0.0, 0.0))
+    b.box((0.0, 0.0, 0.97), (0.70, 0.12, 0.07), COL_STEEL_DARK)
+    b.box((0.0, -0.145, 0.55), (0.50, 0.03, 0.64), COL_GLASS_DARK, rot_deg=(-12.0, 0.0, 0.0))
+    for i, (w, col) in enumerate(((0.34, COL_PSS_AMBER), (0.26, COL_CARD_CREAM), (0.38, COL_PSS_CYAN), (0.22, COL_CARD_CREAM))):
+        b.box((0.0, -0.175, 0.78 - float(i) * 0.14), (w, 0.02, 0.055), col, rot_deg=(-12.0, 0.0, 0.0))
+    return b.build_object(mat)
+
+
 def main() -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mat = _ensure_landmark_material()
@@ -576,6 +820,19 @@ def main() -> None:
         _build_town_street_lamp,
         _build_town_water_tower,
         _build_town_entrance_arch,
+        _build_town_earl,
+        _build_town_rhonda,
+        _build_town_villager_a,
+        _build_town_villager_b,
+        _build_town_bench,
+        _build_town_bin,
+        _build_town_crate,
+        _build_town_barrel,
+        _build_town_bollard,
+        _build_town_picket_fence,
+        _build_town_flag_line,
+        _build_town_notice_board,
+        _build_town_aframe_sign,
     ]
     for fn in builders:
         obj = fn(mat)

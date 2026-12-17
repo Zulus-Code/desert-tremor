@@ -116,6 +116,10 @@ func _apply_atmosphere_dict(profile: Dictionary) -> void:
 		_env.fog_light_color = profile["fog_color"] as Color
 		_env.fog_density = float(profile["fog_density"])
 		_env.ambient_light_energy = float(profile["ambient_energy"])
+	if track != null:
+		var ambient := float(profile.get("ambient_energy", 0.55))
+		var glow := clampf((0.52 - ambient) / 0.26, 0.0, 1.0)
+		track._set_town_glow_energy(glow)
 	if _sun != null:
 		_sun.rotation_degrees = Vector3(float(profile["sun_pitch_deg"]), float(profile["sun_yaw_deg"]), 0.0)
 		_sun.light_color = profile["sun_color"] as Color

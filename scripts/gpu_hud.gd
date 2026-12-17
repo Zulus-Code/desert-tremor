@@ -257,7 +257,7 @@ class _WorldMapCanvas extends Control:
 				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.85), 5.0, true)
 				draw_polyline(mapped, Color(0.66, 0.55, 0.36, 0.90), 2.4, true)
 
-		_draw_town_layout(origin, map_size, half_w)
+		_draw_town_layout(origin, map_size, half_w, font)
 		_draw_m4_canyon_features(origin, map_size, half_w, font)
 		_draw_garage_and_zones(origin, map_size, half_w, font)
 		_draw_nav_vectors_and_player(origin, map_size, half_w, font)
@@ -313,7 +313,7 @@ class _WorldMapCanvas extends Control:
 				draw_polyline(mapped, Color(0.16, 0.13, 0.09, 0.82), w, true)
 				draw_polyline(mapped, Color(0.68, 0.56, 0.36, 0.88), w * 0.52, true)
 
-	func _draw_town_layout(origin: Vector2, map_size: float, half_w: float) -> void:
+	func _draw_town_layout(origin: Vector2, map_size: float, half_w: float, font: Font = null) -> void:
 		var px_per_m := map_size / maxf(half_w * 2.0, 1.0)
 		for street: Dictionary in WorldRules.get_town_streets():
 			var pts := street["points"] as Array
@@ -328,6 +328,18 @@ class _WorldMapCanvas extends Control:
 			var bp := _to_canvas(b_cfg["pos"] as Vector2, origin, map_size, half_w)
 			var half_px := 1.2 if String(b_cfg["kind"]) == "circle" else 1.5
 			draw_rect(Rect2(bp - Vector2(half_px, half_px), Vector2(half_px * 2.0, half_px * 2.0)), Color(0.78, 0.58, 0.36, 0.92))
+		for npc_cfg: Dictionary in WorldRules.get_town_npcs():
+			var np := _to_canvas(npc_cfg["pos"] as Vector2, origin, map_size, half_w)
+			draw_circle(np, 1.4, Color(0.96, 0.82, 0.48, 0.95))
+		if font != null:
+			var anchor := _to_canvas(Vector2(0.0, -82.0), origin, map_size, half_w)
+			var lbl := "ПЕРФЕКШН"
+			var fs := 10
+			var tsz := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+			var pill := Rect2(anchor + Vector2(-tsz.x * 0.5 - 5.0, -20.0), Vector2(tsz.x + 10.0, 15.0))
+			draw_rect(pill, Color(0.10, 0.09, 0.07, 0.86))
+			draw_rect(pill, Color(0.94, 0.74, 0.36, 0.70), false, 1.0)
+			draw_string(font, pill.position + Vector2(5.0, 11.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.98, 0.88, 0.62, 0.96))
 
 	func _draw_dashed_polyline(pts: PackedVector2Array, col: Color, width: float, dash_len: float, gap_len: float) -> void:
 		for i in range(pts.size() - 1):
@@ -1373,7 +1385,7 @@ func _refresh_map_sidebar(map_state: Dictionary, nav_markers: Array) -> void:
 		nav_lines = "• Свободный маршрут\n"
 	var barrier_st := "Проход открыт к М5" if bool(map_state.get("m4_blockade_open", false)) else "Завал в каньоне М4"
 	_map_info_lbl.text = (
-		"%s\n\nЦель:\n%s\n\nКурс: %s (%03d°)\nКоорд.: %.0f, %.0f\n\nОриентиры:\n%s\nЛегенда:\n▲ Багги · ● Миссия\n■ Гараж PSS\n━ Трасса · ┈ Срезка\n━ Скалы · ━ Туннель\n▬ %s"
+		"%s\n\nЦель:\n%s\n\nКурс: %s (%03d°)\nКоорд.: %.0f, %.0f\n\nОриентиры:\n%s\nЛегенда:\n▲ Багги · ● Миссия\n■ Гараж PSS\n● Перфекшн: городок и NPC\n━ Трасса · ┈ Срезка\n━ Скалы · ━ Туннель\n▬ %s"
 		% [sec, obj, NavigationRules.heading_label(float(hdg)), hdg, p_xz.x, p_xz.y, nav_lines, barrier_st]
 	)
 

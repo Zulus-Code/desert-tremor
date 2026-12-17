@@ -49,6 +49,9 @@ var _town_meshes: Dictionary = {}
 var _cactus_meshes: Dictionary = {}
 var _map_backdrop: Dictionary = {}
 var _vcol_mat: StandardMaterial3D
+var _town_glow_mat: ShaderMaterial
+var _town_night_nodes: Array[Dictionary] = []
+var _town_glow_energy := -1.0
 var _dust_mm: MultiMeshInstance3D
 var _dust_pos: PackedVector3Array = PackedVector3Array()
 var _dust_vel: PackedVector3Array = PackedVector3Array()
@@ -106,6 +109,20 @@ func get_world_pack_mesh(pack: String, mesh_name: String) -> Mesh:
 
 func get_vcol_material() -> StandardMaterial3D:
 	return _vcol_mat
+
+
+func _set_town_glow_energy(value: float) -> void:
+	var clamped := clampf(value, 0.0, 1.0)
+	if absf(clamped - _town_glow_energy) < 0.002:
+		return
+	_town_glow_energy = clamped
+	if _town_glow_mat != null:
+		_town_glow_mat.set_shader_parameter("glow_energy", clamped)
+	for entry in _town_night_nodes:
+		var light := entry["node"] as OmniLight3D
+		if light != null:
+			light.light_energy = float(entry["energy"]) * clamped
+			light.visible = clamped > 0.02
 
 
 func get_driving_colliders() -> Array[Dictionary]:
@@ -823,6 +840,11 @@ func _load_mesh_packs() -> void:
 	_vcol_mat.roughness = 0.92
 	_vcol_mat.metallic = 0.02
 	_vcol_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var glow_shader := load("res://shaders/town_glow.gdshader") as Shader
+	if glow_shader != null:
+		_town_glow_mat = ShaderMaterial.new()
+		_town_glow_mat.shader = glow_shader
+		_town_glow_mat.set_shader_parameter("glow_energy", 0.0)
 
 	_prop_meshes = _extract_glb_meshes(DESERT_PROPS_PATH)
 	_landmark_meshes = _extract_glb_meshes(LANDMARKS_PATH)
@@ -1522,6 +1544,12 @@ func _build_town_ground() -> void:
 	add_child(mi)
 
 
+func _town_material() -> Material:
+	if _town_glow_mat != null:
+		return _town_glow_mat
+	return _vcol_mat
+
+
 func _build_town_structures() -> void:
 	var buildings := WorldRules.get_town_buildings()
 	for i in buildings.size():
@@ -1540,7 +1568,7 @@ func _build_town_structures() -> void:
 		var b_mi := MeshInstance3D.new()
 		b_mi.name = "Town_%s_%d" % [mesh_name, i]
 		b_mi.mesh = b_mesh
-		b_mi.material_override = _vcol_mat
+		b_mi.material_override = _town_material()
 		b_mi.position = Vector3(pos.x, base_y, pos.y)
 		b_mi.rotation.y = yaw
 		b_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1565,7 +1593,7 @@ func _build_town_structures() -> void:
 			_driving_colliders.append(
 				CollisionRules.make_circle(lp.x, lp.y, float(lamp["collider_r"]), false, 0)
 			)
-		_add_multimesh("TownStreetLamps", lamp_mesh, _vcol_mat, lamp_xf, true)
+		_add_multimesh("TownStreetLamps", lamp_mesh, _town_material(), lamp_xf, true)
 
 	var arch := WorldRules.get_town_entrance_arch()
 	var arch_mesh := _town_meshes.get(String(arch["mesh"]), null) as Mesh
@@ -1576,7 +1604,7 @@ func _build_town_structures() -> void:
 		var arch_mi := MeshInstance3D.new()
 		arch_mi.name = "TownEntranceArch"
 		arch_mi.mesh = arch_mesh
-		arch_mi.material_override = _vcol_mat
+		arch_mi.material_override = _town_material()
 		arch_mi.position = Vector3(ap.x, arch_y, ap.y)
 		arch_mi.rotation.y = ay
 		arch_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -1594,6 +1622,81 @@ func _build_town_structures() -> void:
 func _build_town() -> void:
 	_build_town_ground()
 	_build_town_structures()
+	_build_town_life()
+
+
+func _build_town_life() -> void:
+	for npc: Dictionary in WorldRules.get_town_npcs():
+		var npc_mesh := _town_meshes.get(String(npc["mesh"]), null) as Mesh
+		if npc_mesh == null:
+			continue
+		var np := npc["pos"] as Vector2
+		var ny := sample_footprint_min_y(np.x, np.y, 0.36) - 0.03
+		var npc_mi := MeshInstance3D.new()
+		npc_mi.name = "TownNPC_%s" % String(npc["mesh"])
+		npc_mi.mesh = npc_mesh
+		npc_mi.material_override = _vcol_mat
+		npc_mi.position = Vector3(np.x, ny, np.y)
+		npc_mi.rotation.y = float(npc["yaw"])
+		npc_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(npc_mi)
+		_driving_colliders.append(
+			CollisionRules.make_circle(np.x, np.y, float(npc["collider_r"]), false, 0)
+		)
+
+	var groups: Dictionary = {}
+	for item: Dictionary in WorldRules.get_town_decor():
+		var mesh_name := String(item["mesh"])
+		if not _town_meshes.has(mesh_name):
+			continue
+		var pos := item["pos"] as Vector2
+		var yaw := float(item["yaw"])
+		var kind := String(item.get("kind", "circle"))
+		var foot_r := float(item.get("r", 0.0))
+		if kind == "obb":
+			foot_r = maxf(float(item["hx"]), float(item["hz"]))
+		var base_y := sample_footprint_min_y(pos.x, pos.y, foot_r) - 0.03
+		if not groups.has(mesh_name):
+			groups[mesh_name] = [] as Array[Transform3D]
+		var xform_list := groups[mesh_name] as Array[Transform3D]
+		xform_list.append(Transform3D(Basis(Vector3.UP, yaw), Vector3(pos.x, base_y, pos.y)))
+		var collider := String(item.get("collider", kind))
+		if collider == "obb":
+			_driving_colliders.append(
+				CollisionRules.make_obb(pos.x, pos.y, float(item["hx"]), float(item["hz"]), yaw, false, 0)
+			)
+		elif collider == "circle":
+			_driving_colliders.append(CollisionRules.make_circle(pos.x, pos.y, float(item["r"]), false, 0))
+		elif item.has("pole_x"):
+			var pole_x := float(item["pole_x"])
+			var pole_r := float(item.get("pole_r", 0.18))
+			for side: float in [-1.0, 1.0]:
+				var pole := Vector2(pos.x + side * pole_x * cos(yaw), pos.y - side * pole_x * sin(yaw))
+				_driving_colliders.append(CollisionRules.make_circle(pole.x, pole.y, pole_r, false, 0))
+	for mesh_name: String in groups:
+		var mesh := _town_meshes.get(mesh_name, null) as Mesh
+		if mesh == null:
+			continue
+		var xforms := groups[mesh_name] as Array[Transform3D]
+		_add_multimesh("TownDecor_%s" % mesh_name, mesh, _vcol_mat, xforms, true)
+
+	for i in WorldRules.get_town_night_lights().size():
+		var light_cfg: Dictionary = WorldRules.get_town_night_lights()[i]
+		var lp := light_cfg["pos"] as Vector2
+		var light := OmniLight3D.new()
+		light.name = "TownNightLight_%d" % i
+		light.light_color = light_cfg["color"] as Color
+		light.omni_range = float(light_cfg["range"])
+		light.light_energy = 0.0
+		light.shadow_enabled = false
+		light.visible = false
+		light.position = Vector3(lp.x, sample_height(lp.x, lp.y) + 5.4, lp.y)
+		add_child(light)
+		_town_night_nodes.append({"node": light, "energy": float(light_cfg["energy"])})
+
+	var ambience: TownAmbience = TownAmbience.new()
+	ambience.name = "TownAmbience"
+	add_child(ambience)
 
 func _add_multimesh(
 	node_name: String,

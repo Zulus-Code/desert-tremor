@@ -901,6 +901,84 @@ static func get_town_pads() -> Array[Dictionary]:
 	]
 
 
+## Static Perfection townsfolk: Earl at his garage, Rhonda by PSS HQ, and townsfolk at shop/water tower.
+## Model fronts face local +Z (Godot yaw turns +Z along (sin(yaw), cos(yaw))).
+static func get_town_npcs() -> Array[Dictionary]:
+	return [
+		{"mesh": "TownEarl", "pos": Vector2(-8.5, 2.8), "yaw": 1.8, "collider_r": 0.38},
+		{"mesh": "TownRhonda", "pos": Vector2(7.46, -8.2), "yaw": -0.549, "collider_r": 0.38},
+		{"mesh": "TownVillagerA", "pos": Vector2(4.05, -22.5), "yaw": PI * 0.5, "collider_r": 0.36},
+		{"mesh": "TownVillagerB", "pos": Vector2(17.6, -43.8), "yaw": 2.667, "collider_r": 0.36},
+	]
+
+
+## Street life dressing around Perfection: benches, bins, crates, barrels, bollards, signs, fences and flag lines.
+static func get_town_decor() -> Array[Dictionary]:
+	return [
+		# Benches along the main street sidewalks and at the water tower yard.
+		{"mesh": "TownBench", "pos": Vector2(4.1, -18.0), "yaw": -PI * 0.5, "kind": "obb", "hx": 0.95, "hz": 0.4, "collider": "obb"},
+		{"mesh": "TownBench", "pos": Vector2(-4.05, -20.0), "yaw": PI * 0.5, "kind": "obb", "hx": 0.95, "hz": 0.4, "collider": "obb"},
+		{"mesh": "TownBench", "pos": Vector2(4.1, -41.4), "yaw": -PI * 0.5, "kind": "obb", "hx": 0.95, "hz": 0.4, "collider": "obb"},
+		{"mesh": "TownBench", "pos": Vector2(21.8, -43.5), "yaw": PI, "kind": "obb", "hx": 0.95, "hz": 0.4, "collider": "obb"},
+		# Trash bins at shop corners, the west sidewalk and Earl's garage.
+		{"mesh": "TownBin", "pos": Vector2(4.15, -19.6), "yaw": 0.3, "kind": "circle", "r": 0.34, "collider": "circle"},
+		{"mesh": "TownBin", "pos": Vector2(-4.15, -22.2), "yaw": -0.5, "kind": "circle", "r": 0.34, "collider": "circle"},
+		{"mesh": "TownBin", "pos": Vector2(4.15, -29.9), "yaw": 0.8, "kind": "circle", "r": 0.34, "collider": "circle"},
+		{"mesh": "TownBin", "pos": Vector2(-16.7, 10.2), "yaw": 0.0, "kind": "circle", "r": 0.34, "collider": "circle"},
+		# Supply crates in the shop alley, garage corner and water tower yard.
+		{"mesh": "TownCrate", "pos": Vector2(14.05, -22.4), "yaw": 0.15, "kind": "circle", "r": 0.48, "collider": "circle"},
+		{"mesh": "TownCrate", "pos": Vector2(14.15, -23.7), "yaw": -0.3, "kind": "circle", "r": 0.48, "collider": "circle"},
+		{"mesh": "TownCrate", "pos": Vector2(-17.9, 12.0), "yaw": 0.4, "kind": "circle", "r": 0.48, "collider": "circle"},
+		{"mesh": "TownCrate", "pos": Vector2(16.3, -50.8), "yaw": -0.2, "kind": "circle", "r": 0.48, "collider": "circle"},
+		{"mesh": "TownCrate", "pos": Vector2(22.4, -50.6), "yaw": 0.55, "kind": "circle", "r": 0.48, "collider": "circle"},
+		# Oil barrels clustered at the garage, shop alley, office corner and tower pad.
+		{"mesh": "TownBarrel", "pos": Vector2(-17.4, 1.8), "yaw": 0.2, "kind": "circle", "r": 0.35, "collider": "circle"},
+		{"mesh": "TownBarrel", "pos": Vector2(-16.5, 1.9), "yaw": 1.1, "kind": "circle", "r": 0.35, "collider": "circle"},
+		{"mesh": "TownBarrel", "pos": Vector2(14.1, -20.5), "yaw": -0.4, "kind": "circle", "r": 0.35, "collider": "circle"},
+		{"mesh": "TownBarrel", "pos": Vector2(23.2, -44.7), "yaw": 0.5, "kind": "circle", "r": 0.35, "collider": "circle"},
+		{"mesh": "TownBarrel", "pos": Vector2(15.4, -41.2), "yaw": 0.0, "kind": "circle", "r": 0.35, "collider": "circle"},
+		# Parking bollards along main street curbs by the shop and office.
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -20.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -23.4), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -26.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -43.6), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -47.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(3.55, -50.4), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(-3.55, -24.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(-3.55, -28.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(-3.55, -46.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		{"mesh": "TownBollard", "pos": Vector2(-3.55, -51.0), "yaw": 0.0, "kind": "circle", "r": 0.18, "collider": "circle"},
+		# Notice boards and an A-frame shop sign.
+		{"mesh": "TownNoticeBoard", "pos": Vector2(4.35, -28.6), "yaw": -PI * 0.5, "kind": "obb", "hx": 0.78, "hz": 0.16, "collider": "obb"},
+		{"mesh": "TownAFrameSign", "pos": Vector2(4.1, -25.0), "yaw": -PI * 0.5 + 0.2, "kind": "circle", "r": 0.35, "collider": "circle"},
+		{"mesh": "TownNoticeBoard", "pos": Vector2(23.1, -48.5), "yaw": -PI * 0.5, "kind": "obb", "hx": 0.78, "hz": 0.16, "collider": "obb"},
+		{"mesh": "TownNoticeBoard", "pos": Vector2(10.4, -63.5), "yaw": 0.0, "kind": "obb", "hx": 0.78, "hz": 0.16, "collider": "obb"},
+		# Backyard picket fences.
+		{"mesh": "TownPicketFence", "pos": Vector2(-27.5, 6.5), "yaw": 0.0, "kind": "obb", "hx": 1.8, "hz": 0.12, "collider": "obb"},
+		{"mesh": "TownPicketFence", "pos": Vector2(-38.5, 6.0), "yaw": 0.0, "kind": "obb", "hx": 1.8, "hz": 0.12, "collider": "obb"},
+		{"mesh": "TownPicketFence", "pos": Vector2(-37.0, -22.0), "yaw": 0.0, "kind": "obb", "hx": 1.8, "hz": 0.12, "collider": "obb"},
+		{"mesh": "TownPicketFence", "pos": Vector2(-18.0, -22.0), "yaw": 0.0, "kind": "obb", "hx": 1.8, "hz": 0.12, "collider": "obb"},
+		{"mesh": "TownPicketFence", "pos": Vector2(17.5, -53.5), "yaw": 0.0, "kind": "obb", "hx": 1.8, "hz": 0.12, "collider": "obb"},
+		# Clothes/flag lines strung across back alleys (poles collide, rope is overhead).
+		{"mesh": "TownFlagLine", "pos": Vector2(-27.0, -22.0), "yaw": 0.0, "kind": "obb", "hx": 2.7, "hz": 0.25, "collider": "none", "pole_x": 2.6, "pole_r": 0.18},
+		{"mesh": "TownFlagLine", "pos": Vector2(-27.0, -52.0), "yaw": 0.0, "kind": "obb", "hx": 2.7, "hz": 0.25, "collider": "none", "pole_x": 2.6, "pole_r": 0.18},
+	]
+
+
+## Local lights switched on with the town night glow (dusk/night contracts and late missions).
+static func get_town_night_lights() -> Array[Dictionary]:
+	return [
+		{"pos": Vector2(2.84, -13.0), "color": Color(1.0, 0.78, 0.46), "range": 13.0, "energy": 1.4},
+		{"pos": Vector2(-2.84, -30.0), "color": Color(1.0, 0.78, 0.46), "range": 13.0, "energy": 1.4},
+		{"pos": Vector2(2.84, -45.0), "color": Color(1.0, 0.78, 0.46), "range": 13.0, "energy": 1.4},
+		{"pos": Vector2(-2.84, -52.5), "color": Color(1.0, 0.78, 0.46), "range": 13.0, "energy": 1.4},
+		{"pos": Vector2(-33.2, -5.56), "color": Color(1.0, 0.78, 0.46), "range": 12.0, "energy": 1.2},
+		{"pos": Vector2(-16.0, -5.56), "color": Color(1.0, 0.78, 0.46), "range": 12.0, "energy": 1.2},
+		{"pos": Vector2(-34.0, -38.44), "color": Color(1.0, 0.78, 0.46), "range": 12.0, "energy": 1.2},
+		{"pos": Vector2(10.0, -33.56), "color": Color(1.0, 0.78, 0.46), "range": 12.0, "energy": 1.2},
+	]
+
+
 static func get_scene_profile(mission_no: int, in_menu: bool = false) -> Dictionary:
 	# Single coherent sun arc across the day: East-SE morning -> afternoon -> West dusk.
 	if in_menu:
